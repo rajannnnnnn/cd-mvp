@@ -1,370 +1,541 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Meta simulator</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Phones</title>
 <style>
-:root{--bg:#f0f2f5;--panel:#fff;--ink:#111b21;--muted:#667781;--line:#e9edef;--me:#d9fdd3;--them:#fff;--chat:#efeae2;--accent:#00a884;--accent2:#008069;--blue:#53bdeb;--bad:#d93025;--warn:#b26a00;--code:#f6f8fa;--hover:#f5f6f6;--sel:#f0f2f5}
-@media (prefers-color-scheme:dark){:root{--bg:#0b141a;--panel:#111b21;--ink:#e9edef;--muted:#8696a0;--line:#222d34;--me:#005c4b;--them:#202c33;--chat:#0b141a;--accent:#00a884;--accent2:#25d366;--blue:#53bdeb;--bad:#f28b82;--warn:#fdd663;--code:#0d1418;--hover:#1a252c;--sel:#2a3942}}
-*{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%;margin:0}body{font:14px/1.4 system-ui,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:10px;padding:8px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:wrap}
-header h1{font-size:15px;margin:0;font-weight:700}.sub{font-size:12px;color:var(--muted)}
-.pill{font-size:12px;padding:2px 9px;border-radius:99px;background:var(--code);color:var(--muted);white-space:nowrap}.pill.ok{color:var(--accent)}.pill.bad{color:var(--bad)}
-select,input,button,textarea{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:6px 10px}
-button{cursor:pointer;transition:background .15s,border-color .15s,transform .05s}button:hover{background:var(--hover)}button:active{transform:scale(.97)}button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}button.primary:hover{background:var(--accent2)}button:disabled{opacity:.5;cursor:default}
-.seg{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden}.seg button{border:0;border-radius:0}.seg button.on{background:var(--accent);color:#fff}
-/* who am I: the phone (or shop) bar */
-#bar{display:flex;align-items:center;gap:10px;padding:6px 16px;background:var(--panel);border-bottom:1px solid var(--line);flex-wrap:nowrap;min-width:0}
-.barlabel{font-weight:600;font-size:13px;white-space:nowrap;flex:none}
-.chips{display:flex;gap:6px;flex-wrap:nowrap;align-items:center;flex:1;min-width:0;overflow-x:auto;padding:2px 0;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
-.chip{flex:none;white-space:nowrap;display:inline-flex;align-items:center;gap:6px;padding:4px 12px;border-radius:99px;border:1px solid var(--line);background:var(--panel);font-weight:600;font-variant-numeric:tabular-nums;transition:all .2s}
-.chip.on{background:var(--accent);border-color:var(--accent);color:#fff;box-shadow:0 2px 8px rgba(0,168,132,.35)}
-.chip .dot{min-width:17px;height:17px;border-radius:99px;background:var(--accent2);color:#fff;font-size:11px;display:grid;place-items:center;padding:0 4px}.chip.on .dot{background:#fff;color:var(--accent2)}
-.addphone{display:flex;gap:6px;flex:none}.addphone input{width:170px;padding:4px 10px}.addphone button{padding:4px 10px}
-main{display:grid;grid-template-columns:minmax(260px,320px) minmax(380px,1fr) 400px;flex:1;min-height:0}
-@media (max-width:1100px){main{grid-template-columns:1fr;grid-auto-rows:minmax(420px,auto);overflow:auto}}
-section{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0;min-width:0}
-.hd{padding:10px 12px;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center}
-.list{overflow:auto;flex:1}
-.contact{display:flex;gap:10px;padding:10px 12px;border-bottom:1px solid var(--line);cursor:pointer;transition:background .15s}.contact:hover{background:var(--hover)}.contact.sel{background:var(--sel)}
-.av{width:40px;height:40px;border-radius:50%;background:#b0bcc3;color:#fff;display:grid;place-items:center;font-weight:600;flex:none;font-size:18px}.contact.sel .av,.hd .av.named{background:var(--accent)}
-.contact .t{min-width:0;flex:1}.contact .n{font-weight:600;font-variant-numeric:tabular-nums}.contact .l{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:13px}
-.contact .row1,.contact .row2{display:flex;gap:6px;justify-content:space-between;align-items:center}.contact .when{font-size:11px;color:var(--muted)}.contact .when.new{color:var(--accent)}
-.badge{background:var(--accent);color:#fff;border-radius:99px;min-width:18px;height:18px;padding:0 5px;font-size:11px;font-weight:600;display:grid;place-items:center;animation:pop .25s ease-out}
-.contact .l.unread{font-weight:600;color:var(--ink)}
-/* the conversation */
-#strip{display:flex;gap:8px;align-items:center;padding:6px 12px;background:var(--code);border-bottom:1px solid var(--line);font-size:12.5px;flex-wrap:wrap}
-#strip b{font-variant-numeric:tabular-nums}#strip .arrow{color:var(--muted)}
-.who{display:flex;flex-direction:column;min-width:0;flex:1}.who .nm{font-weight:700;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.who .ph{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
-.who .st{font-size:12px;color:var(--accent);font-weight:600;min-height:16px}
-#chat{background:var(--chat);overflow:auto;flex:1;padding:14px 8%;display:flex;flex-direction:column;gap:3px;scroll-behavior:smooth}
-#chat.swap{animation:fade .22s ease-out}
-.b{max-width:78%;padding:6px 9px 4px;border-radius:9px;background:var(--them);box-shadow:0 1px 1px rgba(0,0,0,.13);word-wrap:break-word;white-space:pre-wrap;position:relative}
-.b.new{animation:pop .22s ease-out}
-.b.me{align-self:flex-end;background:var(--me);border-top-right-radius:2px}.b.them{align-self:flex-start;border-top-left-radius:2px}
-.b .meta{font-size:11px;color:var(--muted);margin-top:1px;display:flex;gap:6px;justify-content:flex-end;align-items:center}
-.tick{letter-spacing:-3px;transition:color .4s}.tick.read{color:var(--blue)}.tick.pend{letter-spacing:0}.fail{color:var(--bad)}.tag{background:var(--code);border-radius:4px;padding:0 4px}
-.lat{align-self:flex-start;font-size:11px;color:var(--muted);margin:-1px 0 5px 4px}.sep{align-self:center;font-size:11.5px;color:var(--muted);background:var(--panel);border-radius:8px;padding:2px 10px;margin:8px 0;box-shadow:0 1px 1px rgba(0,0,0,.1)}
-.dots{display:inline-flex;gap:4px;padding:6px 4px}.dots i{width:7px;height:7px;border-radius:50%;background:var(--muted);animation:blink 1.2s infinite}.dots i:nth-child(2){animation-delay:.2s}.dots i:nth-child(3){animation-delay:.4s}
-.copybtn{margin-top:4px;font-size:12px}
-.composer{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line);background:var(--panel);flex-wrap:wrap}.composer input#msg{flex:1;min-width:140px;border-radius:99px;padding:8px 14px}
-#otpbar{padding:8px 12px;background:#fff8e1;color:#4a3b00;border-bottom:1px solid var(--line);display:flex;gap:8px;align-items:center;flex-wrap:wrap}@media (prefers-color-scheme:dark){#otpbar{background:#3a3000;color:#fff3c4}}
-#otpbar b{font-size:20px;letter-spacing:3px;font-variant-numeric:tabular-nums}
-.welcome{margin:auto;max-width:460px;background:var(--panel);border-radius:14px;padding:18px 20px;box-shadow:0 2px 10px rgba(0,0,0,.12)}.welcome h2{margin:0 0 6px;font-size:17px}.welcome ol{margin:8px 0 0 18px;padding:0}.welcome li{margin:6px 0}
-.empty{margin:auto;color:var(--muted);text-align:center;max-width:320px}
-/* the QA tools */
-.tabs{display:flex;border-bottom:1px solid var(--line)}.tabs button{flex:1;border:0;border-radius:0;background:none;padding:9px 4px;color:var(--muted);font-size:13px}.tabs button.on{color:var(--ink);border-bottom:2px solid var(--accent);font-weight:600}
-.pane{overflow:auto;flex:1;padding:8px;scroll-behavior:smooth}.explain{font-size:12.5px;color:var(--muted);background:var(--code);border-radius:8px;padding:7px 9px;margin-bottom:8px}
-.ev{border:1px solid var(--line);border-radius:8px;margin-bottom:6px;overflow:hidden}.ev>div{padding:5px 8px;display:flex;gap:8px;cursor:pointer;align-items:center;flex-wrap:wrap}
-.ev .d{font-size:11px;font-weight:700;padding:0 6px;border-radius:4px;background:var(--code)}.ev pre{margin:0;padding:8px;background:var(--code);font-size:11px;overflow:auto;max-height:260px;display:none}.ev.open pre{display:block}
-table{width:100%;border-collapse:collapse;font-size:12px}td,th{padding:4px 6px;border-bottom:1px solid var(--line);text-align:left}th{color:var(--muted);font-weight:600}
-label.f{display:flex;flex-direction:column;gap:2px;margin-bottom:8px;font-size:12px;color:var(--muted)}label.f input{color:var(--ink)}.row{display:flex;gap:6px;align-items:center;margin-bottom:8px;flex-wrap:wrap}
-.hint{font-size:12px;color:var(--muted)}h3{margin:14px 0 6px;font-size:13px}
-#toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:#111b21;color:#fff;padding:8px 16px;border-radius:99px;font-size:13px;opacity:0;pointer-events:none;transition:all .25s;z-index:20}#toast.on{opacity:.94;transform:translate(-50%,0)}
-dialog{border:0;border-radius:14px;max-width:640px;width:92vw;padding:0;background:var(--panel);color:var(--ink);box-shadow:0 10px 40px rgba(0,0,0,.35)}dialog::backdrop{background:rgba(0,0,0,.45)}
-dialog .in{padding:18px 22px;max-height:80vh;overflow:auto}dialog h2{margin:0 0 8px}dialog dt{font-weight:600;margin-top:8px}dialog dd{margin:2px 0 0 0;color:var(--muted)}
-@keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}to{opacity:1;transform:none}}
-@keyframes fade{from{opacity:.2;transform:translateX(10px)}to{opacity:1;transform:none}}
-@keyframes blink{0%,60%,100%{opacity:.25;transform:translateY(0)}30%{opacity:1;transform:translateY(-3px)}}
-@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
-</style>
-</head>
-<body>
-<header>
-  <h1>Meta simulator</h1><span class="sub">a stand-in for WhatsApp and Meta, for testing the product</span>
-  <div class="seg" id="view"><button data-v="phone" class="on" title="You hold a customer's mobile phone and chat with shops">📱 Customer phones</button><button data-v="biz" title="You are the shop owner: see the shop's customers">🏪 Shop side</button></div>
-  <span id="live" class="pill">connecting…</span><span id="hook" class="pill"></span>
-  <span style="flex:1"></span><button id="help">❓ How this works</button><button id="reset" title="Delete every message in the simulator">Clear all chats</button>
-</header>
-<div id="bar"></div>
-<main>
-  <section id="left"><div class="hd" id="listhd"></div><div class="list" id="chats"></div><div class="hd" id="newchat"></div></section>
-  <section>
-    <div id="strip"></div>
-    <div class="hd"><div class="av" id="cav">?</div><div class="who"><div class="nm" id="cname">Pick a chat</div><div class="ph" id="cnum"></div><div class="st" id="cstat"></div></div>
-      <button id="savec" hidden>Save contact</button>
-      <div class="seg" id="role" hidden><button data-r="customer" class="on" title="Type as the customer, from the customer's phone">As the customer</button><button data-r="owner" title="Type as the shop owner, from the WhatsApp Business app (the product sees an echo)">As the shop owner</button></div></div>
-    <div id="otpbar" hidden><span>🔑 Latest sign-in code on this phone:</span><b id="otpcode"></b><button id="otpcopy">Copy</button><span class="hint" id="otpwhen"></span></div>
-    <div id="chat"></div>
-    <div class="composer"><input id="msg" placeholder="Type a message" autocomplete="off"><button class="primary" id="send">Send</button>
-      <button id="voice" title="Send a voice note (pick an audio file)">🎤</button><button id="photo" title="Send a photo (pick an image)">📷</button><input type="file" id="pick" hidden><button id="frag" title="Send three short messages 2 seconds apart, like a customer typing in bursts">3 fragments</button></div>
-  </section>
-  <section style="border-right:0">
-    <div class="tabs" id="tabs"><button class="on" data-p="wire" title="Everything sent between this simulator and the product">Activity log</button><button data-p="timing" title="How fast the product answered">Reply speed</button><button data-p="audit" title="A summary and a table for the selected phone">Report</button><button data-p="set" title="Make things go wrong, connection settings">Test controls</button></div>
-    <div class="pane" id="p-wire"></div><div class="pane" id="p-audit" hidden></div><div class="pane" id="p-timing" hidden></div><div class="pane" id="p-set" hidden></div>
-  </section>
-</main>
-<div id="toast"></div>
-<dialog id="helpdlg"><div class="in" id="helpbody"></div></dialog>
+:root{--lw:392px;--g:#008069;--g2:#00a884;--bg:#efeae2;--out:#d9fdd3;--tx:#111b21;--mu:#667781;--line:#e9edef}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{font:14px/1.35 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:#e6ebee;color:#111b21;overflow:hidden}
+#dock{position:fixed;left:0;right:var(--lw);top:0;height:46px;display:flex;align-items:center;gap:8px;padding:0 14px;background:#fff;border-bottom:1px solid #d5dce0;z-index:5000;overflow-x:auto;white-space:nowrap}
+#dock b{font-weight:600;color:#54656f;margin-right:4px}
+.chip{border:1px solid #cdd5da;background:#f3f5f6;color:#111b21;border-radius:16px;padding:4px 12px;font:inherit;cursor:pointer}
+.chip.on{border-color:var(--g2);color:#075e54;background:#e7f7f1}.chip:hover{background:#e4e9ec}.chip.add{background:var(--g2);border-color:var(--g2);color:#fff;font-weight:600}
+#newnum,#newlab{background:#fff;border:1px solid #cdd5da;color:#111b21;border-radius:16px;padding:4px 12px;font:inherit;width:150px}
+#tray{position:fixed;left:16px;top:58px;width:max-content;min-width:260px;max-width:380px;max-height:calc(100vh - 80px);background:#fff;border:1px solid #d5dce0;border-radius:18px;box-shadow:0 18px 50px #0004;z-index:7000;display:none;flex-direction:column;overflow:hidden}#tray.show{display:flex}
+#phonesBtn{position:fixed;left:16px;top:12px;z-index:7001;box-shadow:0 3px 12px #0003;padding:8px 16px}
+#tray.drop{background:#eef8f4}#ws.drop{outline:3px dashed #00a884;outline-offset:-10px}
+#tray header{padding:16px 16px 6px;display:flex;align-items:baseline;gap:8px}#tray h2{margin:0;font-size:18px;flex:1}#cnt{color:#8696a0;font-size:12.5px}
+.trayadd{padding:6px 16px 12px}.trayadd .chip{width:100%;padding:8px}
+#cards{flex:1;overflow:auto;padding:4px 12px 12px;display:flex;flex-direction:column;gap:8px}
+.card2{display:flex;gap:11px;align-items:center;padding:10px 12px;border-radius:14px;background:#f6f8f9;border:1px solid #e3e8eb;cursor:grab;touch-action:none;user-select:none;transition:box-shadow .15s,transform .15s}
+.card2:hover{background:#fff;box-shadow:0 3px 12px #0001;transform:translateY(-1px)}
+.card2.on{background:#e9f8f1;border-color:#9ad9be}.card2.lift{opacity:.35}
+.card2 .av{width:42px;height:42px}.card2 .tx{flex:0 1 auto;min-width:0;margin-right:6px}.card2 .t1{font-weight:600;font-size:14px;white-space:normal;word-break:break-word}
+.card2 .t2{font-size:12px;color:#667781}.card2 .dot{width:9px;height:9px;border-radius:50%;background:#c5ced3;flex:none}.card2.on .dot{background:#25d366}
+.card2 .badge{margin-left:2px}
+.ghost{position:fixed;z-index:9500;width:300px;pointer-events:none;box-shadow:0 14px 34px #0005;transform:rotate(-2deg);opacity:.95;cursor:grabbing}
+#tray .hint{width:0;min-width:100%;padding:12px 16px;color:#8696a0;font-size:12px;border-top:1px solid #eef1f3}
+#pop{position:fixed;inset:0;background:#0006;z-index:9000;display:flex;align-items:center;justify-content:center}#pop[hidden]{display:none}
+.pc{background:#fff;border-radius:16px;padding:22px;width:360px;box-shadow:0 14px 50px #0005}.pc h3{margin:0 0 4px;font-size:18px}.pc p{margin:0 0 6px;color:#667781;font-size:13px}
+.pc label{display:block;font-size:12px;color:#008069;margin:14px 0 4px;font-weight:600}.pc input{width:100%;border:1px solid #cdd5da;border-radius:8px;padding:9px 11px;font:inherit}
+.nr{display:flex;align-items:center;border:1px solid #cdd5da;border-radius:8px;overflow:hidden}.nr span{padding:9px 10px;background:#f0f2f5;color:#3b4a54;font-weight:600}.nr input{border:0;border-radius:0}
+#perr{color:#d32f2f;font-size:12.5px;min-height:18px;margin-top:8px}.pa{display:flex;justify-content:flex-end;gap:10px;margin-top:8px}
+#ws{position:fixed;left:0;top:0;bottom:0;right:0;background:radial-gradient(#c3ccd2 1px,transparent 1px) 0 0/26px 26px,#e6ebee;overflow:auto}
+#log{position:fixed;right:16px;top:58px;width:460px;max-height:calc(100vh - 80px);background:#fff;border:1px solid #d5dce0;border-radius:18px;box-shadow:0 18px 50px #0004;z-index:7000;display:none;flex-direction:column;overflow:hidden;color:#111b21}
+#log.show{display:flex}#log.wide{width:min(900px,calc(100vw - 32px))}
+#devBtn{position:fixed;right:16px;top:12px;z-index:7001;box-shadow:0 3px 12px #0003;padding:8px 16px}
+#log header{padding:16px 16px 6px;display:flex;align-items:baseline;gap:8px}
+#log header h2{margin:0;font-size:18px;flex:1}
+.tabs{display:flex;gap:6px;padding:6px 16px 10px}
+.tabbody{display:flex;flex-direction:column;flex:1;min-height:0}.tabbody[hidden]{display:none}
+.nrow{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid #eef1f3}.nm2{flex:1;min-width:0}.nrow .t1{font-weight:600}.nrow .t2{font-size:12px;color:#667781}
+.nst{font-size:12px;color:#667781;min-width:48px;text-align:right}.switch{appearance:none;-webkit-appearance:none;width:42px;height:24px;border-radius:12px;background:#c5ced3;position:relative;cursor:pointer;transition:background .15s;flex:none;border:0;margin:0}.switch:checked{background:#25d366}.switch:after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0004;transition:left .15s}.switch:checked:after{left:20px}
+.phone.active{box-shadow:0 14px 34px #0005,0 0 0 3px #25d366,inset 0 0 0 2px #3a444a,inset 0 0 0 4px #0b0e10}
+#netlist{overflow:auto;flex:1;min-height:220px}.hintx{padding:2px 16px 10px;color:#667781;font-size:12.5px}
+#log .tools{padding:10px 14px;border-bottom:1px solid #e1e6e9;display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;font-size:12.5px;color:#54656f}
+#log .tools button,.mini{background:#f3f5f6;border:1px solid #cdd5da;color:#111b21;border-radius:6px;padding:3px 9px;font:inherit;cursor:pointer}
+#rows{flex:1;min-height:260px;overflow:auto;font:12px/1.35 ui-monospace,Consolas,monospace}
+.row{padding:6px 14px;border-bottom:1px solid #eef1f3;cursor:pointer}.row:hover{background:#f5f7f8}
+.row .t{color:#8696a0}.row .k{display:inline-block;min-width:34px;font-weight:700}
+.k.in{color:#1a7fb5}.k.out{color:#0a9d56}.k.err{color:#d32f2f}
+.row pre{margin:6px 0 0;white-space:pre-wrap;word-break:break-all;color:#3b4a54;font-size:11px;max-height:260px;overflow:auto}
+/* ------------------------------------------------ the phone */
+.phone{position:absolute;width:318px;border-radius:46px;background:linear-gradient(145deg,#2b3338,#0c0f11);padding:0 10px 10px;box-shadow:0 14px 34px #0005,inset 0 0 0 2px #3a444a,inset 0 0 0 4px #0b0e10;user-select:none}
+.phone.closed{display:none}
+.phone.pop{animation:pop .16s ease-out}.phone.poof{animation:poof .16s ease-in forwards}.phone.glide{transition:left .22s ease,top .22s ease}
+@keyframes pop{from{transform:scale(.94);opacity:0}to{transform:none;opacity:1}}
+@keyframes poof{to{transform:scale(.94);opacity:0}}
+.minip{position:fixed;z-index:9500;width:92px;height:168px;border-radius:18px;background:linear-gradient(145deg,#2b3338,#0c0f11);padding:5px;pointer-events:none;box-shadow:0 10px 24px #0004}
+.minip .ms{height:100%;border-radius:14px;background:#fff;overflow:hidden;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center}
+.minip .mh{height:26px;width:100%;background:var(--g);flex:none}.minip .av{width:34px;height:34px;font-size:14px;margin-top:6px}
+.minip .t1{font-size:9.5px;font-weight:600;padding:0 4px;word-break:break-word}.minip .t2{font-size:8.5px;color:#667781}
+.trash{background:none;border:0;cursor:pointer;opacity:0;font-size:15px;padding:4px 6px;border-radius:8px}.card2:hover .trash{opacity:.7}.trash:hover{background:#fde8e8;opacity:1}
+.boot{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:#000;color:#fff}
+.boot.p1 .wm{font-size:27px;letter-spacing:6px;font-weight:700}
+.boot.p2 .sm{font-size:13px;color:#aab4ba}.boot.p2 .spin{width:34px;height:34px;border:3px solid #333;border-top-color:#fff;border-radius:50%;animation:spin .9s linear infinite}
+.boot.p3{background:#fff;color:#54656f}.boot.p3 svg{width:74px;height:74px;fill:#25d366}.boot.p3 .wa{font-size:22px;font-weight:600;color:#111b21}.boot.p3 .fm{position:absolute;bottom:34px;font-size:12px;color:#8696a0}
+@keyframes spin{to{transform:rotate(360deg)}}
+.netbar{background:#fff3cd;color:#664d03;font-size:12px;text-align:center;padding:5px;flex:none}
+#tray{transition:opacity .2s}#tray.dim{opacity:.3}
+.grip{height:34px;display:flex;align-items:center;justify-content:center;position:relative;cursor:grab}
+.grip:active{cursor:grabbing}.grip i{width:8px;height:8px;border-radius:50%;background:#10202b;box-shadow:inset 0 0 0 1px #334}
+.badge2{position:absolute;left:12px;top:6px;max-width:255px;background:#ffffff1c;color:#fff;border-radius:11px;padding:2px 10px;font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:text}.badge2:hover{background:#ffffff33}.badge2 b{font-weight:600}.badge2 span{opacity:.8}
+.grip u{position:absolute;right:14px;top:5px;width:20px;height:20px;border-radius:50%;text-decoration:none;color:#8a979e;text-align:center;line-height:19px;font-size:15px;cursor:pointer}
+.grip u:hover{background:#ffffff1c;color:#fff}
+.screen{height:540px;border-radius:34px;overflow:hidden;background:#fff;color:var(--tx);position:relative;display:flex;flex-direction:column}
+.status{height:26px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 22px;font-size:12px;font-weight:600;color:#fff;background:var(--g)}
+.status.l{background:#fff;color:#111b21}
+.status span:last-child{letter-spacing:1px;font-size:11px}
+.view{flex:1;display:flex;flex-direction:column;min-height:0;position:relative}
+.top{background:var(--g);color:#fff;padding:8px 12px 10px;display:flex;align-items:center;gap:10px;flex:none}
+.top h1{font-size:19px;font-weight:600;margin:0;flex:1}
+.top .sub{font-size:11.5px;opacity:.82}
+.ib{background:none;border:0;color:inherit;font-size:20px;line-height:1;padding:4px 6px;border-radius:50%;cursor:pointer}.ib:hover{background:#ffffff24}
+.av{width:40px;height:40px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:600;font-size:16px;background:#8696a0}
+.av svg{width:60%;height:60%;fill:#fff}
+.srch{margin:8px 12px;background:#f0f2f5;border-radius:20px;padding:7px 14px;border:0;font:inherit;width:calc(100% - 24px)}
+.list{flex:1;overflow:auto}
+.chat{display:flex;gap:12px;padding:9px 14px;cursor:pointer;align-items:center}.chat:hover,.chat.sel{background:#f5f6f6}
+.chat .m{flex:1;min-width:0;border-bottom:1px solid var(--line);padding-bottom:9px;margin-bottom:-9px}
+.chat .r1,.chat .r2{display:flex;justify-content:space-between;gap:8px;align-items:center}
+.chat .nm{font-weight:500;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chat .tm{font-size:11px;color:var(--mu);white-space:nowrap}.chat .tm.un{color:var(--g2)}
+.chat .pv{color:var(--mu);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;gap:3px;align-items:center}
+.badge{background:var(--g2);color:#fff;border-radius:10px;min-width:19px;height:19px;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;padding:0 5px}
+.empty{padding:40px 24px;text-align:center;color:var(--mu)}
+.fab{position:absolute;right:16px;bottom:18px;width:54px;height:54px;border-radius:16px;background:var(--g2);color:#fff;border:0;font-size:26px;box-shadow:0 3px 10px #0004;cursor:pointer}
+.tk{display:inline-flex;align-items:center;vertical-align:middle;margin-right:2px}.tick{font-size:12.5px;letter-spacing:-3px;margin-right:3px;color:#8696a0}.tick.read{color:#53bdeb}.tick.fail{color:#e53935;letter-spacing:0}
+/* chat */
+.msgs{flex:1;overflow:auto;padding:10px 10px 6px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='60' height='60'%3E%3Ccircle cx='8' cy='8' r='1.2' fill='%23d9d2c5'/%3E%3Ccircle cx='38' cy='34' r='1.2' fill='%23d9d2c5'/%3E%3C/svg%3E");display:flex;flex-direction:column;gap:2px;user-select:text}
+.day{align-self:center;background:#fff;color:var(--mu);font-size:11.5px;border-radius:8px;padding:3px 10px;margin:8px 0;box-shadow:0 1px 1px #0001}
+.b{max-width:80%;padding:5px 8px 4px;border-radius:9px;background:#fff;box-shadow:0 1px 1px #0001;position:relative;white-space:pre-wrap;word-break:break-word;font-size:14.2px}
+.b.me{align-self:flex-end;background:var(--out)}.b.th{align-self:flex-start}
+.b .ft{float:right;margin:6px 0 -2px 10px;font-size:10.5px;color:var(--mu);display:flex;align-items:center;gap:1px}
+.b.em{background:none;box-shadow:none;font-size:30px}
+.b .q{background:#00000010;border-left:3px solid var(--g2);border-radius:5px;padding:3px 6px;margin:0 0 4px;font-size:12.5px;color:#444}
+.comp{display:flex;gap:6px;padding:6px 8px 8px;background:var(--bg);align-items:flex-end;flex:none}
+.comp textarea{flex:1;border:0;border-radius:22px;padding:10px 14px;font:inherit;resize:none;max-height:90px;height:42px;outline:none;background:#fff}
+.send{width:44px;height:44px;border-radius:50%;border:0;background:var(--g2);color:#fff;font-size:18px;cursor:pointer;flex:none}
+.blocked{background:#f0f2f5;padding:14px;text-align:center;color:var(--mu);flex:none;cursor:pointer}
+.bar{background:#f0f2f5;color:#54656f;padding:8px 14px;font-size:12.5px;text-align:center;flex:none}
+/* in-phone overlays */
+.menu{position:absolute;z-index:30;background:#fff;color:var(--tx);border-radius:10px;box-shadow:0 6px 24px #0006;padding:6px 0;min-width:180px}
+.menu div{padding:10px 18px;cursor:pointer;font-size:14.5px}.menu div:hover{background:#f0f2f5}.menu div.dg{color:#d32f2f}
+.heads{position:absolute;left:8px;right:8px;top:30px;z-index:40;background:#fffffff2;color:var(--tx);border-radius:14px;box-shadow:0 6px 22px #0005;padding:9px 12px;display:flex;gap:10px;align-items:center;cursor:pointer;animation:drop .25s ease-out}
+.heads .av{width:34px;height:34px;font-size:14px}.heads .tt{font-weight:600;font-size:13.5px}.heads .bd{font-size:13px;color:#3b4a54;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.heads .w{min-width:0;flex:1}.heads small{color:var(--mu);font-size:10.5px;align-self:flex-start}
+@keyframes drop{from{transform:translateY(-30px);opacity:0}to{transform:none;opacity:1}}
+.modal{position:absolute;inset:0;background:#0007;z-index:35;display:flex;align-items:center;justify-content:center;padding:24px}
+.card{background:#fff;color:var(--tx);border-radius:14px;padding:18px;width:100%}.card h3{margin:0 0 10px;font-size:16px}
+.card input{width:100%;border:0;border-bottom:2px solid var(--g2);padding:8px 2px;font:inherit;outline:none}
+.card .ac{display:flex;justify-content:flex-end;gap:16px;margin-top:16px}.card .ac button{background:none;border:0;color:var(--g);font:inherit;font-weight:600;cursor:pointer}
+.err{color:#d32f2f;font-size:12.5px;margin-top:6px;min-height:16px}
+.form{padding:14px}.form label{display:block;font-size:12px;color:var(--g);margin:12px 0 2px}
+.form input{width:100%;border:0;border-bottom:1px solid #cfd8dc;padding:8px 2px;font:inherit;outline:none}.form input:focus{border-color:var(--g2)}
+.sbtn{display:block;margin:20px auto 0;background:var(--g2);color:#fff;border:0;border-radius:22px;padding:10px 28px;font:inherit;font-weight:600;cursor:pointer}
+.ph{padding:11px 16px;display:flex;gap:12px;align-items:center;cursor:pointer}.ph:hover{background:#f5f6f6}
+.sec{padding:8px 16px;color:var(--g);font-size:12.5px;font-weight:600}
+.toast{position:absolute;left:50%;bottom:76px;transform:translateX(-50%);background:#323232;color:#fff;border-radius:18px;padding:8px 16px;z-index:50;font-size:13px;max-width:85%;text-align:center}
+</style></head><body>
+<button class="chip add" id="phonesBtn">Phones <span id="pcount"></span></button>
+<aside id="tray"><header><h2>Phones</h2><span id="cnt"></span><button class="mini" id="trayx" title="Collapse">‹</button></header>
+<div class="trayadd"><button class="chip add" id="addphone">+ Add phone</button></div>
+<div id="cards"></div>
+<div class="hint">Click a phone to open or close it, or drag it onto the desk where you want it.</div></aside>
+<div id="ws"></div>
+<div id="pop" hidden><div class="pc"><h3>Add a phone</h3><p>Any Indian mobile number. A phone can be closed, or deleted from the Phones list.</p>
+<label>Mobile number</label><div class="nr"><span>+91</span><input id="pnum" inputmode="numeric" maxlength="14" placeholder="98000 01001" autocomplete="off"></div>
+<label>Name for this phone (optional)</label><input id="plab" maxlength="24" placeholder="e.g. Customer, Owner" autocomplete="off"><div id="perr"></div>
+<div class="pa"><button class="chip" id="pno">Cancel</button><button class="chip add" id="pyes">Add phone</button></div></div></div>
+<button class="chip add" id="devBtn">Developer tools</button>
+<aside id="log"><header><h2>Developer tools</h2><button class="mini" id="logwide" title="Expand">⤢</button><button class="mini" id="logx" title="Close">›</button></header>
+<div class="tabs"><button class="chip on" data-tab="logs">Logs</button><button class="chip" data-tab="net">Network</button></div>
+<div id="tab_logs" class="tabbody"><div class="tools"><button class="mini" id="logclear">Clear view</button><button class="mini" id="verify">Verify webhook</button></div>
+<div style="padding:6px 14px;display:flex;gap:6px;border-bottom:1px solid #e1e6e9"><button class="mini f on" data-f="all">All</button><button class="mini f" data-f="webhook">To product</button><button class="mini f" data-f="api">From product</button><button class="mini f" data-f="bad">Failures</button></div>
+<div id="rows"></div></div>
+<div id="tab_net" class="tabbody" hidden><div class="hintx">For the highlighted phone (the one you clicked last). Network off: messages to it stay at one tick, and what it sends waits with a clock until it is back.</div><div id="netlist"></div></div></aside>
 <script>
-const S={biz:[],customers:{},msgs:new Map(),wire:[],settings:{},typing:{},pnid:null,cust:null,role:'customer',tab:'wire',view:'phone',pending:[],drawn:new Set(),threadKey:'',follow:true};
-const LS=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
-const SV=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
-S.saved=LS('sim.saved',{}); S.seen=LS('sim.seen',{});            // like a real phone: the contacts you saved, and what you have already opened
-const $=s=>document.querySelector(s), el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!==undefined)e.textContent=x;return e};
-const api=(p,b)=>fetch('/sim/api/'+p,b===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)}).then(r=>r.json());
-const fmt=t=>new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'});
-const hm=t=>new Date(t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
-const sec=(a,b)=>((b-a)).toFixed(1)+' s';
-const digits=s=>String(s||'').replace(/\D/g,'');
-const num=d=>{d=digits(d);return d.length===12&&d.startsWith('91')?'+91 '+d.slice(2,7)+' '+d.slice(7):'+'+d};
-const clock=t=>{const d=new Date(t*1000),n=new Date();return d.toDateString()===n.toDateString()?hm(t):d.toLocaleDateString([],{day:'2-digit',month:'short'})};
-const shops=()=>S.biz.filter(b=>b.kind==='business');
-const bizOf=pn=>S.biz.find(b=>b.pnid===pn)||{name:'?',display:'',kind:'business',pnid:pn};
-const skey=(wa,b)=>wa+'|'+digits(b.display);                      // a saved contact belongs to one phone
-const saved=b=>S.saved[skey(S.cust,b)];                          // the name this phone gave that number, if any
-const label=b=>saved(b)||num(b.display);
-const msgsOf=(pn,wa)=>[...S.msgs.values()].filter(m=>m.pnid===pn&&m.customer===wa).sort((a,b)=>a.ts-b.ts);
-const thread=()=>msgsOf(S.pnid,S.cust);
-const toPhone=m=>m.direction!=='in';
-const unreadOf=(wa,b)=>[...S.msgs.values()].filter(m=>m.pnid===b.pnid&&m.customer===wa&&toPhone(m)&&m.ts>(S.seen[wa+'|'+b.pnid]||0)).length;
-const unreadPhone=wa=>S.biz.reduce((a,b)=>a+unreadOf(wa,b),0);
-function toast(t){const x=$('#toast');x.textContent=t;x.classList.add('on');clearTimeout(toast.t);toast.t=setTimeout(()=>x.classList.remove('on'),1900)}
-
-/* ---------------------------------------------------------------- switching: the phone (who is holding it) and the chat (who it is talking to) */
-function bestChat(wa){                                          // the chat with the newest message on that phone, else the first shop
-  const rows=S.biz.map(b=>({b,l:msgsOf(b.pnid,wa).slice(-1)[0]})).filter(r=>r.l).sort((x,y)=>y.l.ts-x.l.ts);
-  return rows.length?rows[0].b.pnid:(shops()[0]||S.biz[0]||{}).pnid}
-function pickPhone(wa){
-  if(!wa||S.cust===wa)return;S.cust=wa;S.pnid=bestChat(wa);S.pending=[];toast('📱 Now holding the phone '+num(wa));renderAll()}
-function pickChat(pn){
-  if(S.pnid===pn)return;S.pnid=pn;toast('💬 Opened the chat with '+label(bizOf(pn)));renderAll()}
-function pickShop(pn){
-  if(S.pnid===pn)return;S.pnid=pn;const ws=Object.keys(S.customers).map(w=>({w,l:msgsOf(pn,w).slice(-1)[0]})).sort((a,b)=>(b.l?b.l.ts:0)-(a.l?a.l.ts:0));
-  S.cust=ws.length?ws[0].w:null;toast('🏪 Now the shop '+num(bizOf(pn).display));renderAll()}
-function pickCustomer(wa){if(S.cust===wa)return;S.cust=wa;toast('💬 Opened the chat with '+num(wa));renderAll()}
-
-/* ---------------------------------------------------------------- the bar: which phone / which shop */
-function renderBar(){
-  const bar=$('#bar');bar.innerHTML='';const phone=S.view==='phone';
-  bar.appendChild(el('div','barlabel',phone?'📱 You are holding:':'🏪 You are the shop:'));
-  const chips=el('div','chips');
-  if(phone){Object.keys(S.customers).forEach(wa=>{const c=el('button','chip'+(wa===S.cust?' on':''),num(wa));const n=unreadPhone(wa)-(wa===S.cust?unreadOf(wa,bizOf(S.pnid)):0);
-      if(n>0)c.appendChild(el('span','dot',String(n)));c.title='Switch to this mobile phone';c.onclick=()=>pickPhone(wa);chips.appendChild(c)})}
-  else shops().forEach(b=>{const c=el('button','chip'+(b.pnid===S.pnid?' on':''),num(b.display));c.title=b.name;c.onclick=()=>pickShop(b.pnid);chips.appendChild(c)});
-  bar.appendChild(chips);
-  if(phone){const a=el('div','addphone');const i=el('input');i.id='newwa';i.placeholder='＋ add phone: +91 98765 43210';const b=el('button',null,'Add phone');
-    const add=async()=>{const v=i.value.trim();if(!v)return;await api('customers',{wa_id:v});const wa=digits(v);i.value='';setTimeout(()=>pickPhone(wa),250)};
-    b.onclick=add;i.onkeydown=e=>{if(e.key==='Enter')add()};a.append(i,b);bar.appendChild(a)}}
-
-/* ---------------------------------------------------------------- the list: chats on this phone / customers of this shop */
-function renderList(){
-  const box=$('#chats'),hd=$('#listhd'),nc=$('#newchat');box.innerHTML='';hd.innerHTML='';nc.innerHTML='';
-  const phone=S.view==='phone';
-  if(!S.cust&&phone){hd.appendChild(el('b',null,'Chats'));box.appendChild(el('div','empty','Add a phone above to start.'));return}
-  hd.appendChild(el('b',null,phone?'💬 Chats on '+num(S.cust):'💬 Customers of '+num(bizOf(S.pnid).display)));
-  if(phone){
-    const rows=S.biz.map(b=>({b,last:msgsOf(b.pnid,S.cust).slice(-1)[0]})).sort((x,y)=>(y.last?y.last.ts:0)-(x.last?x.last.ts:0));
-    rows.forEach(({b,last})=>{const n=b.pnid===S.pnid?0:unreadOf(S.cust,b),sv=saved(b);const c=el('div','contact'+(b.pnid===S.pnid?' sel':''));
-      c.appendChild(el('div','av',sv?sv[0].toUpperCase():'👤'));const t=el('div','t'),r1=el('div','row1'),r2=el('div','row2');
-      r1.appendChild(el('div','n',label(b)));if(last)r1.appendChild(el('div','when'+(n?' new':''),clock(last.ts)));
-      const l=el('div','l'+(n?' unread':''),last?((last.direction==='in'?'✓ ':'')+last.text):'Tap to start chatting');r2.appendChild(l);if(n)r2.appendChild(el('div','badge',String(n)));
-      t.append(r1);if(sv)t.append(el('div','l',num(b.display)));t.append(r2);c.appendChild(t);c.onclick=()=>pickChat(b.pnid);box.appendChild(c)});
-    const inp=el('input');inp.placeholder='＋ Chat with any number: +91 97000 00001';inp.style.flex='1';inp.setAttribute('list','numlist');
-    const dl=el('datalist');dl.id='numlist';S.biz.forEach(b=>{const o=el('option');o.value=num(b.display);dl.appendChild(o)});
-    const go=el('button',null,'Open');
-    const open=()=>{const d=digits(inp.value);if(!d)return;const hit=S.biz.find(b=>digits(b.display)===d||(d.length>=10&&digits(b.display).endsWith(d.slice(-10))));
-      if(hit){inp.value='';pickChat(hit.pnid)}else toast('No WhatsApp number in the simulator is '+num(d)+'. Numbers you can chat with: '+S.biz.map(b=>num(b.display)).join(', '))};
-    go.onclick=open;inp.onkeydown=e=>{if(e.key==='Enter')open()};nc.append(inp,go,dl)}
-  else{
-    const rows=Object.entries(S.customers).map(([wa,name])=>({wa,name,last:msgsOf(S.pnid,wa).slice(-1)[0]})).sort((x,y)=>(y.last?y.last.ts:0)-(x.last?x.last.ts:0));
-    rows.forEach(({wa,name,last})=>{const c=el('div','contact'+(wa===S.cust?' sel':''));c.appendChild(el('div','av',(name&&name!==wa?name:'👤')[0]));const t=el('div','t'),r1=el('div','row1'),r2=el('div','row2');
-      r1.appendChild(el('div','n',name&&name!==wa?name:num(wa)));if(last)r1.appendChild(el('div','when',clock(last.ts)));
-      r2.appendChild(el('div','l',last?((last.direction==='in'?'':'↩ ')+last.text):'no messages yet'));if(name&&name!==wa)t.appendChild(el('div','l',num(wa)));
-      t.append(r1,r2);c.appendChild(t);c.onclick=()=>pickCustomer(wa);box.appendChild(c)})}}
-
-/* ---------------------------------------------------------------- the conversation header: ALWAYS says which phone and who it is talking to */
-function renderHeader(){
-  const phone=S.view==='phone',strip=$('#strip');strip.innerHTML='';
-  const sb=$('#savec'),role=$('#role');
-  if(!S.cust||!S.pnid){$('#cname').textContent='Pick a chat';$('#cnum').textContent='';$('#cstat').textContent='';$('#cav').textContent='?';$('#cav').className='av';sb.hidden=true;role.hidden=true;return}
-  const b=bizOf(S.pnid);
-  if(phone){
-    strip.append(el('span',null,'📱 This phone:'),Object.assign(el('b'),{textContent:num(S.cust)}),el('span','arrow','➜'),el('span',null,'💬 talking to:'),Object.assign(el('b'),{textContent:num(b.display)}));
-    const sv=saved(b);$('#cname').textContent=sv||num(b.display);$('#cnum').textContent=sv?num(b.display)+' · saved contact':num(b.display)+' · not in your contacts';   // the number is always shown, even for a saved contact
-    $('#cav').textContent=sv?sv[0].toUpperCase():'👤';$('#cav').className='av'+(sv?' named':'');
-    sb.hidden=false;sb.textContent=sv?'Edit contact':'Save contact';
-    sb.onclick=()=>{const v=prompt('Name for '+num(b.display)+' on the phone '+num(S.cust)+' (leave empty to remove)',sv||'');if(v===null)return;if(v.trim())S.saved[skey(S.cust,b)]=v.trim();else delete S.saved[skey(S.cust,b)];SV('sim.saved',S.saved);renderAll()};
-    role.hidden=true;S.role='customer'}
-  else{
-    const nm=S.customers[S.cust];
-    strip.append(el('span',null,'🏪 This shop:'),Object.assign(el('b'),{textContent:num(b.display)}),el('span','arrow','➜'),el('span',null,'💬 talking to customer:'),Object.assign(el('b'),{textContent:num(S.cust)}));
-    $('#cname').textContent=nm&&nm!==S.cust?nm:num(S.cust);$('#cnum').textContent=num(S.cust)+' · customer';$('#cav').textContent='👤';$('#cav').className='av';
-    sb.hidden=true;role.hidden=false}
-  renderTyping()}
-function typingNow(){const t=S.typing[S.pnid+'|'+S.cust];return !!(t&&t*1000>Date.now())}
-function renderTyping(){
-  $('#cstat').textContent=typingNow()?'typing…':'';
-  const box=$('#chat');let d=box.querySelector('.typingbubble');
-  if(typingNow()&&S.cust&&S.pnid){if(!d){d=el('div','b them typingbubble new');d.innerHTML='<span class="dots"><i></i><i></i><i></i></span>';box.appendChild(d);box.scrollTop=box.scrollHeight}}
-  else if(d)d.remove()}
-
-/* ---------------------------------------------------------------- the chat itself */
+"use strict";
+const $=s=>document.querySelector(s);
+function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
+const S={phones:{},messages:[],wire:[],businesses:[],typing:{},settings:{},reserved:""};
+const UI={};            // wa -> {screen, partner, q}
+const notified=new Set();
+const P={};             // wa -> Phone
+let zTop=10,loaded=false,filter="all",activeWa=null;      // activeWa: the phone last clicked, whose network the Network tab shows
+const api=(m,u,b)=>fetch(u,{method:m,headers:{"content-type":"application/json"},body:b?JSON.stringify(b):undefined}).then(async r=>{let j={};try{j=await r.json()}catch(e){}return {ok:r.ok,status:r.status,...j}});
+const pad=n=>String(n).padStart(2,"0");
+const hms=ts=>{const d=new Date(ts*1000);return pad(d.getHours())+":"+pad(d.getMinutes())+":"+pad(d.getSeconds())};
+const hmsms=ts=>{const d=new Date(ts*1000);return hms(ts)+"."+String(d.getMilliseconds()).padStart(3,"0")};
+const dayKey=ts=>{const d=new Date(ts*1000);return d.getFullYear()+"-"+d.getMonth()+"-"+d.getDate()};
+function dayLabel(ts){const d=new Date(ts*1000),n=new Date();if(dayKey(ts)===dayKey(n/1000))return"Today";const y=new Date(n-864e5);if(dayKey(ts)===dayKey(y/1000))return"Yesterday";return d.toLocaleDateString(undefined,{day:"numeric",month:"long",year:"numeric"})}
+const stamp=ts=>dayKey(ts)===dayKey(Date.now()/1000)?hms(ts):new Date(ts*1000).toLocaleDateString(undefined,{day:"numeric",month:"short"});
+function fmt(n){return n.length===12&&n.startsWith("91")?"+91 "+n.slice(2,7)+" "+n.slice(7):"+"+n}
+const digits=s=>String(s||"").replace(/\D/g,"");
+/* every phone number here is an Indian mobile: ten digits after +91, however it was typed */
+function norm(s){let d=digits(s);if(d.length===11&&d[0]==="0")d=d.slice(1);if(d.length===12&&d.startsWith("91"))d=d.slice(2);return d.length===10&&/^[6-9]/.test(d)?"91"+d:""}
 function tick(m){
-  if(m.status==='failed')return el('span','fail','✗ '+(m.error||'failed'));
-  return el('span','tick '+(m.status==='read'?'read':''),['delivered','read'].includes(m.status)?'✓✓':'✓')}
-function otpLatest(){
-  const ms=[...S.msgs.values()].filter(m=>m.customer===S.cust&&m.direction!=='in'&&/\b\d{6}\b/.test(m.text)&&((S.biz.find(b=>b.pnid===m.pnid)||{}).kind==='platform'||(m.template||'').includes('otp'))).sort((a,b)=>b.ts-a.ts)[0];
-  return ms?{code:ms.text.match(/\b\d{6}\b/)[0],ts:ms.ts}:null}
-function renderOtp(){const o=S.view==='phone'&&S.cust?otpLatest():null;$('#otpbar').hidden=!o;if(!o)return;$('#otpcode').textContent=o.code;$('#otpwhen').textContent=fmt(o.ts)}
-function welcome(){
-  const w=el('div','welcome');w.innerHTML='<h2>👋 Start here</h2><div class="hint">This pretends to be WhatsApp, so you can test the product without a real phone.</div><ol>'+
-    '<li><b>Pick the mobile phone</b> you are holding: the number chips at the top. Add one with “Add phone”.</li>'+
-    '<li><b>Pick a chat</b> on the left: a shop number, or ＋ Start a chat. Your phone number and the number you are talking to are always shown at the top of the chat.</li>'+
-    '<li><b>Type like a customer</b> and watch the product answer.</li>'+
-    '<li>Sign-in codes sent by the product show up on the phone as a yellow bar.</li>'+
-    '<li><b>Test as a customer from a different phone than the shop owner’s.</b> If the phone you hold is the shop’s owner, the product treats your message as an owner command and answers with “I didn’t catch that. Try: add product…”. That is expected, not an error.</li></ol><div class="hint" style="margin-top:10px">Stuck? Press <b>❓ How this works</b> at the top.</div>';return w}
-function renderChat(){
-  const box=$('#chat');
-  if(!S.cust||!S.pnid){box.innerHTML='';box.appendChild(welcome());return}
-  const key=S.view+'|'+S.cust+'|'+S.pnid+'|'+S.role,fresh=key!==S.threadKey;
-  if(fresh){S.drawn=new Set();S.threadKey=key;box.classList.remove('swap');void box.offsetWidth;box.classList.add('swap')}
-  box.innerHTML='';
-  const ms=thread();let lastIn=null,prev=0,day='';
-  if(!ms.length&&!S.pending.length){box.appendChild(el('div','empty','No messages yet in this chat. Type a message below.'))}
-  ms.forEach(m=>{
-    const d=new Date(m.ts*1000).toDateString();if(d!==day){day=d;box.appendChild(el('div','sep',d===new Date().toDateString()?'Today':new Date(m.ts*1000).toLocaleDateString([], {day:'numeric',month:'long',year:'numeric'})))}
-    prev=m.ts;
-    const mine=S.role==='customer'?m.direction==='in':m.direction!=='in';
-    const b=el('div','b '+(mine?'me':'them')+(S.drawn.has(m.id)||fresh?'':' new'));S.drawn.add(m.id);b.appendChild(el('div',null,m.text));
-    const meta=el('div','meta');
-    if(m.direction==='echo')meta.appendChild(el('span','tag','Business app'));
-    if(m.direction==='in'&&m.t_ack_ms!=null)meta.appendChild(el('span',null,'product answered in '+m.t_ack_ms+' ms'));
-    meta.appendChild(el('span',null,hm(m.ts)));
-    if(m.direction==='in'&&S.role==='customer'||m.direction!=='in'&&S.role==='owner')meta.appendChild(tick(m));
-    const code=(m.direction!=='in'&&((S.biz.find(x=>x.pnid===m.pnid)||{}).kind==='platform'||(m.template||'').includes('otp')))?(m.text.match(/\b\d{6}\b/)||[])[0]:null;
-    if(code){const cb=el('button','copybtn','Copy code '+code);cb.onclick=()=>navigator.clipboard&&navigator.clipboard.writeText(code);b.appendChild(cb)}
-    b.appendChild(meta);box.appendChild(b);
-    if(m.direction==='in')lastIn=m;
-    else if(lastIn&&m.direction==='out'){box.appendChild(el('div','lat',`answered ${sec(lastIn.ts,m.ts)} after the customer's last message`));lastIn=null}
-  });
-  S.pending.filter(p=>p.pnid===S.pnid&&p.customer===S.cust).forEach(p=>{                // what you just typed shows at once, with a clock, until the simulator confirms it
-    const b=el('div','b me'+(p.drawn?'':' new'));p.drawn=true;b.appendChild(el('div',null,p.text));const meta=el('div','meta');meta.append(el('span',null,hm(p.ts/1000)),p.failed?el('span','fail','✗ not sent'):el('span','tick pend','🕓'));b.appendChild(meta);box.appendChild(b)});
-  box.scrollTop=box.scrollHeight;renderTyping();markSeen()}
-function markSeen(){
-  if(S.view!=='phone'||!S.cust||!S.pnid)return;const k=S.cust+'|'+S.pnid,ms=thread();const last=ms.length?ms[ms.length-1].ts:0;
-  if((S.seen[k]||0)<last){S.seen[k]=last;SV('sim.seen',S.seen);renderList();renderBar()}}
+  const s=m.status,span=el("span","tk");let svg;
+  if(s==="failed")svg='<svg width="14" height="14" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6" fill="#e53935"/><rect x="6.2" y="3" width="1.6" height="5" rx=".8" fill="#fff"/><circle cx="7" cy="10" r=".95" fill="#fff"/></svg>';
+  else if(s==="accepted")svg='<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="#8696a0" stroke-width="1.3" stroke-linecap="round"><circle cx="7" cy="7" r="5.5"/><path d="M7 3.8V7l2.1 1.4"/></svg>';
+  else{const c=s==="read"?"#53bdeb":"#8696a0",two=s==="delivered"||s==="read";
+    svg='<svg width="'+(two?17:13)+'" height="11" viewBox="0 0 '+(two?17:13)+' 11" fill="none" stroke="'+c+'" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6l3 3L10.5 2"/>'+(two?'<path d="M6.2 8.2L7 9l6.5-7"/>':'')+'</svg>'}
+  span.innerHTML=svg;span.title=s;return span}
+const COLORS=["#6a7be0","#d9534f","#e28a2b","#2aa198","#8e5bd1","#c2528b","#3b8f5a","#5b86a6"];
+const colorOf=n=>COLORS[parseInt(n.slice(-3),10)%COLORS.length];
+const PERSON='<svg viewBox="0 0 24 24"><path d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9zm0 2c-3.6 0-8 1.8-8 5v2h16v-2c0-3.2-4.4-5-8-5z"/></svg>';
+function avatar(phone,n){const a=el("div","av");const nm=phone.contacts()[n];if(nm){a.textContent=nm.trim().charAt(0).toUpperCase();a.style.background=colorOf(n)}else a.innerHTML=PERSON;return a}
+function exists(n){return !!S.phones[n]||S.businesses.some(b=>digits(b.display)===n)}
 
-/* ---------------------------------------------------------------- the QA tools. Every log reads top to bottom: oldest first, newest at the bottom */
-function atBottom(p){return p.scrollHeight-p.scrollTop-p.clientHeight<60}
-function renderWire(){
-  const p=$('#p-wire'),stick=S.follow&&(atBottom(p)||!p.dataset.ready);p.innerHTML='';p.dataset.ready='1';
-  p.appendChild(el('div','explain','Everything this simulator sent to the product (⇢ webhooks) and received from it (⇠ API calls). Oldest at the top, newest at the bottom. Click a row to see the raw message.'));
-  S.wire.forEach(e=>{const w=el('div','ev');const h=el('div');
-    const lab={webhook_out:'⇢ TO PRODUCT',api_in:'⇠ FROM PRODUCT',api_out:'↩ OUR REPLY',webhook_verify:'GET VERIFY'}[e.dir]||e.dir;
-    h.appendChild(el('span','d',lab));h.appendChild(el('span',null,e.label||e.path||''));
-    const code=e.status??e.error;h.appendChild(el('span',e.status===200?'':'fail',String(code??'')));if(e.ms!=null)h.appendChild(el('span','hint',e.ms+' ms'));
-    h.appendChild(el('span','hint',fmt(e.t)));const pre=el('pre',null,JSON.stringify(e.body,null,2));h.onclick=()=>w.classList.toggle('open');w.append(h,pre);p.appendChild(w)});
-  if(stick)p.scrollTop=p.scrollHeight}
-function renderTiming(){
-  const p=$('#p-timing');p.innerHTML='';p.appendChild(el('div','explain','How fast the product answered each customer message of the open chat’s shop. Oldest at the top, newest at the bottom. “First reply” includes the product’s intentional human-like waiting.'));
-  const ins=[...S.msgs.values()].filter(m=>m.direction==='in'&&m.pnid===S.pnid).sort((a,b)=>a.ts-b.ts).slice(-40);
-  const t=el('table');t.innerHTML='<tr><th>Customer message</th><th>Product answered in</th><th>First reply after</th><th>Read after</th></tr>';
-  ins.forEach(m=>{const r=[...S.msgs.values()].filter(x=>x.direction==='out'&&x.pnid===m.pnid&&x.customer===m.customer&&x.ts>m.ts).sort((a,b)=>a.ts-b.ts)[0];
-    const tr=el('tr');[m.text.slice(0,24),m.t_ack_ms!=null?m.t_ack_ms+' ms':'…',r?sec(m.ts,r.ts):'—',m.marks.read?sec(m.ts,m.marks.read):'—'].forEach(x=>tr.appendChild(el('td',null,x)));t.appendChild(tr)});
-  p.appendChild(t);p.scrollTop=p.scrollHeight}
-function field(label,key,type='text'){const l=el('label','f',label);const i=el('input');i.type=type;i.value=S.settings[key]??'';i.onchange=()=>api('settings',{[key]:type==='number'?+i.value:i.value});l.appendChild(i);return l}
-function check(label,key){const l=el('label','row');const i=el('input');i.type='checkbox';i.checked=!!S.settings[key];i.onchange=()=>api('settings',{[key]:i.checked});l.append(i,document.createTextNode(label));return l}
-function range(label,key){const l=el('label','f',label+' (ms, min–max)');const r=el('div','row');const a=el('input'),b=el('input');a.type=b.type='number';a.style.width=b.style.width='90px';
-  [a.value,b.value]=S.settings[key]||[0,0];const go=()=>api('settings',{[key]:[+a.value,+b.value]});a.onchange=b.onchange=go;r.append(a,b);l.appendChild(r);return l}
-function renderSettings(){
-  const p=$('#p-set');p.innerHTML='';
-  const o=location.origin, st=S.settings;
-  const lines=['# deploy/gateway/.env (the gateway reaches this simulator from inside Docker: use http://host.docker.internal:'+(location.port||80)+' as META_GRAPH_BASE)','META_GRAPH_BASE='+o,'META_APP_ID=sim-app','META_APP_SECRET='+(st.app_secret||''),'META_VERIFY_TOKEN='+(st.verify_token||''),'META_CONFIG_ID=sim-config',
-    'OTP_CHANNEL=whatsapp_cloud','PLATFORM_SENDER_PHONE_NUMBER_ID=sim-platform','PLATFORM_WA_ACCESS_TOKEN=SIMTOKEN-platform','','# deploy/web/.env (the browser loads these)','META_APP_ID=sim-app','META_CONFIG_ID=sim-config','META_SDK_URL='+o+'/sdk.js','META_SIGNUP_ORIGINS='+o,'','# Meta dashboard equivalent: callback URL = your gateway receive address /webhooks/whatsapp, verify token as above'];
-  p.appendChild(el('div','explain','Use these to make things go wrong on purpose (an offline phone, a failed send) and to connect this simulator to the product. Nothing here changes the product itself.'));
-  p.appendChild(el('h3',null,'1 · How messages behave'));p.appendChild(check('The customer’s phone has read receipts on (blue ticks)','read_receipts'));p.appendChild(check('The customer’s phone is offline (messages are never delivered)','phone_offline'));p.appendChild(check('Enforce WhatsApp’s 24-hour rule (error 131047)','enforce_window'));
-  p.appendChild(range('Time until “sent”','sent_ms'));p.appendChild(range('Time until “delivered”','delivered_ms'));p.appendChild(range('Time until “read”','read_ms'));
-  p.appendChild(el('h3',null,'2 · Make the next message fail'));const row=el('div','row');const sel=el('select');
-  [[131049,'131049 not delivered (async)'],[131026,'131026 undeliverable (async)'],[130429,'130429 rate limit'],[131056,'131056 pair rate limit'],[190,'190 token expired'],[131031,'131031 account locked']].forEach(([c,t])=>{const o=el('option',null,t);o.value=c;sel.appendChild(o)});
-  const add=el('button',null,'Queue it');add.onclick=()=>api('settings',{fail_next:[...(S.settings.fail_next||[]),+sel.value]});row.append(sel,add);p.appendChild(row);p.appendChild(el('div','hint','Queued: '+((S.settings.fail_next||[]).join(', ')||'none')));
-  p.appendChild(el('h3',null,'3 · Pretend something happened to the shop’s WhatsApp account'));const r2=el('div','row');[['PARTNER_REMOVED','Disconnect the shop'],['ACCOUNT_RECONNECTED','Reconnect the shop']].forEach(([ev,t])=>{const b=el('button',null,t);b.title=ev;b.onclick=()=>api('account-event',{pnid:S.pnid,event:ev});r2.appendChild(b)});p.appendChild(r2);
-  p.appendChild(el('div','hint','Applies to the shop open in the chat.'));
-  p.appendChild(el('h3',null,'4 · Connection to the product'));p.appendChild(field('Where the product receives webhooks','webhook_url'));p.appendChild(field('App secret (signs every webhook)','app_secret'));p.appendChild(field('Verify token','verify_token'));
-  const v=el('button',null,'Check the connection (like Meta’s dashboard)');v.onclick=async()=>{const r=await api('webhook/verify',{});const h=$('#hook');h.textContent=r.ok?'✓ product connected':'✗ cannot reach the product: '+(r.status||r.error);h.className='pill '+(r.ok?'ok':'bad')};p.appendChild(v);
-  p.appendChild(el('h3',null,'5 · Number directory (which number is which shop)'));S.biz.forEach(b=>{const d=el('div','hint',`${num(b.display)} = ${b.name}${b.kind==='platform'?' (the product’s sign-in code sender)':''}\n  phone_number_id: ${b.pnid}   waba_id: ${b.waba_id}\n  access token: ${b.token}`);d.style.whiteSpace='pre-wrap';d.style.marginBottom='8px';p.appendChild(d)});
-  p.appendChild(el('h3',null,'6 · Settings to copy into the product'));const pre=el('pre',null,lines.join('\n'));pre.style.cssText='background:var(--code);padding:8px;border-radius:8px;font-size:11px;overflow:auto;margin:0 0 6px';p.appendChild(pre);
-  const cp=el('button',null,'Copy these lines');cp.onclick=()=>navigator.clipboard&&navigator.clipboard.writeText(lines.join('\n'));p.appendChild(cp)}
-let auditFilter='';
-async function renderAudit(){
-  const p=$('#p-audit');if(!S.cust){p.textContent='Pick a phone to see its report.';return}
-  const q='phone='+encodeURIComponent(S.cust)+(auditFilter?'&pnid='+encodeURIComponent(auditFilter):'');
-  const a=await api('audit?'+q);p.innerHTML='';
-  p.appendChild(el('div','explain','A summary of everything the phone '+num(S.cust)+' did, with a table below. Oldest at the top, newest at the bottom. Download it to attach to a bug report.'));
-  const row=el('div','row');const sel=el('select');sel.appendChild(Object.assign(el('option',null,'All numbers'),{value:''}));S.biz.forEach(b=>{const o=el('option',null,num(b.display)+' · '+b.name);o.value=b.pnid;sel.appendChild(o)});sel.value=auditFilter;sel.onchange=()=>{auditFilter=sel.value;renderAudit()};
-  const j=el('a',null,'Download JSON');j.href='/sim/api/audit?'+q;j.download='meta-sim-audit.json';const c=el('a',null,'Download CSV');c.href='/sim/api/audit.csv?'+q;row.append(sel,j,c);p.appendChild(row);
-  const sm=a.summary,cards=[['Messages',sm.messages],['Sent by the phone',sm.from_phone],['Received by the phone',sm.to_phone],['Failed',sm.failed],['Sign-in codes',sm.otp_codes_delivered],['Product answered in (avg)',sm.avg_product_ack_ms==null?'—':sm.avg_product_ack_ms+' ms'],['First reply after (avg)',sm.avg_first_reply_s==null?'—':sm.avg_first_reply_s+' s'],['Webhook failures',sm.webhook_failures]];
-  const g=el('div');g.style.cssText='display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0';cards.forEach(([k,v])=>{const d=el('div');d.style.cssText='border:1px solid var(--line);border-radius:8px;padding:6px';d.appendChild(el('div','hint',k));d.appendChild(Object.assign(el('div',null,String(v)),{style:'font-weight:600'}));g.appendChild(d)});p.appendChild(g);
-  const t=el('table');t.innerHTML='<tr><th>Time</th><th>Path</th><th>What</th><th>Ticks</th><th>Product</th></tr>';
-  a.rows.forEach(r=>{const tr=el('tr');const t0=r.time,tk=[r.sent_at&&'sent '+(r.sent_at-t0).toFixed(1)+'s',r.delivered_at&&'delivered '+(r.delivered_at-t0).toFixed(1)+'s',r.read_at&&'read '+(r.read_at-t0).toFixed(1)+'s'].filter(Boolean).join(' → ');
-    const prod=r.direction.startsWith('phone')?((r.product_ack_ms!=null?'answered in '+r.product_ack_ms+' ms; ':'')+r.webhooks_to_product.map(w=>w.status).join(', ')):'';
-    [fmt(r.time),r.direction+' · '+r.business,(r.otp?'[sign-in code] ':'')+(r.template?'['+r.template+'] ':'')+r.text.slice(0,90),r.error?('✗ '+r.error):(tk||r.status),prod].forEach(x=>tr.appendChild(el('td',null,x)));t.appendChild(tr)});p.appendChild(t);p.scrollTop=p.scrollHeight}
+/* ------------------------------------------------------------------ sound */
+let AC=null;
+function beep(){try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const t=AC.currentTime;[[880,0],[1175,.11]].forEach(([f,d])=>{const o=AC.createOscillator(),g=AC.createGain();o.type="sine";o.frequency.value=f;g.gain.setValueAtTime(.0001,t+d);g.gain.exponentialRampToValueAtTime(.18,t+d+.02);g.gain.exponentialRampToValueAtTime(.0001,t+d+.22);o.connect(g).connect(AC.destination);o.start(t+d);o.stop(t+d+.25)})}catch(e){}}
+addEventListener("pointerdown",()=>{try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();AC.resume()}catch(e){}},{once:true});
 
-/* ---------------------------------------------------------------- the help */
-function renderHelp(){
-  const b=$('#helpbody');b.innerHTML='<h2>How this simulator works</h2><p class="hint">It pretends to be WhatsApp and Meta, so you can test the product without a real phone or a Meta account. Nothing here is real, and it never sends a real message.</p>'+
-    '<dl><dt>📱 A phone</dt><dd>A mobile number you are holding. Pick it with the chips at the top. Each phone has its own chats and its own saved contacts, like a real phone.</dd>'+
-    '<dt>💬 A chat</dt><dd>One conversation on that phone: with a shop, or with the product’s sign-in sender. Pick it in the list on the left. The top of the chat always shows <b>This phone ➜ talking to</b> so you never lose track.</dd>'+
-    '<dt>👤 Save contact</dt><dd>Gives a number a name on this phone only, as on a real phone. The number is still shown under the name.</dd>'+
-    '<dt>👤 Owner or customer?</dt><dd>The phone you used to sign up a shop is that shop’s owner. When the owner messages their own shop number, the product answers as an assistant for the owner (“I didn’t catch that. Try: add product…”). To test what a customer sees, hold a different phone.</dd>'+
-    '<dt>🔑 Sign-in codes</dt><dd>When you sign in to the product with a phone number, the code arrives on that phone: look for the yellow bar (or the chat with the sender number).</dd>'+
-    '<dt>🏪 Shop side</dt><dd>Switch here to be the shop owner: pick the shop number, see its customers, and type as the customer or as the owner’s WhatsApp Business app.</dd>'+
-    '<dt>Activity log</dt><dd>Every message between this simulator and the product, oldest first. Useful to show developers what happened.</dd>'+
-    '<dt>Reply speed</dt><dd>How fast the product answered. Includes its intentional human-like waiting.</dd>'+
-    '<dt>Report</dt><dd>A summary and table for the phone you are holding. Download it for a bug report.</dd>'+
-    '<dt>Test controls</dt><dd>Make things go wrong on purpose: an offline phone, a failed send, a disconnected shop.</dd></dl>'+
-    '<h3>Words you may hear</h3><dl><dt>Webhook</dt><dd>How Meta tells the product a customer wrote. Here the simulator does that.</dd><dt>Ack</dt><dd>The product confirming it received a message (shown as “product answered in … ms”).</dd>'+
-    '<dt>Coexistence</dt><dd>The owner using the WhatsApp Business app on their own phone while the product also answers. “As the shop owner” plays that.</dd><dt>24-hour rule</dt><dd>A shop can only reply freely for 24 hours after the customer’s last message.</dd></dl>'+
-    '<div style="text-align:right;margin-top:12px"><button class="primary" id="helpclose">Got it</button></div>';
-  $('#helpclose').onclick=()=>$('#helpdlg').close()}
+/* ------------------------------------------------------------------ one phone */
+class Phone{
+  constructor(wa){
+    this.wa=wa;UI[wa]=UI[wa]||{screen:"list",partner:null,q:""};this.built="";
+    const f=el("div","phone"),grip=el("div","grip");grip.append(el("i"));const x=el("u","","×");x.title="Close (the number stays)";grip.append(x);
+    this.screen=el("div","screen");f.append(grip,this.screen);this.root=f;
+    $("#ws").append(f);this.place();
+    x.onclick=e=>{e.stopPropagation();this.patch({open:false})};
+    this.badge=el("div","badge2");grip.append(this.badge);this.paintBadge();this.badge.title="Name this phone";this.badge.onpointerdown=e=>e.stopPropagation();
+    this.badge.onclick=()=>this.ask("Name this phone",this.d().label||"",async v=>{await this.patch({label:v});return null},"e.g. Customer, Owner");
+    f.addEventListener("pointerdown",()=>this.front());
+    let sx,sy,ox,oy,drag=false;
+    grip.addEventListener("pointerdown",e=>{if(e.target===x)return;drag=true;sx=e.clientX;sy=e.clientY;ox=f.offsetLeft;oy=f.offsetTop;grip.setPointerCapture(e.pointerId)});
+    grip.addEventListener("pointermove",e=>{if(!drag)return;f.style.left=Math.max(0,ox+e.clientX-sx)+"px";f.style.top=Math.max(0,oy+e.clientY-sy)+"px"});
+    grip.addEventListener("pointerup",()=>{if(!drag)return;drag=false;this.patch({layout:{x:f.offsetLeft,y:f.offsetTop,z:this.z()}})});
+    this.screen.addEventListener("pointerdown",e=>{if(this.menuEl&&!this.menuEl.contains(e.target)){this.menuEl.remove();this.menuEl=null}});
+  }
+  d(){return S.phones[this.wa]||{contacts:{},cleared:{},deleted:{},pinned:[],muted:[],unread:[],seen:{},blocked:[],layout:{x:40,y:40,z:1},open:true,profile:""}}
+  contacts(){return this.d().contacts||{}}
+  z(){return this.zv||(this.zv=++zTop)}
+  front(){this.zv=++zTop;this.root.style.zIndex=this.zv;if(activeWa!==this.wa){activeWa=this.wa;renderNet()}clearTimeout(this.zt);this.zt=setTimeout(()=>{if(this.root.classList.contains("closed"))return;const l=this.d().layout||{};if((l.z||0)!==this.zv)this.patch({layout:{x:this.root.offsetLeft,y:this.root.offsetTop,z:this.zv}})},700)}
+  paintBadge(){if(!this.badge)return;const l=this.d().label;this.badge.textContent="";if(l)this.badge.append(Object.assign(el("b"),{textContent:l}),el("span",""," · "+fmt(this.wa)));else this.badge.append(el("span","",fmt(this.wa)))}
+  place(){this.paintBadge();if(this.root.dataset.hold)return;const l=this.d().layout||{x:40,y:40,z:1};this.root.style.left=l.x+"px";this.root.style.top=l.y+"px";this.zv=zTop=Math.max(zTop,l.z||1);this.root.style.zIndex=this.zv}
+  patch(p){return api("PATCH","/sim/api/phones/"+this.wa,p)}
+  label(n){return this.contacts()[n]||fmt(n)}
+  /* what this phone can see of one chat */
+  thread(n){
+    const d=this.d(),dl=(d.deleted||{})[n]||0,cl=(d.cleared||{})[n]||0,me=this.wa,blk=(d.blocked||[]).includes(n);
+    return S.messages.filter(m=>{
+      if(!((m.from===me&&m.to===n)||(m.from===n&&m.to===me)))return false;
+      if(m.ts<=dl)return false;
+      if(m.to===me&&m.from!==me){if(blk)return false;if(!(m.status==="delivered"||m.status==="read"||m.direction==="in"||m.direction==="echo"&&m.status!=="accepted"))return false}
+      return true;
+    }).sort((a,b)=>a.ts-b.ts);
+  }
+  allThread(n){return this.thread(n)}
+  visible(n){const cl=(this.d().cleared||{})[n]||0;return this.thread(n).filter(m=>m.ts>cl)}
+  partners(){const set=new Set();S.messages.forEach(m=>{if(m.from===this.wa)set.add(m.to);else if(m.to===this.wa)set.add(m.from)});return [...set].filter(n=>this.thread(n).length)}
+  unreadCount(n){const seen=(this.d().seen||{})[n]||0;const cl=(this.d().cleared||{})[n]||0;return this.visible(n).filter(m=>m.to===this.wa&&m.from!==this.wa&&m.ts>seen&&m.ts>cl).length}
+  go(screen,partner){UI[this.wa]={...UI[this.wa],screen,partner:partner||null};this.render(true)}
+  toast(t){const e=el("div","toast",t);this.screen.append(e);setTimeout(()=>e.remove(),2200)}
+  menu(items,x,y){if(this.menuEl)this.menuEl.remove();const m=el("div","menu");items.forEach(([t,fn,dg])=>{const i=el("div",dg?"dg":"",t);i.onclick=()=>{m.remove();this.menuEl=null;fn()};m.append(i)});
+    const r=this.screen.getBoundingClientRect();m.style.left=Math.min(x-r.left,r.width-200)+"px";m.style.top=Math.min(y-r.top,r.height-items.length*40-20)+"px";this.screen.append(m);this.menuEl=m}
+  ask(title,value,cb,hint){const mo=el("div","modal"),c=el("div","card"),i=el("input");i.value=value||"";i.placeholder=hint||"";const er=el("div","err"),ac=el("div","ac"),no=el("button","","Cancel"),ok=el("button","","Save");
+    no.onclick=()=>mo.remove();ok.onclick=async()=>{const r=await cb(i.value);if(r)er.textContent=r;else mo.remove()};i.onkeydown=e=>{if(e.key==="Enter")ok.click()};ac.append(no,ok);c.append(el("h3","",title),i,er,ac);mo.append(c);this.screen.append(mo);setTimeout(()=>i.focus(),30)}
+  confirm(title,okText,cb){const mo=el("div","modal"),c=el("div","card"),ac=el("div","ac"),no=el("button","","Cancel"),ok=el("button","",okText);no.onclick=()=>mo.remove();ok.onclick=()=>{mo.remove();cb()};ac.append(no,ok);c.append(el("h3","",title),ac);mo.append(c);this.screen.append(mo)}
+  status(light){const s=el("div","status"+(light?" l":""));const t=el("span","",hms(Date.now()/1000).slice(0,5));s.append(t,el("span","","●●● ▮"));return s}
 
-/* ---------------------------------------------------------------- everything */
-function renderAll(){renderBar();renderList();renderHeader();renderChat();renderOtp();renderWire();renderTiming();renderSettings();if(S.tab==='audit')renderAudit()}
-async function load(){
-  const st=await api('state');S.biz=st.businesses;S.customers=st.customers;S.wire=st.wire.slice();S.settings=st.settings;
-  S.typing=Object.fromEntries(Object.entries(st.typing));S.msgs=new Map(st.messages.map(m=>[m.id,m]));
-  if(!S.pnid||!S.biz.find(b=>b.pnid===S.pnid))S.pnid=(shops()[0]||S.biz[0]||{}).pnid;
-  if(S.view==='phone'&&!S.cust){const f=Object.keys(S.customers)[0];if(f){S.cust=f;S.pnid=bestChat(f)}}
-  renderAll();renderHelp();if(!LS('sim.welcomed',false)){SV('sim.welcomed',true);if(!S.cust)return}}
-function connect(){
-  const es=new EventSource('/sim/api/events');
-  es.onopen=()=>{$('#live').textContent='● live';$('#live').className='pill ok'};
-  es.onerror=()=>{$('#live').textContent='reconnecting…';$('#live').className='pill bad'};
-  es.onmessage=e=>{const {type,data}=JSON.parse(e.data);
-    if(type==='message'){S.msgs.set(data.id,data);
-      if(data.direction==='in'){const i=S.pending.findIndex(p=>p.pnid===data.pnid&&p.customer===data.customer&&p.text===data.text);if(i>=0)S.pending.splice(i,1)}
-      renderChat();renderList();renderBar();renderOtp();renderTiming();if(S.tab==='audit')renderAudit()}
-    else if(type==='wire'){S.wire.push(data);if(S.wire.length>300)S.wire.shift();renderWire()}
-    else if(type==='customers'){S.customers=data;if(S.view==='phone'&&!S.cust){const f=Object.keys(data)[0];if(f){S.cust=f;S.pnid=bestChat(f)}}renderAll()}
-    else if(type==='businesses'){S.biz=data;renderAll()}
-    else if(type==='settings'){S.settings=data;renderSettings()}
-    else if(type==='typing'){S.typing[data.pnid+'|'+data.customer]=data.until;renderTyping()}
-    else if(type==='reset'){S.msgs.clear();S.wire=[];S.pending=[];S.drawn=new Set();renderAll()}};
+  /* ---------------------------------------------------------------- render */
+  render(force){
+    if(this.booting)return;
+    if(this.d().booted===false&&!this.bootDone){this.boot();return}
+    const u=UI[this.wa],key=u.screen+"|"+(u.partner||"");
+    if(force||key!==this.built){this.built=key;this.screen.textContent="";this.menuEl=null;this.build(u)}else this.live(u);
+    this.paintNet()
+  }
+  /* a brand-new phone starts up first: the maker's logo, loading, then WhatsApp opens (about five seconds, once) */
+  boot(){
+    this.booting=true;this.built="boot";this.screen.textContent="";
+    const root=el("div","boot");this.screen.append(root);
+    const WA='<svg viewBox="0 0 24 24"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5.1-1.3A10 10 0 1 0 12 2zm5.2 13.9c-.2.6-1.3 1.2-1.8 1.2-.5.1-1 .2-3.3-.7-2.8-1.1-4.6-4-4.7-4.2-.1-.2-1.1-1.5-1.1-2.8s.7-2 1-2.2c.2-.3.5-.3.7-.3h.5c.2 0 .4 0 .6.5.2.6.8 2 .8 2.1.1.1.1.3 0 .5l-.3.5-.4.4c-.1.2-.3.3-.1.6.2.3.7 1.2 1.5 1.9 1 .9 1.9 1.2 2.2 1.3.3.1.4.1.6-.1.2-.2.7-.8.9-1.1.2-.3.4-.2.6-.1l2 .9c.3.1.5.2.6.3.1.2.1.7-.1 1.3z"/></svg>';
+    const phase=n=>{root.className="boot p"+n;root.textContent="";
+      if(n===1)root.append(el("div","wm","SAMSUNG"));
+      else if(n===2){root.append(el("div","spin"),el("div","sm","Starting apps…"))}
+      else{const w=el("div");w.innerHTML=WA;root.append(w,el("div","wa","WhatsApp"),el("div","fm","from Meta"))}};
+    phase(1);setTimeout(()=>phase(2),1800);setTimeout(()=>phase(3),3400);
+    setTimeout(()=>{this.booting=false;this.bootDone=true;this.patch({booted:true});this.built="";this.render(true)},5000)}
+  paintNet(){
+    /* with no network a phone shows "Waiting for network…" where its title is, sends nothing (no typing, no read receipts), receives nothing, and keeps a clock on what it wrote;
+       when it is back it says "Connecting…" for a moment, then catches up */
+    const off=!!this.d().offline,s=this.screen,sp=s.querySelector(".status span:last-child");if(sp)sp.textContent=off?"✈ ▮":"●●● ▮";
+    if(this.wasOff===true&&!off){this.connectingUntil=Date.now()+1500;setTimeout(()=>this.paintNet(),1600);const u=UI[this.wa];if(u&&u.screen==="chat")this.markRead()}
+    this.wasOff=off;
+    const state=off?"Waiting for network…":(Date.now()<(this.connectingUntil||0)?"Connecting…":""),screen=UI[this.wa].screen;
+    const h1=screen==="list"?s.querySelector(".top h1"):null;if(h1)h1.textContent=state||"WhatsApp";
+    let bar=s.querySelector(".netbar");
+    if(state&&screen==="chat"){if(!bar){const top=s.querySelector(".top");if(top){bar=el("div","netbar");top.after(bar)}}if(bar)bar.textContent=state}
+    else if(bar)bar.remove()}
+  build(u){
+    const s=this.screen;
+    if(u.screen==="chat"){
+      this.chatBuild(u.partner);return}
+    s.append(this.status());
+    const v=el("div","view");s.append(v);this.view=v;
+    if(u.screen==="list")this.listBuild(v);
+    else if(u.screen==="pick")this.pickBuild(v);
+    else if(u.screen==="contact")this.contactBuild(v);
+    else if(u.screen==="me")this.meBuild(v);
+  }
+  live(u){if(u.screen==="list")this.listFill();else if(u.screen==="chat")this.chatFill();else if(u.screen==="pick")this.pickFill()}
+
+  /* chat list */
+  listBuild(v){
+    const top=el("div","top"),h=el("h1","","WhatsApp"),nw=el("button","ib","✚"),mn=el("button","ib","⋮");nw.title="New chat";top.append(h,nw,mn);
+    nw.onclick=()=>this.go("pick");mn.onclick=e=>this.menu([["New contact",()=>this.go("contact")],["Settings",()=>this.go("me")]],e.clientX,e.clientY);
+    const q=el("input","srch");q.placeholder="Search";q.value=UI[this.wa].q||"";q.oninput=()=>{UI[this.wa].q=q.value;this.listFill()};
+    this.list=el("div","list");const fab=el("button","fab","✉");fab.onclick=()=>this.go("pick");
+    v.append(top,q,this.list,fab);this.listFill()}
+  listFill(){
+    if(!this.list)return;const d=this.d(),q=(UI[this.wa].q||"").toLowerCase();
+    const items=this.partners().map(n=>({n,all:this.thread(n)})).filter(c=>c.all.length||true).map(c=>({...c,last:c.all[c.all.length-1]}))
+      .filter(c=>!q||this.label(c.n).toLowerCase().includes(q)||c.n.includes(digits(q)||"@@"));
+    const pins=d.pinned||[];items.sort((a,b)=>(pins.includes(b.n)-pins.includes(a.n))||b.last.ts-a.last.ts);
+    const keep=this.list.scrollTop;this.list.textContent="";
+    if(!items.length){this.list.append(el("div","empty",q?"No chats found":"No chats yet.\nTap ✉ to start one."));this.list.firstChild.style.whiteSpace="pre-line"}
+    items.forEach(c=>{
+      const row=el("div","chat"),m=el("div","m"),r1=el("div","r1"),r2=el("div","r2"),un=this.unreadCount(c.n),manual=(d.unread||[]).includes(c.n);
+      const cl=(d.cleared||{})[c.n]||0,shown=c.last.ts>cl?c.last:null;
+      const nm=el("span","nm",this.label(c.n)),tm=el("span","tm"+(un||manual?" un":""),stamp(c.last.ts));r1.append(nm,tm);
+      const pv=el("span","pv");
+      const typ=(S.typing[c.n+"|"+this.wa]||0)>Date.now()/1000&&!this.d().offline;
+      if(typ){pv.textContent="typing…";pv.style.color="var(--g2)"}
+      else if(shown){if(shown.from===this.wa){pv.append(tick(shown))}pv.append(document.createTextNode(shown.text))}
+      const tl=el("span");if((d.muted||[]).includes(c.n))tl.append(el("span","", "🔇 "));if(pins.includes(c.n))tl.append(el("span","","📌 "));
+      if(un)tl.append(el("span","badge",String(un)));else if(manual)tl.append(el("span","badge","•"));
+      r2.append(pv,tl);m.append(r1,r2);row.append(avatar(this,c.n),m);
+      row.onclick=()=>this.go("chat",c.n);
+      row.oncontextmenu=e=>{e.preventDefault();this.chatMenu(c.n,e.clientX,e.clientY,false)};
+      let t;row.ontouchstart=e=>{t=setTimeout(()=>this.chatMenu(c.n,e.touches[0].clientX,e.touches[0].clientY,false),550)};row.ontouchend=()=>clearTimeout(t);
+      this.list.append(row)});
+    this.list.scrollTop=keep}
+  chatMenu(n,x,y,inChat){
+    const d=this.d(),pins=d.pinned||[],mu=d.muted||[],un=d.unread||[],bl=(d.blocked||[]).includes(n);
+    const tog=(k,arr)=>this.patch({[k]:arr.includes(n)?arr.filter(a=>a!==n):[...arr,n]});
+    const items=[];
+    if(!inChat){items.push([pins.includes(n)?"Unpin chat":"Pin chat",()=>tog("pinned",pins)]);items.push([un.includes(n)?"Mark as read":"Mark as unread",()=>tog("unread",un)])}
+    items.push([mu.includes(n)?"Unmute notifications":"Mute notifications",()=>tog("muted",mu)]);
+    items.push([this.contacts()[n]?"Edit contact":"Add to contacts",()=>this.editContact(n)]);
+    items.push([bl?"Unblock":"Block",()=>tog("blocked",d.blocked||[]),!bl]);
+    items.push(["Clear chat",()=>this.confirm("Clear this chat?","Clear",()=>{this.patch({cleared:{...d.cleared,[n]:Date.now()/1000+.001}})}),true]);
+    items.push(["Delete chat",()=>this.confirm("Delete this chat?","Delete",()=>{this.patch({deleted:{...d.deleted,[n]:Date.now()/1000+.001}});if(inChat)this.go("list")}),true]);
+    this.menu(items,x,y)}
+  editContact(n){this.ask(this.contacts()[n]?"Edit contact":"Save contact "+fmt(n),this.contacts()[n]||"",async v=>{v=v.trim();const c={...this.contacts()};if(v)c[n]=v;else delete c[n];await this.patch({contacts:c});return null},"Name")}
+
+  /* new chat: only numbers that exist in the sandbox */
+  pickBuild(v){
+    const top=el("div","top"),b=el("button","ib","←");b.onclick=()=>this.go("list");const h=el("h1","","Select contact");top.append(b,h);
+    const q=el("input","srch");q.placeholder="Search name or number";q.oninput=()=>{UI[this.wa].q2=q.value;this.pickFill()};q.value=UI[this.wa].q2||"";
+    this.plist=el("div","list");v.append(top,q,this.plist);this.pickFill();setTimeout(()=>q.focus(),30)}
+  pickFill(){
+    if(!this.plist)return;const q=(UI[this.wa].q2||"").trim(),qd=digits(q),nq=norm(q),ql=q.toLowerCase();this.plist.textContent="";
+    const nc=el("div","ph");const ic=el("div","av","✚");ic.style.background="var(--g2)";nc.append(ic,el("span","","New contact"));nc.onclick=()=>this.go("contact");this.plist.append(nc);
+    if(nq&&!this.contacts()[nq]){
+      const ok=exists(nq)&&nq!==this.wa;const r=el("div","ph");r.append(avatar(this,nq),el("span","",ok?"Message "+fmt(nq):fmt(nq)+" is not on WhatsApp"));
+      if(ok)r.onclick=()=>this.go("chat",nq);else r.style.opacity=.55;this.plist.append(r)}
+    const names=Object.entries(this.contacts()).filter(([n])=>exists(n)&&n!==this.wa).filter(([n,nm])=>!ql||nm.toLowerCase().includes(ql)||(qd&&n.includes(qd))).sort((a,b)=>a[1].localeCompare(b[1]));
+    if(names.length)this.plist.append(el("div","sec","Contacts on WhatsApp"));
+    names.forEach(([n,nm])=>{const r=el("div","ph"),w=el("div");w.append(el("div","",nm),Object.assign(el("div"),{textContent:fmt(n),style:"font-size:12px;color:var(--mu)"}));r.append(avatar(this,n),w);r.onclick=()=>this.go("chat",n);this.plist.append(r)});
+    if(!names.length&&qd.length<8)this.plist.append(el("div","empty","Search a number to start a chat,\nor add a new contact."));this.plist.lastChild.style&&(this.plist.lastChild.style.whiteSpace="pre-line")}
+  contactBuild(v){
+    const top=el("div","top"),b=el("button","ib","←");b.onclick=()=>this.go("pick");top.append(b,el("h1","","New contact"));
+    const f=el("div","form"),l1=el("label","","Name"),n=el("input"),l2=el("label","","Phone"),p=el("input"),er=el("div","err");p.placeholder="98000 01001";p.inputMode="tel";
+    const sv=el("button","sbtn","Save");
+    sv.onclick=async()=>{const num=norm(p.value);if(!num)return er.textContent="Enter the 10-digit mobile number.";if(!exists(num)||num===this.wa)return er.textContent=fmt(num)+" is not on WhatsApp.";
+      const nm=n.value.trim()||"";const c={...this.contacts()};if(nm)c[num]=nm;await this.patch({contacts:c});this.go("chat",num)};
+    const pw=el("div","nr");pw.append(el("span","","+91"),p);f.append(l1,n,l2,pw,er,sv);v.append(top,f);setTimeout(()=>n.focus(),30)}
+  meBuild(v){
+    const top=el("div","top"),b=el("button","ib","←");b.onclick=()=>this.go("list");top.append(b,el("h1","","Settings"));
+    const f=el("div","form"),l1=el("label","","Your name"),n=el("input"),l2=el("label","","Phone"),p=el("input");n.value=this.d().profile||"";p.value=fmt(this.wa);p.disabled=true;
+    const sv=el("button","sbtn","Save");sv.onclick=async()=>{await this.patch({profile:n.value});this.go("list")};const rr=el("div","ph"),sw=el("input"),rt=el("div");sw.type="checkbox";sw.checked=this.d().read_receipts!==false;sw.className="switch";sw.onchange=()=>this.patch({read_receipts:sw.checked});
+    rt.append(el("div","","Read receipts"),Object.assign(el("div"),{textContent:"If off, others do not see blue ticks from you",style:"font-size:12px;color:var(--mu)"}));rr.append(rt,sw);rr.style.justifyContent="space-between";
+    f.append(l1,n,l2,p,rr,sv);v.append(top,f)}
+
+  /* a conversation */
+  chatBuild(n){
+    const s=this.screen;s.append(this.status());
+    const top=el("div","top"),back=el("button","ib","←"),mid=el("div");mid.style.flex="1";mid.style.minWidth=0;this.hn=el("div","",""),this.hs=el("div","sub","");this.hn.style.fontWeight="600";this.hn.style.fontSize="16px";this.hn.style.whiteSpace="nowrap";this.hn.style.overflow="hidden";this.hn.style.textOverflow="ellipsis";mid.append(this.hn,this.hs);
+    const mn=el("button","ib","⋮");back.onclick=()=>this.go("list");mn.onclick=e=>this.chatMenu(n,e.clientX,e.clientY,true);
+    top.append(back,avatar(this,n),mid,mn);
+    this.msgsEl=el("div","msgs");this.bottom=el("div");
+    this.comp=el("div","comp");this.ta=el("textarea");this.ta.placeholder="Message";this.ta.rows=1;const sb=el("button","send","➤");
+    let lastTyp=0;
+    this.ta.oninput=()=>{this.ta.style.height="42px";this.ta.style.height=Math.min(90,this.ta.scrollHeight)+"px";if(!this.d().offline&&Date.now()-lastTyp>3000&&this.ta.value){lastTyp=Date.now();api("POST","/sim/api/phones/"+this.wa+"/typing",{to:n})}};
+    const send=async()=>{const t=this.ta.value.trim();if(!t)return;this.ta.value="";this.ta.style.height="42px";
+      const r=await api("POST","/sim/api/phones/"+this.wa+"/send",{to:n,text:t});
+      if(!r.ok){this.toast(r.error==="not_on_whatsapp"?fmt(n)+" is not on WhatsApp":r.error==="blocked"?"Unblock to send a message":"Couldn't send")}};
+    this.ta.onkeydown=e=>{if(e.key==="Enter"&&!e.shiftKey){e.preventDefault();send()}};sb.onclick=send;
+    this.comp.append(this.ta,sb);this.unb=el("div","blocked","You blocked this contact. Tap to unblock.");this.unb.onclick=()=>this.patch({blocked:(this.d().blocked||[]).filter(a=>a!==n)});
+    s.append(top,this.msgsEl,this.comp,this.unb);this.cn=n;this.chatFill(true);this.markRead();setTimeout(()=>this.ta.focus(),30)}
+  chatFill(first){
+    const n=UI[this.wa].partner;if(!this.msgsEl||!n)return;const bl=(this.d().blocked||[]).includes(n);
+    this.hn.textContent=this.label(n);const typ=(S.typing[n+"|"+this.wa]||0)>Date.now()/1000&&!this.d().offline;this.hs.textContent=typ?"typing…":(this.contacts()[n]?fmt(n):"");
+    this.comp.style.display=bl?"none":"flex";this.unb.style.display=bl?"block":"none";
+    const nearEnd=first||this.msgsEl.scrollHeight-this.msgsEl.scrollTop-this.msgsEl.clientHeight<80;
+    this.msgsEl.textContent="";let day="";const list=this.visible(n),cl=(this.d().cleared||{})[n]||0;
+    if(!list.length)this.msgsEl.append(el("div","bar",cl?"Chat cleared":"Say hello 👋"));
+    const byId={};list.forEach(m=>byId[m.id]=m);
+    list.forEach(m=>{
+      const dk=dayKey(m.ts);if(dk!==day){day=dk;this.msgsEl.append(el("div","day",dayLabel(m.ts)))}
+      const mine=m.from===this.wa;
+      if(m.kind==="reaction"){return}
+      const b=el("div","b "+(mine?"me":"th")+(/^\p{Extended_Pictographic}{1,3}$/u.test(m.text)?" em":""));
+      if(m.reply_to&&byId[m.reply_to]){b.append(el("div","q",byId[m.reply_to].text))}
+      const tx=el("span","",m.kind==="audio"?"🎤 Voice message":m.kind==="image"?"🖼 Photo":m.text);b.append(tx);
+      const ft=el("span","ft");ft.append(document.createTextNode(hms(m.ts)));
+      if(mine){const t=tick(m);t.style.marginLeft="4px";ft.append(t)}
+      b.append(ft);this.msgsEl.append(b)});
+    if(nearEnd)requestAnimationFrame(()=>{this.msgsEl.scrollTop=this.msgsEl.scrollHeight})}
+  markRead(){
+    const n=UI[this.wa].partner;if(!n||!this.d().open||this.d().offline)return;const l=this.visible(n),last=l.length?l[l.length-1].ts:0;
+    const seen={...(this.d().seen||{})};if(last&&(seen[n]||0)<last||(this.d().unread||[]).includes(n)){seen[n]=last||Date.now()/1000;this.patch({seen,unread:(this.d().unread||[]).filter(a=>a!==n)})}
+    api("POST","/sim/api/phones/"+this.wa+"/open",{partner:n})}
+  heads(n,m){
+    if(this.headsEl)this.headsEl.remove();
+    const h=el("div","heads"),w=el("div","w"),body=m.kind==="audio"?"🎤 Voice message":m.text;
+    w.append(el("div","tt",this.label(n)),el("div","bd",body));h.append(avatar(this,n),w,el("small","",hms(m.ts)));
+    h.onclick=()=>{h.remove();this.go("chat",n)};this.screen.append(h);this.headsEl=h;clearTimeout(this.ht);this.ht=setTimeout(()=>h.remove(),5000)}
 }
-async function send(kind){
-  if(!S.cust||!S.pnid)return;const text=$('#msg').value.trim();if(kind==='text'&&!text)return;$('#msg').value='';
-  if(S.view==='biz'&&S.role==='owner'){await api('owner/send',{pnid:S.pnid,customer:S.cust,text});return}
-  const p={pnid:S.pnid,customer:S.cust,text,ts:Date.now()};S.pending.push(p);renderChat();                       // appears at once with a clock, like a real phone
-  try{await api('customer/send',{pnid:S.pnid,customer:S.cust,kind,text:kind==='text'?text:(kind==='audio'?'🎤 voice note':'📷 photo')})}
-  catch(e){p.failed=true;renderChat()}
-  setTimeout(()=>{const i=S.pending.indexOf(p);if(i>=0){S.pending.splice(i,1);renderChat()}},6000)}
-$('#send').onclick=()=>send('text');$('#msg').onkeydown=e=>{if(e.key==='Enter')send('text')};let pickKind='audio';
-$('#voice').onclick=()=>{pickKind='audio';$('#pick').accept='audio/*';$('#pick').click()};$('#photo').onclick=()=>{pickKind='image';$('#pick').accept='image/*';$('#pick').click()};
-$('#pick').onchange=async e=>{const f=e.target.files[0];e.target.value='';if(!f||!S.cust)return;const buf=new Uint8Array(await f.arrayBuffer());let bin='';buf.forEach(b=>bin+=String.fromCharCode(b));
-  await api('customer/send',{pnid:S.pnid,customer:S.cust,kind:pickKind,text:(pickKind==='audio'?'🎤 voice note':'📷 photo')+' '+f.name,media_b64:btoa(bin),mime:f.type||undefined})};
-$('#frag').onclick=()=>{if(S.cust&&S.pnid&&!(S.view==='biz'&&S.role==='owner'))api('script',{steps:[{pnid:S.pnid,customer:S.cust,text:'red saree',wait_ms:2000},{pnid:S.pnid,customer:S.cust,text:'for my sister wedding',wait_ms:2000},{pnid:S.pnid,customer:S.cust,text:'price?',wait_ms:0}]})};
-$('#reset').onclick=()=>{if(confirm('Delete every message in the simulator?'))api('reset',{})};
-$('#help').onclick=()=>{renderHelp();$('#helpdlg').showModal()};
-$('#view').onclick=e=>{const v=e.target.dataset.v;if(!v||v===S.view)return;S.view=v;[...$('#view').children].forEach(b=>b.classList.toggle('on',b.dataset.v===v));
-  if(v==='phone'){S.role='customer';if(!S.cust){const f=Object.keys(S.customers)[0];if(f){S.cust=f;}}if(S.cust)S.pnid=bestChat(S.cust);toast('📱 Customer phones: you are holding a customer’s mobile')}
-  else{const sh=shops();if(!sh.find(b=>b.pnid===S.pnid))S.pnid=(sh[0]||{}).pnid;const ws=Object.keys(S.customers).map(w=>({w,l:msgsOf(S.pnid,w).slice(-1)[0]})).sort((a,b)=>(b.l?b.l.ts:0)-(a.l?a.l.ts:0));S.cust=ws.length?ws[0].w:S.cust;toast('🏪 Shop side: you are the shop owner')}
-  renderAll()};
-$('#otpcopy').onclick=()=>{const o=otpLatest();if(o&&navigator.clipboard)navigator.clipboard.writeText(o.code)};
-$('#role').onclick=e=>{const r=e.target.dataset.r;if(!r)return;S.role=r;[...$('#role').children].forEach(b=>b.classList.toggle('on',b.dataset.r===r));toast(r==='owner'?'🏪 Typing as the shop owner (WhatsApp Business app)':'👤 Typing as the customer');renderChat()};
-$('#tabs').onclick=e=>{const p=e.target.dataset.p;if(!p)return;S.tab=p;if(p==='audit')renderAudit();[...$('#tabs').children].forEach(b=>b.classList.toggle('on',b.dataset.p===p));['wire','timing','audit','set'].forEach(x=>$('#p-'+x).hidden=x!==p);if(p==='wire'){const w=$('#p-wire');w.scrollTop=w.scrollHeight}};
-setInterval(()=>{if(S.cust&&S.pnid)renderTyping()},1000);
+function tickOf(m){return m.status==="failed"?"!":(m.status==="accepted"||m.status==="sent")?"✓":"✓✓"}
+
+/* ------------------------------------------------------------------ the workspace */
+function syncPhones(){
+  Object.keys(S.phones).filter(wa=>wa!==S.reserved).forEach(wa=>{
+    let p=P[wa];if(!p)p=P[wa]=new Phone(wa);
+    const open=S.phones[wa].open!==false;if(!p.root.dataset.hold)p.root.classList.toggle("closed",!open);
+    if(open){p.place();p.render()}
+  });
+  
+  Object.keys(P).forEach(wa=>{if(!S.phones[wa]||wa===S.reserved){P[wa].root.remove();delete P[wa];delete UI[wa]}});
+  renderNet();updTitle()}
+function updTitle(){let n=0;Object.keys(P).forEach(wa=>{const p=P[wa];p.partners().forEach(x=>n+=p.unreadCount(x)>0?1:0)});document.title=(n?"("+n+") ":"")+"Phones";renderCards()}
+
+let dragging=false;
+function renderCards(){
+  if(dragging)return;
+  const box=$("#cards"),was=box.scrollTop,list=Object.keys(S.phones).filter(wa=>wa!==S.reserved);box.textContent="";$("#cnt").textContent=list.length+" / 10";$("#pcount").textContent=list.length?"("+list.length+")":"";
+  if(!list.length)box.append(Object.assign(el("div","empty"),{textContent:"No phones yet. Add one to start."}));
+  list.forEach(wa=>{
+    const d=S.phones[wa],on=d.open!==false,p=P[wa],un=p?p.partners().reduce((s,n)=>s+p.unreadCount(n),0):0;
+    const c=el("div","card2"+(on?" on":"")),tx=el("div","tx"),av=el("div","av");
+    if(d.label){av.textContent=d.label.trim().charAt(0).toUpperCase();av.style.background=colorOf(wa)}else{av.innerHTML=PERSON;av.style.background="#8696a0"}
+    tx.append(el("div","t1",d.label||fmt(wa)));if(d.label)tx.append(el("div","t2",fmt(wa)));
+    const tr=el("button","trash","🗑");tr.title="Delete this phone";tr.onpointerdown=e=>e.stopPropagation();tr.onpointerup=e=>e.stopPropagation();
+    tr.onclick=e=>{e.stopPropagation();confirmBox("Delete this phone?",(d.label?d.label+" · ":"")+fmt(wa)+" will no longer be on WhatsApp. Its contacts and settings are lost.","Delete",()=>api("DELETE","/sim/api/phones/"+wa))};
+    c.append(av,tx);if(un)c.append(el("span","badge",String(un)));c.append(tr,el("span","dot"));
+    cardDrag(c,wa);box.append(c)});
+  box.scrollTop=was}
+function inTray(e){const b=$("#tray").getBoundingClientRect();return e.clientX>=b.left&&e.clientX<=b.right&&e.clientY>=b.top&&e.clientY<=b.bottom}
+function confirmBox(title,text,okText,cb){
+  const o=el("div");o.style.cssText="position:fixed;inset:0;background:#0006;z-index:9100;display:flex;align-items:center;justify-content:center";
+  const c=el("div","pc"),no=el("button","chip","Cancel"),ok=el("button","chip add",okText),ac=el("div","pa");ok.style.background="#d32f2f";ok.style.borderColor="#d32f2f";
+  no.onclick=()=>o.remove();ok.onclick=()=>{o.remove();cb()};o.onclick=e=>{if(e.target===o)o.remove()};ac.append(no,ok);c.append(el("h3","",title),el("p","",text),ac);o.append(c);document.body.append(o)}
+function cardDrag(card,wa){
+  /* while dragging, a small phone-shaped preview follows the pointer; the full phone appears only where it is dropped */
+  let sx=0,sy=0,down=false,ghost=null;
+  const tray=()=>$("#tray");
+  const hold=(f,ms=1300)=>{f.dataset.hold="1";setTimeout(()=>{delete f.dataset.hold},ms)};
+  const mini=()=>{const d=S.phones[wa],g=el("div","minip"),s=el("div","ms"),av=el("div","av");
+    if(d.label){av.textContent=d.label.trim().charAt(0).toUpperCase();av.style.background=colorOf(wa)}else{av.innerHTML=PERSON;av.style.background="#8696a0"}
+    s.append(el("div","mh"),av,el("div","t1",d.label||fmt(wa)));if(d.label)s.append(el("div","t2",fmt(wa)));g.append(s);return g};
+  card.onpointerdown=e=>{if(e.button)return;down=true;sx=e.clientX;sy=e.clientY;card.setPointerCapture(e.pointerId)};
+  card.onpointermove=e=>{if(!down)return;
+    if(!ghost&&Math.hypot(e.clientX-sx,e.clientY-sy)>5){dragging=true;card.classList.add("lift");ghost=mini();document.body.append(ghost)}
+    if(ghost){ghost.style.left=e.clientX-46+"px";ghost.style.top=e.clientY-60+"px";const i=inTray(e);tray().classList.toggle("dim",!i);tray().classList.toggle("drop",i)}};
+  const land=(e,cancel)=>{
+    ghost.remove();ghost=null;dragging=false;card.classList.remove("lift");tray().classList.remove("dim","drop");
+    if(cancel){renderCards();return}
+    const ph=P[wa],f=ph.root,was=S.phones[wa].open!==false;
+    if(inTray(e)){
+      if(was){hold(f);f.classList.add("poof");setTimeout(()=>{f.classList.remove("poof");f.classList.add("closed")},160);api("PATCH","/sim/api/phones/"+wa,{open:false})}
+      renderCards();return}
+    const ws=$("#ws"),b=ws.getBoundingClientRect(),x=Math.max(0,e.clientX-159-b.left+ws.scrollLeft),y=Math.max(0,e.clientY-17-b.top+ws.scrollTop);
+    hold(f);f.classList.remove("closed");
+    if(was){f.classList.add("glide");f.style.left=x+"px";f.style.top=y+"px";setTimeout(()=>f.classList.remove("glide"),300)}
+    else{f.style.left=x+"px";f.style.top=y+"px";f.classList.add("pop");f.addEventListener("animationend",()=>f.classList.remove("pop"),{once:true});ph.render()}
+    ph.front();api("PATCH","/sim/api/phones/"+wa,{open:true,layout:{x,y,z:ph.zv}});$("#tray").classList.remove("show");renderCards()};
+  card.onpointerup=e=>{if(!down)return;down=false;
+    if(ghost){land(e,false);return}
+    api("PATCH","/sim/api/phones/"+wa,{open:S.phones[wa].open===false})};
+  card.onpointercancel=e=>{down=false;if(ghost)land(e,true)}}
+function onMessage(m){
+  const i=S.messages.findIndex(x=>x.id===m.id);if(i>=0)S.messages[i]=m;else S.messages.push(m);
+  const to=m.to,p=P[to];
+  const seeable=m.status==="delivered"||m.status==="read"||m.direction==="in";
+  if(loaded&&p&&m.from!==to&&seeable&&!notified.has(m.id)&&m.kind!=="reaction"){
+    notified.add(m.id);const d=S.phones[to]||{},u=UI[to];
+    const viewing=d.open!==false&&u&&u.screen==="chat"&&u.partner===m.from;
+    if(!(d.blocked||[]).includes(m.from)){
+      if(d.open!==false&&!viewing&&!(d.muted||[]).includes(m.from)){p.heads(m.from,m);beep()}
+      else if(d.open===false&&!(d.muted||[]).includes(m.from))beep()}}
+  else if(seeable)notified.add(m.id);
+  Object.keys(P).forEach(wa=>{const q=P[wa];if(S.phones[wa]&&S.phones[wa].open!==false)q.render()});
+  Object.keys(P).forEach(wa=>{const u=UI[wa];if(u&&u.screen==="chat"&&(m.from===u.partner||m.to===u.partner)&&m.to===wa)P[wa].markRead()});
+  updTitle()}
+
+/* ------------------------------------------------------------------ the logs */
+function logRow(e){
+  const bad=(e.status&&e.status!==200)||e.error||e.ok===false;
+  const kind=e.dir==="webhook_out"||e.dir==="webhook_verify"?"in":e.dir==="api_in"?"out":"";
+  const sum=e.dir==="webhook_out"?`webhook → product  ${e.label||""}  ${e.status??"no answer"}  ${e.ms}ms${e.attempt>1?"  try "+e.attempt:""}`
+    :e.dir==="api_in"?`${e.method||""} ${e.path||""}${e.status?"  "+e.status:""}`:`${e.dir}  ${e.label||""} ${e.status??""}`;
+  return {bad,kind,sum}}
+function renderLog(){
+  const box=$("#rows"),stick=box.scrollHeight-box.scrollTop-box.clientHeight<40;box.textContent="";
+  S.wire.filter(e=>filter==="all"||(filter==="webhook"&&e.dir.startsWith("webhook"))||(filter==="api"&&e.dir==="api_in")||(filter==="bad"&&logRow(e).bad)).slice(-200).forEach(e=>{
+    const r=logRow(e),row=el("div","row"),h=el("div"),t=el("span","t",hmsms(e.t)+"  ");h.append(t,Object.assign(el("span","k "+(r.bad?"err":r.kind),r.kind==="in"?"→":r.kind==="out"?"←":"•"),{}),document.createTextNode(" "+r.sum));row.append(h);
+    if(r.bad)h.style.color="#d32f2f";let pre=null;
+    row.onclick=()=>{if(pre){pre.remove();pre=null}else{pre=el("pre","",JSON.stringify(e.body,null,2));row.append(pre)}};box.append(row)});
+  if(stick)box.scrollTop=box.scrollHeight}
+
+function markActive(){Object.keys(P).forEach(w=>P[w].root.classList.toggle("active",w===activeWa))}
+function renderNet(){
+  const box=$("#netlist");if(!box)return;box.textContent="";
+  /* only the phone you last clicked (the one on top), never all at once */
+  const open=Object.keys(S.phones).filter(wa=>wa!==S.reserved&&S.phones[wa].open!==false);
+  const wa=(activeWa&&open.includes(activeWa))?activeWa:open.sort((a,b)=>((S.phones[b].layout||{}).z||0)-((S.phones[a].layout||{}).z||0))[0];
+  if(!wa){box.append(el("div","empty","No phone is open."));return}
+  activeWa=wa;markActive();
+  const d=S.phones[wa],row=el("div","nrow"),nm=el("div","nm2"),sw=el("input"),st=el("span","nst",d.offline?"Offline":"Online");
+  nm.append(el("div","t1",d.label||fmt(wa)));if(d.label)nm.append(el("div","t2",fmt(wa)));
+  sw.type="checkbox";sw.className="switch";sw.checked=d.offline!==true;sw.title="Network on or off";sw.onchange=()=>api("PATCH","/sim/api/phones/"+wa,{offline:!sw.checked});
+  row.append(nm,st,sw);box.append(row)}
+
+/* ------------------------------------------------------------------ start up */
+async function load(){
+  const st=await (await fetch("/sim/api/state")).json();
+  S.phones=st.phones;S.messages=st.messages;S.wire=st.wire;S.businesses=st.businesses;S.settings=st.settings;S.reserved=st.reserved;S.typing=st.typing||{};
+  S.messages.forEach(m=>{if(m.status==="delivered"||m.status==="read")notified.add(m.id)});
+  syncPhones();renderLog();loaded=true}
+function connect(){
+  const es=new EventSource("/sim/api/events");
+  es.onopen=()=>load();
+  es.onmessage=ev=>{const {type,data}=JSON.parse(ev.data);
+    if(type==="message")onMessage(data);
+    else if(type==="phones"){S.phones=data;syncPhones()}
+    else if(type==="businesses"){S.businesses=data}
+    else if(type==="settings"){S.settings=data}
+    else if(type==="wire"){S.wire.push(data);if(S.wire.length>500)S.wire.shift();renderLog()}
+    else if(type==="typing"){S.typing[data.from+"|"+data.to]=data.until;syncPhones()}
+    else if(type==="reset"){S.messages=[];S.wire=[];notified.clear();renderLog();syncPhones()}}}
+setInterval(()=>{Object.keys(P).forEach(wa=>{const u=UI[wa],p=P[wa];if(S.phones[wa]&&S.phones[wa].open!==false){if(u.screen==="chat"||u.screen==="list")p.live(u);p.screen.querySelector(".status span")&&(p.screen.querySelector(".status span").textContent=hms(Date.now()/1000).slice(0,5))}})},1000);
+
+const pop=$("#pop"),closePop=()=>{pop.hidden=true};
+$("#addphone").onclick=()=>{$("#pnum").value="";$("#plab").value="";$("#perr").textContent="";pop.hidden=false;setTimeout(()=>$("#pnum").focus(),30)};
+$("#pno").onclick=closePop;pop.onclick=e=>{if(e.target===pop)closePop()};
+addEventListener("keydown",e=>{if(e.key==="Escape"&&!pop.hidden)closePop()});
+const setTray=open=>$("#tray").classList.toggle("show",open);
+$("#phonesBtn").onclick=()=>setTray(!$("#tray").classList.contains("show"));$("#trayx").onclick=()=>setTray(false);
+addEventListener("pointerdown",e=>{const tr=$("#tray");if(tr.classList.contains("show")&&!dragging&&!tr.contains(e.target)&&e.target.id!=="phonesBtn"&&!e.target.closest("#pop"))tr.classList.remove("show")});
+addEventListener("keydown",e=>{if(e.key==="Escape")setTray(false)});
+$("#addphone").addEventListener("click",()=>setTray(false));
+$("#pyes").onclick=async()=>{const n=norm($("#pnum").value),er=$("#perr");
+  if(!n){er.textContent="Enter a 10-digit Indian mobile number.";return}
+  if(S.phones[n]){er.textContent="This number already has a phone.";return}
+  const k=Object.keys(S.phones).length;
+  const r=await api("POST","/sim/api/phones",{number:n,label:$("#plab").value,layout:{x:40+(k%3)*350,y:30+Math.floor(k/3)*30,z:++zTop}});
+  if(!r.ok){er.textContent=r.error==="limit"?"At most 10 phones.":r.error==="reserved"?"This number is reserved.":"Enter a 10-digit Indian mobile number.";return}closePop()};
+$("#pnum").onkeydown=$("#plab").onkeydown=e=>{if(e.key==="Enter")$("#pyes").click()};
+const setDev=open=>$("#log").classList.toggle("show",open);
+$("#devBtn").onclick=()=>setDev(!$("#log").classList.contains("show"));$("#logx").onclick=()=>setDev(false);
+$("#logwide").onclick=()=>$("#log").classList.toggle("wide");
+document.querySelectorAll("#log .tabs .chip").forEach(b=>b.onclick=()=>{document.querySelectorAll("#log .tabs .chip").forEach(x=>x.classList.toggle("on",x===b));$("#tab_logs").hidden=b.dataset.tab!=="logs";$("#tab_net").hidden=b.dataset.tab!=="net"});
+addEventListener("keydown",e=>{if(e.key==="Escape")setDev(false)});
+$("#logclear").onclick=()=>{S.wire=[];renderLog()};
+document.querySelectorAll(".f").forEach(b=>b.onclick=()=>{filter=b.dataset.f;document.querySelectorAll(".f").forEach(x=>x.style.background=x===b?"#dfe5e8":"");renderLog()});
+
+$("#verify").onclick=()=>api("POST","/sim/api/webhook/verify");
 load().then(connect);
-</script>
-</body>
-</html>
+</script></body></html>

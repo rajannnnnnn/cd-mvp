@@ -17,7 +17,9 @@ SHOP = {"Authorization": "Bearer SIMTOKEN-business-1"}
 def fresh(monkeypatch):
     """A clean simulator for each test, with the product's webhook endpoint replaced by a recorder that answers 200."""
     sim = appmod.sim
-    sim.msgs.clear(); sim.wire.clear(); sim.last_customer_msg.clear(); sim.media.clear(); sim.settings.fail_next.clear()
+    sim.msgs.clear(); sim.wire.clear(); sim.last_customer_msg.clear(); sim.media.clear(); sim.settings.fail_next.clear(); sim.typing_until.clear()
+    sim.phones.clear(); sim.phones.update({"919800001001": appmod._phone_doc({}), "919800001002": appmod._phone_doc({})})
+    sim.settings.phone_offline = False; sim.settings.read_receipts = True
     sim.settings.sent_ms = sim.settings.delivered_ms = sim.settings.read_ms = [1, 2]
     sent: list[dict] = []
 
@@ -116,3 +118,254 @@ def test_an_audit_can_be_limited_to_one_business_number():
     call("POST", "/sim/api/customer/send", json={"pnid": "sim-pn-1", "customer": "919800001006", "text": "hello shop"})
     assert call("GET", "/sim/api/audit", params={"phone": "919800001006", "pnid": "sim-platform"}).json()["rows"] == []
     assert len(call("GET", "/sim/api/audit", params={"phone": "919800001006", "pnid": "sim-pn-1"}).json()["rows"]) == 1
+
+
+# ---------------------------------------------------------------- real phones: any number is a phone, phones chat with each other, each keeps its own contacts
+
+def session():
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=appmod.app), base_url="http://sim.test")
+
+
+async def settle() -> None:
+    await asyncio.sleep(0.1)                                    # the delivery ticks run as background tasks inside this one event loop
+
+
+def test_a_phone_can_be_closed_and_opened_again():
+    async def go():
+        async with session() as c:
+            made = (await c.post("/sim/api/phones", json={"number": "+91 98000 05001"})).json()
+            await c.post("/sim/api/phones/919800005001/send", json={"to": "919800001001", "text": "hello"})
+            closed = (await c.patch("/sim/api/phones/919800005001", json={"open": False})).json()
+            gone = await c.delete("/sim/api/phones/919800005001")
+            again = (await c.post("/sim/api/phones", json={"number": "919800005001"})).json()
+            return made, closed, gone.status_code, again, (await c.get("/sim/api/state")).json()
+    made, closed, gone, again, state = asyncio.run(go())
+    assert made["wa"] == "919800005001" and made["open"] is True and closed["open"] is False and again["open"] is True
+    assert gone == 200 and again["wa"] == "919800005001"                                # destroying it was possible, and the same number can have a new phone
+    assert any(m["text"] == "hello" for m in state["messages"])                    # what it said stays
+
+
+def test_the_one_reserved_number_is_the_sender_of_sign_in_codes_and_is_not_a_phone():
+    async def go():
+        async with session() as c:
+            state = (await c.get("/sim/api/state")).json()
+            return state["reserved"], await c.post("/sim/api/phones", json={"number": state["reserved"]}), await c.post("/sim/api/businesses", json={"display": "+919700000077", "kind": "platform"})
+    reserved, refused, second = asyncio.run(go())
+    assert reserved == "919700000000" and refused.status_code == 409 and "reserved" in str(second.json())
+
+
+def test_phones_chat_with_each_other_and_the_ticks_follow_the_other_phone_opening_the_chat(fresh):
+    async def go():
+        async with session() as c:
+            sent = (await c.post("/sim/api/phones/919800001001/send", json={"to": "919800001002", "text": "are you free?"})).json()
+            await settle()
+            mid = next(m for m in (await c.get("/sim/api/state")).json()["messages"] if m["id"] == sent["id"])
+            await c.post("/sim/api/phones/919800001002/open", json={"partner": "919800001001"})
+            end = next(m for m in (await c.get("/sim/api/state")).json()["messages"] if m["id"] == sent["id"])
+            return mid, end
+    mid, end = asyncio.run(go())
+    assert (mid["from"], mid["to"], mid["status"]) == ("919800001001", "919800001002", "delivered")      # delivered to the phone, not yet read
+    assert end["status"] == "read" and "read" in end["marks"]
+    assert fresh == []                                                                                   # nothing about a chat between two phones reaches the product
+
+
+def test_contacts_belong_to_one_phone_and_nothing_is_saved_universally():
+    async def go():
+        async with session() as c:
+            await c.patch("/sim/api/phones/919800001001", json={"contacts": {"919800001002": "Ravi"}, "profile": "Asha"})
+            return (await c.get("/sim/api/state")).json()["phones"]
+    phones = asyncio.run(go())
+    assert phones["919800001001"]["contacts"] == {"919800001002": "Ravi"} and phones["919800001001"]["profile"] == "Asha"
+    assert phones["919800001002"]["contacts"] == {} and phones["919800001002"]["profile"] == ""         # the other phone knows nothing of it
+
+
+def test_only_numbers_that_exist_in_the_sandbox_can_be_messaged():
+    async def go():
+        async with session() as c:
+            nobody = await c.post("/sim/api/phones/919800001001/send", json={"to": "919811122233", "text": "hi"})
+            shop = await c.post("/sim/api/phones/919800001001/send", json={"to": "919700000001", "text": "do you have sarees?"})
+            return nobody, shop
+    nobody, shop = asyncio.run(go())
+    assert nobody.status_code == 404 and nobody.json()["error"] == "not_on_whatsapp"
+    assert shop.status_code == 200                                                                      # a shop's number exists: the product hears it as a customer message
+
+
+def test_a_blocked_number_cannot_be_messaged_and_what_it_sends_is_never_delivered():
+    async def go():
+        async with session() as c:
+            await c.patch("/sim/api/phones/919800001001", json={"blocked": ["919800001002"]})
+            refused = await c.post("/sim/api/phones/919800001001/send", json={"to": "919800001002", "text": "hi"})
+            sent = (await c.post("/sim/api/phones/919800001002/send", json={"to": "919800001001", "text": "can you hear me?"})).json()
+            await settle()
+            return refused, next(m for m in (await c.get("/sim/api/state")).json()["messages"] if m["id"] == sent["id"])
+    refused, m = asyncio.run(go())
+    assert refused.status_code == 409 and refused.json()["error"] == "blocked"
+    assert m["status"] == "sent"                                                                        # one tick for ever: it was never delivered
+
+
+def test_a_message_to_a_number_without_a_phone_fails_even_for_a_sign_in_code_and_makes_no_phone(fresh):
+    tpl = {"type": "template", "template": {"name": "otp_login", "language": {"code": "en"}, "components": [{"type": "body", "parameters": [{"type": "text", "text": "123456"}]}]}}
+
+    async def go():
+        async with session() as c:
+            nobody = await c.post("/v26.0/sim-pn-1/messages", headers=SHOP, json={"messaging_product": "whatsapp", "to": "919800077701", **tpl})
+            code = await c.post("/v26.0/sim-platform/messages", headers=PLATFORM, json={"messaging_product": "whatsapp", "to": "919800077702", **tpl})
+            await settle()
+            return nobody.json(), code.json(), (await c.get("/sim/api/state")).json()
+    nobody, code, state = asyncio.run(go())
+    failed = next(m for m in state["messages"] if m["id"] == nobody["messages"][0]["id"])
+    assert failed["status"] == "failed" and "131026" in failed["error"] and "919800077701" not in state["phones"]      # undeliverable, and no phone appeared
+    assert "919800077702" not in state["phones"]                                                                       # phones are made only by the create button, never by a message
+    code_msg = next(m for m in state["messages"] if m["id"] == code["messages"][0]["id"])
+    assert code_msg["status"] == "failed"                                                                              # no phone has that number, so even a sign-in code is undeliverable
+
+
+def test_a_customer_message_carries_the_phones_own_profile_name_to_the_product(fresh):
+    async def go():
+        async with session() as c:
+            await c.patch("/sim/api/phones/919800001001", json={"profile": "Asha"})
+            await c.post("/sim/api/phones/919800001001/send", json={"to": "919700000001", "text": "hello shop"})
+    asyncio.run(go())
+    msg = next(p for p in fresh if "messages" in p["entry"][0]["changes"][0]["value"])
+    assert msg["entry"][0]["changes"][0]["value"]["contacts"][0]["profile"]["name"] == "Asha"
+
+
+def test_a_shops_own_phone_sends_as_the_business_app_and_the_product_hears_an_echo(fresh):
+    async def go():
+        async with session() as c:
+            await c.post("/sim/api/phones", json={"number": "+919700000001"})                           # the shop's number, opened as a phone
+            return await c.post("/sim/api/phones/919700000001/send", json={"to": "919800001001", "text": "your order is ready"})
+    assert asyncio.run(go()).status_code == 200
+    echoes = [p for p in fresh if p["entry"][0]["changes"][0]["field"] == "smb_message_echoes"]
+    assert len(echoes) == 1 and echoes[0]["entry"][0]["changes"][0]["value"]["message_echoes"][0]["text"]["body"] == "your order is ready"
+
+
+def test_a_message_between_phones_is_typed_for_the_other_side_to_see():
+    async def go():
+        async with session() as c:
+            await c.post("/sim/api/phones/919800001001/typing", json={"to": "919800001002"})
+            return (await c.get("/sim/api/state")).json()["typing"]
+    assert "919800001001|919800001002" in asyncio.run(go())
+
+
+def test_the_reserved_number_cannot_be_a_phone_in_any_way_and_an_old_state_that_had_one_drops_it(tmp_path):
+    async def go():
+        async with session() as c:
+            res = (await c.get("/sim/api/state")).json()["reserved"]
+            return res, [
+                (await c.post("/sim/api/phones", json={"number": res})).status_code,
+                (await c.patch(f"/sim/api/phones/{res}", json={"open": True})).status_code,
+                (await c.post(f"/sim/api/phones/{res}/send", json={"to": "919800001001", "text": "hi"})).status_code,
+                (await c.post("/sim/api/customer/send", json={"pnid": "sim-pn-1", "customer": res, "text": "hi"})).json().get("error"),
+                (await c.post("/sim/api/customers", json={"wa_id": res})).json().get("error")], (await c.get("/sim/api/state")).json()["phones"]
+    res, answers, phones = asyncio.run(go())
+    assert answers == [409, 409, 409, "reserved", "reserved"] and res not in phones
+    s = appmod.Sim(); s.biz = dict(appmod.sim.biz); s.state_file = tmp_path / "s.json"
+    s.phones = {res: appmod._phone_doc({}), "919800001001": appmod._phone_doc({})}
+    s.save_state(); loaded = appmod.Sim(); loaded.state_file = s.state_file
+    assert loaded.load_state() and res not in loaded.phones and "919800001001" in loaded.phones
+
+
+def test_no_more_than_ten_numbers_can_have_a_phone_and_a_first_start_has_no_sample_phones():
+    async def go():
+        async with session() as c:
+            codes = [(await c.post("/sim/api/phones", json={"number": f"91980009{i:04d}"})).status_code for i in range(12)]
+            back = (await c.post("/sim/api/phones", json={"number": "919800090000"})).status_code      # a number that already has a phone opens again
+            return codes, back, len(appmod.sim.phones)
+    codes, back, n = asyncio.run(go())
+    assert codes[:8] == [200] * 8 and codes[8:] == [409] * 4 and back == 200 and n == appmod.MAX_PHONES == 10
+    first = appmod.Sim(); appmod._default_state(first)
+    assert first.phones == {} and {b.kind for b in first.biz.values()} == {"business", "platform"}
+
+
+def test_a_phone_is_always_an_indian_mobile_however_the_number_was_typed():
+    async def go():
+        async with session() as c:
+            ok = [(await c.post("/sim/api/phones", json={"number": n})).json().get("wa") for n in ("98000 55001", "+91 98000 55002", "098000 55003", "919800055004")]
+            bad = [(await c.post("/sim/api/phones", json={"number": n})).status_code for n in ("12345", "5800055005", "+1 415 555 0100", "98000550")]
+            return ok, bad
+    ok, bad = asyncio.run(go())
+    assert ok == ["919800055001", "919800055002", "919800055003", "919800055004"] and bad == [400, 400, 400, 400]
+
+
+def _status_of(state, mid):
+    return next(m["status"] for m in state["messages"] if m["id"] == mid)
+
+
+def test_an_offline_phone_gets_nothing_until_it_is_back_and_what_it_wrote_waits_with_a_clock():
+    async def go():
+        async with session() as c:
+            async def st():
+                return (await c.get("/sim/api/state")).json()
+            await c.patch("/sim/api/phones/919800001002", json={"offline": True})
+            a = (await c.post("/sim/api/phones/919800001001/send", json={"to": "919800001002", "text": "ping"})).json()
+            await settle()
+            first = _status_of(await st(), a["id"])
+            await c.patch("/sim/api/phones/919800001001", json={"offline": True})
+            b = (await c.post("/sim/api/phones/919800001001/send", json={"to": "919800001002", "text": "queued"})).json()
+            await settle()
+            second = _status_of(await st(), b["id"])
+            await c.patch("/sim/api/phones/919800001002", json={"offline": False})
+            await c.patch("/sim/api/phones/919800001001", json={"offline": False})
+            await settle()
+            await settle()
+            s = await st()
+            return first, second, _status_of(s, a["id"]), _status_of(s, b["id"])
+    assert asyncio.run(go()) == ("sent", "accepted", "delivered", "delivered")       # one tick while the other is offline, a clock while the sender is, both delivered once back
+
+
+def test_a_phone_with_read_receipts_off_never_sends_blue_ticks():
+    async def go():
+        async with session() as c:
+            await c.patch("/sim/api/phones/919800001002", json={"read_receipts": False})
+            a = (await c.post("/sim/api/phones/919800001001/send", json={"to": "919800001002", "text": "seen?"})).json()
+            await settle()
+            await c.post("/sim/api/phones/919800001002/open", json={"partner": "919800001001"})
+            off = _status_of((await c.get("/sim/api/state")).json(), a["id"])
+            await c.patch("/sim/api/phones/919800001002", json={"read_receipts": True})
+            await c.post("/sim/api/phones/919800001002/open", json={"partner": "919800001001"})
+            return off, _status_of((await c.get("/sim/api/state")).json(), a["id"])
+    assert asyncio.run(go()) == ("delivered", "read")
+
+
+def test_a_deleted_phone_is_no_longer_on_whatsapp_and_the_reserved_number_cannot_be_deleted():
+    async def go():
+        async with session() as c:
+            res = (await c.get("/sim/api/state")).json()["reserved"]
+            gone = await c.delete("/sim/api/phones/919800001002")
+            again = await c.delete("/sim/api/phones/919800001002")
+            sent = await c.post("/sim/api/phones/919800001001/send", json={"to": "919800001002", "text": "hi"})
+            return gone.status_code, again.status_code, sent.status_code, (await c.delete(f"/sim/api/phones/{res}")).status_code, (await c.get("/sim/api/state")).json()["phones"]
+    gone, again, sent, reserved, phones = asyncio.run(go())
+    assert (gone, again, sent, reserved) == (200, 404, 404, 409) and "919800001002" not in phones
+
+
+def test_only_a_brand_new_phone_starts_up_and_it_is_started_once():
+    async def go():
+        async with session() as c:
+            new = (await c.post("/sim/api/phones", json={"number": "98000 66001"})).json()
+            await c.patch("/sim/api/phones/919800066001", json={"booted": True})
+            again = (await c.post("/sim/api/phones", json={"number": "98000 66001"})).json()
+            return new["booted"], again["booted"], (await c.get("/sim/api/state")).json()["phones"]["919800001001"]["booted"]
+    assert asyncio.run(go()) == (False, True, True)                  # new: not yet started; once started it stays; phones that already existed never start up again
+
+
+def test_a_phone_without_network_sends_no_read_receipt_until_it_is_back():
+    async def go():
+        async with session() as c:
+            a = (await c.post("/sim/api/phones/919800001001/send", json={"to": "919800001002", "text": "hello"})).json()
+            await settle()
+            await c.patch("/sim/api/phones/919800001002", json={"offline": True})
+            await c.post("/sim/api/phones/919800001002/open", json={"partner": "919800001001"})
+            offline = _status_of((await c.get("/sim/api/state")).json(), a["id"])
+            await c.patch("/sim/api/phones/919800001002", json={"offline": False})
+            await c.post("/sim/api/phones/919800001002/open", json={"partner": "919800001001"})
+            return offline, _status_of((await c.get("/sim/api/state")).json(), a["id"])
+    assert asyncio.run(go()) == ("delivered", "read")
+
+
+def test_the_platform_token_can_be_checked_with_me_like_the_graph_api():
+    ok = call("GET", "/v21.0/me", params={"access_token": "SIMTOKEN-platform"})
+    assert ok.status_code == 200 and ok.json()["id"] == "sim-platform"
+    bad = call("GET", "/v21.0/me", params={"access_token": "nonsense"})
+    assert bad.status_code == 401 or bad.status_code == 400

@@ -49,7 +49,7 @@ def render_template(name: str, language: str, params: list[str]) -> str | None:
     body = (TEMPLATES.get(name) or {}).get(language) or (TEMPLATES.get(name) or {}).get("en")
     return None if body is None else _PH.sub(lambda m: params[int(m.group(1)) - 1] if int(m.group(1)) <= len(params) else "", body)
 WINDOW_S = 24 * 3600
-PERSISTED = {"message", "customers", "businesses", "settings", "reset"}      # the events after which the state is saved
+PERSISTED = {"message", "phones", "businesses", "settings", "reset"}      # the events after which the state is saved
 SECRET_SETTINGS = {"app_secret", "verify_token", "webhook_url"}                # set from the environment at every start, never read back from the file
 
 
@@ -69,7 +69,7 @@ class Msg:
     id: str
     pnid: str
     customer: str                   # wa_id (digits)
-    direction: str                  # "in" customer->business, "out" business->customer (API), "echo" business app->customer
+    direction: str                  # "in" customer->business, "out" business->customer (API), "echo" business app->customer, "p2p" phone->phone
     kind: str
     text: str
     ts: float
@@ -80,6 +80,7 @@ class Msg:
     marks: dict[str, float] = field(default_factory=dict)
     template: str | None = None
     media_id: str | None = None
+    peer: str | None = None         # for "p2p" (one phone to another): the receiving number; `customer` is then the sender
 
 
 @dataclass
@@ -99,7 +100,7 @@ class Settings:
 class Sim:
     def __init__(self) -> None:
         self.biz: dict[str, Biz] = {}
-        self.customers: dict[str, str] = {}               # wa_id -> display name
+        self.phones: dict[str, dict[str, Any]] = {}      # wa_id -> that phone's own settings: contacts, profile name, blocks, pins, layout (every number that has a phone)
         self.msgs: list[Msg] = []
         self.wire: list[dict[str, Any]] = []
         self.settings = Settings()
@@ -134,7 +135,7 @@ class Sim:
         self._save_timer = None
         if self.state_file is None:
             return
-        data = {"version": 1, "biz": [asdict(b) for b in self.biz.values()], "customers": self.customers, "msgs": [asdict(m) for m in self.msgs[-3000:]],
+        data = {"version": 1, "biz": [asdict(b) for b in self.biz.values()], "phones": self.phones, "msgs": [asdict(m) for m in self.msgs[-3000:]],
                 "last_customer_msg": [[p, c, t] for (p, c), t in self.last_customer_msg.items()],
                 "settings": {k: v for k, v in asdict(self.settings).items() if k not in SECRET_SETTINGS}}      # the secrets come from the environment on every start
         tmp = self.state_file.with_suffix(".tmp")
@@ -150,7 +151,12 @@ class Sim:
             msgs = [Msg(**m) for m in data["msgs"]]
         except (OSError, ValueError, KeyError, TypeError):
             return False                                                                                     # an unreadable file is ignored: start from the defaults
-        self.biz, self.customers, self.msgs = biz, {str(k): v for k, v in data.get("customers", {}).items()}, msgs
+        self.biz, self.msgs = biz, msgs
+        phones = {str(k): _phone_doc(v) for k, v in (data.get("phones") or {}).items() if isinstance(v, dict)}
+        for k, name in (data.get("customers") or {}).items():          # a state saved before phones had settings of their own
+            phones.setdefault(str(k), _phone_doc({"profile": "" if str(name) == str(k) else str(name)}))
+        phones.pop(platform_wa_of(biz), None)                           # the sender of sign-in codes is never a phone, even if an older file made one
+        self.phones = phones
         self.last_customer_msg = {(p, c): float(t) for p, c, t in data.get("last_customer_msg", [])}
         for k, v in (data.get("settings") or {}).items():
             if k not in SECRET_SETTINGS and hasattr(self.settings, k):
@@ -171,7 +177,16 @@ class Sim:
 
     def msg_out(self, m: Msg) -> dict[str, Any]:
         d = asdict(m)
+        d["from"], d["to"] = self.ends(m)
         return d
+
+    def ends(self, m: Msg) -> tuple[str, str]:
+        """Who sent it and who it is for, as numbers: a message is always between two numbers, whatever route it took."""
+        if m.direction == "p2p":
+            return m.customer, m.peer or ""
+        b = self.biz.get(m.pnid)
+        shop = pl.digits(b.display) if b else ""
+        return (m.customer, shop) if m.direction == "in" else (shop, m.customer)
 
     # ---------------------------------------------------------------- webhooks (sim -> product)
     async def send_webhook(self, payload: dict[str, Any], label: str) -> tuple[int | None, int]:
@@ -205,13 +220,11 @@ class Sim:
         await self._status(m, biz, "failed" if fail_code else "sent", fail_code)
         if fail_code:
             return
-        if s.phone_offline:
+        if s.phone_offline or (sim.phones.get(m.customer) or {}).get("offline"):
             return
         await asyncio.sleep(self.rnd(s.delivered_ms))
         await self._status(m, biz, "delivered")
-        if s.read_receipts:
-            await asyncio.sleep(self.rnd(s.read_ms))
-            await self._status(m, biz, "read")
+        # read happens when the person opens the chat on their phone (POST /sim/api/phones/{wa}/open), as on a real phone
 
     async def _status(self, m: Msg, biz: Biz, state: str, fail_code: int | None = None) -> None:
         m.status, m.marks[state] = state, time.time()
@@ -232,12 +245,61 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")      # before
 VER = r"v\d+\.\d+"
 
 
-def _default_state() -> None:
-    sim.biz["sim-pn-1"] = Biz("sim-pn-1", "sim-waba-1", "+919700000001", "Sharma Sarees", "SIMTOKEN-business-1")
-    sim.biz["sim-platform"] = Biz("sim-platform", "sim-waba-0", "+919700000000", "ChatDeal (platform)", "SIMTOKEN-platform", coexistence=False, kind="platform")
-    sim.customers["919800001001"] = "Priya"
-    sim.customers["919800001002"] = "Rahul"
-    sim.customers["919800001003"] = "Anita"
+def platform_wa_of(biz: dict[str, Biz]) -> str:
+    b = next((x for x in biz.values() if x.kind == "platform"), None)
+    return pl.digits(b.display) if b else ""
+
+
+def _digit_list(v: Any, limit: int = 1000) -> list[str]:
+    out: list[str] = []
+    for x in v if isinstance(v, list) else []:
+        d = pl.digits(str(x))
+        if d and d not in out:
+            out.append(d)
+    return out[:limit]
+
+
+def _clean_patch(p: dict[str, Any]) -> dict[str, Any]:
+    """Only what a phone may keep, bounded: a stranger's JSON cannot grow the state file without limit."""
+    out: dict[str, Any] = {}
+    if "profile" in p:
+        out["profile"] = str(p["profile"] or "").strip()[:40]
+    if "open" in p:
+        out["open"] = bool(p["open"])
+    for k in ("offline", "read_receipts", "booted"):
+        if k in p:
+            out[k] = bool(p[k])                                   # this phone's own network and its own read receipts switch
+    if "label" in p:
+        out["label"] = str(p["label"] or "").strip()[:24]          # the badge on the phone's frame: what the tester calls this phone
+    if isinstance(p.get("contacts"), dict):
+        out["contacts"] = {pl.digits(a): str(n).strip()[:60] for a, n in list(p["contacts"].items())[:1000] if pl.digits(a) and str(n).strip()}
+    for k in ("cleared", "deleted", "seen"):
+        if isinstance(p.get(k), dict):
+            out[k] = {pl.digits(a): float(v) for a, v in list(p[k].items())[:1000] if pl.digits(a) and isinstance(v, (int, float))}
+    for k in ("pinned", "muted", "unread", "blocked"):
+        if k in p:
+            out[k] = _digit_list(p[k])
+    if isinstance(p.get("hidden"), list):
+        out["hidden"] = [str(x)[:80] for x in p["hidden"][-5000:]]
+    if isinstance(p.get("layout"), dict):
+        out["layout"] = {k: float(p["layout"].get(k, d)) for k, d in (("x", 40), ("y", 40), ("z", 1)) if isinstance(p["layout"].get(k, d), (int, float))}
+    return out
+
+
+def _phone_doc(src: dict[str, Any] | None = None) -> dict[str, Any]:
+    d: dict[str, Any] = {"profile": "", "label": "", "open": True, "offline": False, "read_receipts": True, "booted": True, "contacts": {}, "cleared": {}, "deleted": {}, "pinned": [], "muted": [], "unread": [], "seen": {}, "hidden": [],
+                         "blocked": [], "layout": {"x": 40, "y": 40, "z": 1}}
+    d.update(_clean_patch(src or {}))
+    return d
+
+
+MAX_PHONES = 10                                                      # a tester's desk, not a fleet: no more than ten numbers with a phone
+
+
+def _default_state(s: Sim = sim) -> None:
+    """What exists at a first start: the product's own numbers (the shop and the sender of sign-in codes) and nothing else. No sample phones, contacts or chats."""
+    s.biz["sim-pn-1"] = Biz("sim-pn-1", "sim-waba-1", "+919700000001", "Sharma Sarees", "SIMTOKEN-business-1")
+    s.biz["sim-platform"] = Biz("sim-platform", "sim-waba-0", "+919700000000", "ChatDeal (platform)", "SIMTOKEN-platform", coexistence=False, kind="platform")
 
 
 _default_state()
@@ -302,9 +364,10 @@ async def graph_send(version: str, pnid: str, request: Request, authorization: s
         sim.log_wire("api_out", status=http, body=err)
         return JSONResponse(err, status_code=http)
 
-    if to not in sim.customers:
-        sim.customers[to] = to
-        sim.publish("customers", sim.customers)
+    if not phone_exists(to):
+        fail_code = fail_code or 131026                             # no phone has this number: accepted, then reported as undeliverable (phones are only made with the create button)
+    elif pl.digits(biz.display) in ((sim.phones.get(to) or {}).get("blocked") or []):
+        fail_code = fail_code or 131026                             # the person blocked this number
     text = ""
     if kind == "text":
         text = (body.get("text") or {}).get("body", "")
@@ -357,6 +420,14 @@ async def graph_number(version: str, pnid: str, request: Request, fields: str = 
             http, err = pl.graph_error(131009)
             return JSONResponse(err, status_code=http)
         return JSONResponse({"id": pnid, "url": f"{str(request.base_url).rstrip('/')}/sim/media/{pnid}", "mime_type": sim.media[pnid][1], "file_size": len(sim.media[pnid][0])})
+    if pnid == "me":                                                    # "whose token is this?": the product's deployment check asks it of the platform token
+        tok = request.query_params.get("access_token") or (authorization or "").removeprefix("Bearer ").strip()
+        owner = next((b for b in sim.biz.values() if b.token == tok), None)
+        sim.log_wire("api_in", method="GET", path=f"/{version}/me", body={}, ok=owner is not None)
+        if owner is None:
+            http, err = pl.graph_error(190)
+            return JSONResponse(err, status_code=http)
+        return JSONResponse({"id": owner.pnid, "name": owner.name})
     biz, bad = _auth(authorization, pnid)
     sim.log_wire("api_in", method="GET", path=f"/{version}/{pnid}?fields={fields}", body={}, ok=bad is None)
     if bad is not None:
@@ -377,7 +448,7 @@ async def graph_register(version: str, pnid: str) -> JSONResponse:
 # ===================================================================== UI API (browser -> sim)
 @app.get("/sim/api/state")
 async def ui_state() -> dict[str, Any]:
-    return {"businesses": [asdict(b) for b in sim.biz.values()], "customers": sim.customers, "messages": [sim.msg_out(m) for m in sim.msgs[-600:]],
+    return {"businesses": [asdict(b) for b in sim.biz.values()], "phones": sim.phones, "reserved": platform_wa(), "messages": [sim.msg_out(m) for m in sim.msgs[-600:]],
             "wire": sim.wire[-200:], "settings": asdict(sim.settings), "typing": {f"{k[0]}|{k[1]}": v for k, v in sim.typing_until.items()}}
 
 
@@ -406,18 +477,33 @@ async def ui_customer_send(body: dict[str, Any]) -> dict[str, Any]:
     biz = sim.biz[pnid]
     kind = body.get("kind", "text")
     now = time.time()
-    if wa not in sim.customers:
-        sim.customers[wa] = body.get("name") or wa
-        sim.publish("customers", sim.customers)
+    if wa == platform_wa():
+        return {"error": "reserved"}
+    if wa not in sim.phones and len(sim.phones) >= MAX_PHONES:
+        return {"error": "limit"}
+    if wa not in sim.phones:
+        sim.phones[wa] = _phone_doc({"profile": body.get("name") if body.get("name") != wa else ""})
+        sim.publish("phones", sim.phones)
     media_id = "sim-media-" + uuid.uuid4().hex[:8] if kind in ("audio", "image") else None
     if media_id:
         data = base64.b64decode(body["media_b64"]) if body.get("media_b64") else (b"" if kind == "audio" else b"\xff\xd8\xff\xd9")
         sim.media[media_id] = (data, body.get("mime") or ("audio/ogg; codecs=opus" if kind == "audio" else "image/jpeg"))
-    m = Msg(pl.new_wamid(), pnid, wa, "in", kind, body.get("text") or body.get("emoji") or f"[{kind}]", now, status="sent", reply_to=body.get("reply_to"), media_id=media_id)
+    m = Msg(pl.new_wamid(), pnid, wa, "in", kind, body.get("text") or body.get("emoji") or f"[{kind}]", now, status="sent",
+            reply_to=body.get("reply_to") or (body.get("reaction_to") if kind == "reaction" else None), media_id=media_id)
     sim.msgs.append(m)
+    if (sim.phones.get(wa) or {}).get("offline"):                  # no network: the message waits on the phone with a clock until it is back online
+        m.status = "accepted"
+        sim.publish("message", sim.msg_out(m))
+        return {"id": m.id, "ack_status": None, "ack_ms": 0, "queued": True}
     sim.last_customer_msg[(pnid, wa)] = now
     sim.publish("message", sim.msg_out(m))
-    payload = pl.inbound_message(biz.waba_id, biz.display, pnid, from_wa=wa, name=sim.customers.get(wa), wamid=m.id, ts=int(now), kind=kind,
+    shop = sim.phones.get(pl.digits(biz.display)) or {}
+    if biz.kind != "business" or wa in (shop.get("blocked") or []):    # the reserved sender listens to nobody; a blocked number's message is never delivered
+        if biz.kind != "business":
+            m.status, m.marks["delivered"] = "delivered", time.time()
+            sim.publish("message", sim.msg_out(m))
+        return {"id": m.id, "ack_status": None, "ack_ms": 0}
+    payload = pl.inbound_message(biz.waba_id, biz.display, pnid, from_wa=wa, name=sim.phones[wa]["profile"] or None, wamid=m.id, ts=int(now), kind=kind,
                                  text=body.get("text"), emoji=body.get("emoji"), reaction_to=body.get("reaction_to"),
                                  media_id=media_id, reply_to=body.get("reply_to"))
     code, ms = await sim.send_webhook(payload, f"message:{kind}")
@@ -434,6 +520,8 @@ async def ui_owner_send(body: dict[str, Any]) -> dict[str, Any]:
     pnid, to = body["pnid"], pl.digits(body["customer"])
     biz = sim.biz[pnid]
     now = time.time()
+    if not phone_exists(to):
+        return {"error": "not_on_whatsapp"}
     m = Msg(pl.new_wamid(), pnid, to, "echo", "text", body["text"], now, status="sent")
     sim.msgs.append(m)
     sim.typing_until.pop((pnid, to), None)
@@ -444,24 +532,31 @@ async def ui_owner_send(body: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _echo_ticks(m: Msg) -> None:
+    if sim.settings.phone_offline or (sim.phones.get(m.customer) or {}).get("offline") or pl.digits(sim.biz[m.pnid].display) in ((sim.phones.get(m.customer) or {}).get("blocked") or []):
+        return
     await asyncio.sleep(sim.rnd(sim.settings.delivered_ms))
     m.status, m.marks["delivered"] = "delivered", time.time()
     sim.publish("message", sim.msg_out(m))
-    if sim.settings.read_receipts:
-        await asyncio.sleep(sim.rnd(sim.settings.read_ms))
-        m.status, m.marks["read"] = "read", time.time()
-        sim.publish("message", sim.msg_out(m))
 
 
 @app.post("/sim/api/customers")
 async def ui_add_customer(body: dict[str, Any]) -> dict[str, Any]:
-    sim.customers[pl.digits(body["wa_id"])] = body.get("name") or body["wa_id"]
-    sim.publish("customers", sim.customers)
-    return sim.customers
+    wa = pl.digits(body["wa_id"])
+    if wa == platform_wa():
+        return {"error": "reserved"}
+    if wa not in sim.phones and len(sim.phones) >= MAX_PHONES:
+        return {"error": "limit"}
+    doc = sim.phones.setdefault(wa, _phone_doc({}))
+    if body.get("name") and body["name"] != body["wa_id"]:
+        doc["profile"] = str(body["name"])[:40]
+    sim.publish("phones", sim.phones)
+    return {k: v["profile"] or k for k, v in sim.phones.items()}
 
 
 @app.post("/sim/api/businesses")
 async def ui_add_business(body: dict[str, Any]) -> dict[str, Any]:
+    if body.get("kind") == "platform" and any(b.kind == "platform" for b in sim.biz.values()):
+        return {"error": "reserved: there is exactly one sender of sign-in codes"}
     pnid = body.get("pnid") or "sim-pn-" + uuid.uuid4().hex[:6]
     sim.biz[pnid] = Biz(pnid, body.get("waba_id") or "sim-waba-" + uuid.uuid4().hex[:6], body["display"], body.get("name") or body["display"],
                         body.get("token") or "SIMTOKEN-" + uuid.uuid4().hex[:12], bool(body.get("coexistence", True)), body.get("kind", "business"))
@@ -519,7 +614,10 @@ async def ui_reset() -> dict[str, Any]:
     sim.wire.clear()
     sim.last_customer_msg.clear()
     sim.typing_until.clear()
+    for d in sim.phones.values():                                      # the chats go; contacts, profile names, blocks and where each phone sits stay
+        d["cleared"], d["deleted"], d["seen"], d["unread"], d["hidden"] = {}, {}, {}, [], []
     sim.publish("reset", {})
+    sim.publish("phones", sim.phones)
     return {"ok": True}
 
 
@@ -544,7 +642,7 @@ async def ui_phone(wa: str) -> dict[str, Any]:
         chats.append({"pnid": b.pnid, "name": b.name, "display": b.display, "kind": b.kind, "messages": len(ms),
                       "last": {"text": last.text, "ts": last.ts, "direction": last.direction} if last else None})
     chats.sort(key=lambda c: -(c["last"]["ts"] if c["last"] else 0))
-    return {"wa": wa, "name": sim.customers.get(wa), "chats": chats}
+    return {"wa": wa, "name": (sim.phones.get(wa) or {}).get("profile") or None, "chats": chats}
 
 
 # ===================================================================== Meta's sign-up popup, played from outside the product
@@ -608,6 +706,202 @@ async def signup_create(body: dict[str, Any]) -> dict[str, Any]:
         sim.publish("businesses", [asdict(b) for b in sim.biz.values()])
     sim.log_wire("signup", label="embedded signup completed", body={"phone_number_id": existing.pnid, "waba_id": existing.waba_id, "display": existing.display})
     return {"phone_number_id": existing.pnid, "waba_id": existing.waba_id, "code": "sim-code-" + existing.pnid, "coexistence": existing.coexistence}
+
+
+# ===================================================================== phones: real numbers, each with its own contacts, chats and settings
+def platform_wa() -> str:
+    b = next((x for x in sim.biz.values() if x.kind == "platform"), None)
+    return pl.digits(b.display) if b else ""
+
+
+def indian_mobile(raw: str) -> str:
+    """Every phone here is an Indian mobile: +91 and ten digits starting 6 to 9, however it was typed (98000 01001, 098000 01001, +91 98000 01001)."""
+    d = pl.digits(raw)
+    if len(d) == 11 and d[0] == "0":
+        d = d[1:]
+    if len(d) == 12 and d.startswith("91"):
+        d = d[2:]
+    return "91" + d if len(d) == 10 and d[0] in "6789" else ""
+
+
+def phone_exists(wa: str) -> bool:
+    """A number exists in the sandbox if it has a phone, or it is one of the business numbers (the shops' and the reserved sender of sign-in codes)."""
+    return bool(wa) and (wa in sim.phones or any(pl.digits(b.display) == wa for b in sim.biz.values()))
+
+
+@app.post("/sim/api/phones")
+async def ui_phone_create(body: dict[str, Any]) -> Any:
+    """A new number with a phone: like putting a SIM in. A phone can be closed, never destroyed: the number stays in the sandbox with its chats and contacts."""
+    wa = indian_mobile(str(body.get("number") or ""))
+    if not wa:
+        return JSONResponse({"error": "invalid_number"}, status_code=400)
+    if wa == platform_wa():
+        return JSONResponse({"error": "reserved"}, status_code=409)         # the one sender of sign-in codes is not a phone
+    if wa in sim.phones:
+        sim.phones[wa]["open"] = True
+    elif len(sim.phones) >= MAX_PHONES:
+        return JSONResponse({"error": "limit", "max": MAX_PHONES}, status_code=409)
+    else:
+        sim.phones[wa] = _phone_doc({"profile": body.get("profile"), "label": body.get("label"), "layout": body.get("layout"), "booted": False})
+    sim.publish("phones", sim.phones)
+    return {"wa": wa, **sim.phones[wa]}
+
+
+@app.patch("/sim/api/phones/{wa}")
+async def ui_phone_patch(wa: str, body: dict[str, Any]) -> Any:
+    wa = pl.digits(wa)
+    if wa == platform_wa():
+        return JSONResponse({"error": "reserved"}, status_code=409)         # the sender of sign-in codes is not a phone and cannot act as one
+    if wa not in sim.phones:
+        return JSONResponse({"error": "no_such_phone"}, status_code=404)
+    was_offline = bool(sim.phones[wa].get("offline"))
+    sim.phones[wa].update(_clean_patch(body))
+    sim.publish("phones", sim.phones)
+    if was_offline and not sim.phones[wa].get("offline"):
+        await _came_online(wa)
+    return {"wa": wa, **sim.phones[wa]}
+
+
+@app.delete("/sim/api/phones/{wa}")
+async def ui_phone_delete(wa: str) -> Any:
+    """Destroy a phone: the number is no longer on WhatsApp (messages to it fail), and its contacts, settings and place on the desk are gone. What others said to it stays in their chats."""
+    wa = pl.digits(wa)
+    if wa == platform_wa():
+        return JSONResponse({"error": "reserved"}, status_code=409)
+    if wa not in sim.phones:
+        return JSONResponse({"error": "no_such_phone"}, status_code=404)
+    del sim.phones[wa]
+    for k in [k for k in sim.typing_until if wa in k]:
+        sim.typing_until.pop(k, None)
+    sim.publish("phones", sim.phones)
+    return {"deleted": wa}
+
+
+async def _p2p_flow(m: Msg) -> None:
+    s = sim.settings
+    await asyncio.sleep(sim.rnd(s.sent_ms))
+    m.status, m.marks["sent"] = "sent", time.time()
+    sim.publish("message", sim.msg_out(m))
+    peer = sim.phones.get(m.peer or "")
+    if s.phone_offline or peer is None or peer.get("offline") or m.customer in (peer.get("blocked") or []):
+        return                                                              # offline or blocked: one tick, never two
+    await asyncio.sleep(sim.rnd(s.delivered_ms))
+    m.status, m.marks["delivered"] = "delivered", time.time()
+    sim.publish("message", sim.msg_out(m))
+
+
+async def _inbound_webhook(m: Msg) -> None:
+    """A customer message that waited on an offline phone reaches the product now."""
+    biz = sim.biz.get(m.pnid)
+    if biz is None or biz.kind != "business":
+        return
+    wa = m.customer
+    sim.last_customer_msg[(m.pnid, wa)] = time.time()
+    if wa in ((sim.phones.get(pl.digits(biz.display)) or {}).get("blocked") or []):
+        m.status = "sent"
+        sim.publish("message", sim.msg_out(m))
+        return
+    payload = pl.inbound_message(biz.waba_id, biz.display, m.pnid, from_wa=wa, name=(sim.phones.get(wa) or {}).get("profile") or None, wamid=m.id, ts=int(time.time()),
+                                 kind=m.kind, text=m.text if m.kind == "text" else None, emoji=m.text if m.kind == "reaction" else None,
+                                 reaction_to=m.reply_to if m.kind == "reaction" else None, media_id=m.media_id, reply_to=m.reply_to if m.kind != "reaction" else None)
+    code, ms = await sim.send_webhook(payload, f"message:{m.kind}")
+    m.t_ack_ms, m.status = ms, ("delivered" if code == 200 else "sent")
+    if code == 200:
+        m.marks["delivered"] = time.time()
+    sim.publish("message", sim.msg_out(m))
+
+
+async def _came_online(wa: str) -> None:
+    """The network is back: what this phone wrote goes out, and what was waiting for it arrives."""
+    for m in list(sim.msgs):
+        frm, to = sim.ends(m)
+        if frm == wa and m.status == "accepted":
+            if m.direction == "p2p":
+                sim.spawn(_p2p_flow(m))
+            elif m.direction == "in":
+                sim.spawn(_inbound_webhook(m))
+        elif to == wa and m.status == "sent" and m.direction in ("p2p", "out", "echo"):
+            if m.direction == "p2p":
+                if frm in ((sim.phones.get(wa) or {}).get("blocked") or []):
+                    continue
+                m.status, m.marks["delivered"] = "delivered", time.time()
+                sim.publish("message", sim.msg_out(m))
+            else:
+                biz = sim.biz.get(m.pnid)
+                if biz is not None:
+                    await sim._status(m, biz, "delivered")
+
+
+@app.post("/sim/api/phones/{wa}/send")
+async def ui_phone_send(wa: str, body: dict[str, Any]) -> Any:
+    """Send from this phone to a number, whatever the number is: another phone, a shop's number (the product hears it as a customer message), or the sender of
+    sign-in codes. A shop's own phone sends as the WhatsApp Business app does."""
+    frm, to = pl.digits(wa), pl.digits(str(body.get("to") or ""))
+    if frm == platform_wa():
+        return JSONResponse({"error": "reserved"}, status_code=409)
+    own_shop = next((b for b in sim.biz.values() if b.kind == "business" and pl.digits(b.display) == frm), None)
+    if frm not in sim.phones:
+        return JSONResponse({"error": "no_such_phone"}, status_code=404)
+    if not phone_exists(to) or to == frm:
+        return JSONResponse({"error": "not_on_whatsapp"}, status_code=404)
+    if to in (sim.phones[frm].get("blocked") or []):
+        return JSONResponse({"error": "blocked"}, status_code=409)           # unblock to send, as on a phone
+    kind = body.get("kind") or "text"
+    target = next((b for b in sim.biz.values() if pl.digits(b.display) == to), None)
+    if own_shop is not None:
+        if target is not None:
+            return JSONResponse({"error": "not_on_whatsapp"}, status_code=404)   # two shop numbers do not chat with each other
+        return await ui_owner_send({"pnid": own_shop.pnid, "customer": to, "text": body.get("text") or f"[{kind}]"})
+    if target is not None:
+        return await ui_customer_send({**body, "pnid": target.pnid, "customer": frm, "kind": kind})
+    media_id = None
+    if kind in ("image", "audio"):
+        media_id = "sim-media-" + uuid.uuid4().hex[:8]
+        sim.media[media_id] = (base64.b64decode(body["media_b64"]) if body.get("media_b64") else b"", body.get("mime") or ("audio/ogg; codecs=opus" if kind == "audio" else "image/jpeg"))
+    m = Msg(pl.new_wamid(), "", frm, "p2p", kind, body.get("text") or body.get("emoji") or f"[{kind}]", time.time(), status="accepted",
+            reply_to=body.get("reply_to") or (body.get("reaction_to") if kind == "reaction" else None), media_id=media_id, peer=to)
+    sim.msgs.append(m)
+    sim.publish("message", sim.msg_out(m))
+    if not sim.phones[frm].get("offline"):                         # a phone without network keeps the clock until it is back
+        sim.spawn(_p2p_flow(m))
+    return {"id": m.id}
+
+
+@app.post("/sim/api/phones/{wa}/open")
+async def ui_phone_open(wa: str, body: dict[str, Any]) -> dict[str, Any]:
+    """This phone has this chat open: what the other side sent is read (blue ticks), and the product hears it as a read receipt, as on a real phone."""
+    me, partner = pl.digits(wa), pl.digits(str(body.get("partner") or ""))
+    if me == platform_wa() or (sim.phones.get(me) or {}).get("offline"):
+        return {"read": 0}                                         # no network: no read receipt leaves the phone
+    n = 0
+    for m in list(sim.msgs):
+        sender, to = sim.ends(m)
+        if to != me or sender != partner or m.status == "read" or not sim.settings.read_receipts or not (sim.phones.get(me) or {}).get("read_receipts", True):
+            continue
+        if m.direction == "p2p" and m.status == "delivered":
+            m.status, m.marks["read"] = "read", time.time()
+            sim.publish("message", sim.msg_out(m))
+            n += 1
+        elif m.direction in ("out", "echo") and m.status == "delivered":
+            biz = sim.biz.get(m.pnid)
+            if biz is not None:
+                await sim._status(m, biz, "read")
+                n += 1
+        elif m.direction == "in" and m.status in ("sent", "delivered"):    # the shop's own phone opened the customer's chat
+            m.status, m.marks["read"] = "read", time.time()
+            sim.publish("message", sim.msg_out(m))
+            n += 1
+    return {"read": n}
+
+
+@app.post("/sim/api/phones/{wa}/typing")
+async def ui_phone_typing(wa: str, body: dict[str, Any]) -> dict[str, Any]:
+    me, to = pl.digits(wa), pl.digits(str(body.get("to") or ""))
+    if me == platform_wa() or (sim.phones.get(me) or {}).get("offline"):
+        return {"ok": False}
+    sim.typing_until[(me, to)] = time.time() + 6
+    sim.publish("typing", {"from": me, "to": to, "until": sim.typing_until[(me, to)]})
+    return {"ok": True}
 
 
 # ===================================================================== audit: what happened to each message, per phone

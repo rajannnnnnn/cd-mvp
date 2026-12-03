@@ -5,25 +5,22 @@ The product reaches it only through its normal settings (the Meta address, app i
 product only through the webhook address you give it, signing every webhook as Meta does. To go live with real Meta, change those settings back; nothing in the product changes.
 
 ## What it is
-Meta (the Graph API and signed webhooks, the sign-up popup, template store, the 24-hour rule, errors you can inject) **and the phones**: any number is a phone with its own chats. Built to be easy for QA to follow.
+Meta (the Graph API and signed webhooks, the sign-up popup, template store, the 24-hour rule, errors you can inject) **and a desk of real-looking phones** that chat with each other and with the product.
+Nothing on a phone says whether it is a shop or a customer: a phone is a number.
 
-**The two things you switch, always visible:**
-* **The phone** (top bar, "You are holding this phone"): each number chip is a different mobile. Add one with "Add phone". A dot on a chip means that phone has unread messages.
-* **The chat** (the list on the left, "Chats on this phone"): the conversations of that phone. The top of every chat says **📱 This phone ➜ 💬 talking to**, and the number is always shown under the name, even for a saved contact.
+**The desk**
+* **Phones** (top left) opens the list of phones. Click a phone to open or close it, or drag its card onto the desk: a small preview follows the pointer and the full phone appears where you drop it. A phone remembers where it sits and whether it is open, across restarts (the volume `meta-sim-data`).
+* **+ Add phone**: any Indian mobile (+91 is fixed, you type ten digits), with an optional name shown on the phone's frame. At most 10 phones. A brand-new phone boots once (logo, loading, WhatsApp) before it is usable. A phone can be closed, or deleted (the number is then not on WhatsApp). The one number that sends sign-in codes is reserved: it can never be a phone.
+* A first start has **no sample phones, contacts or chats**: only the product's own numbers (the shop and the code sender).
 
-**It behaves like WhatsApp:** numbers only until you "Save contact" (a name that belongs to that one phone), unread badges and bold previews, your message shows at once with a clock and then ✓ ✓✓ blue ✓✓, animated "typing…" dots while the product writes, messages slide in, chats fade when you switch.
+**On a phone** (it behaves like WhatsApp): a chat appears only after the first message; **new chat** finds only numbers that exist here, **new contact** saves a name on that one phone only; unread badges, pin, mute, mark unread, block, clear chat, delete chat; ticks (clock, one, two, blue; red ! when it fails), message times with seconds, "typing…", a heads-up banner and a sound for a message on a chat you are not looking at. Settings has the phone's own name and its **read receipts** switch.
 
-**Two modes** (top left): **📱 Customer phones** (default) and **🏪 Shop side**, where you are the shop: pick the shop number, see its customers, and type either as the customer or as the owner's WhatsApp Business app ("As the shop owner": the product sees an echo, i.e. coexistence).
+**Developer tools** (top right, closed until you need them)
+* **Logs**: every webhook sent to the product (status, milliseconds, retries) and every call received; click a row for the raw message. Filters: to the product, from the product, failures.
+* **Network**: for the highlighted phone (the one you clicked last): switch its network off. Then messages to it stay at one tick, what it sends waits with a clock, it sends no read receipts or typing, and it shows "Waiting for network…"; when it is back it catches up.
+* **Verify webhook** checks the connection to the product. There is deliberately no button that wipes everything at once.
 
-**Sign-in codes** sent by the product arrive on the phone you used to sign in: a yellow bar with a Copy button, as phone auto-fill would offer.
-
-**Right-hand tools** (every log reads top to bottom, oldest first, newest at the bottom):
-* **Activity log**: every webhook the simulator sent to the product and every API call it received. Click a row for the raw message.
-* **Reply speed**: how fast the product answered each customer message.
-* **Report**: a summary and table for the selected phone, downloadable as JSON or CSV for a bug report.
-* **Test controls**: make things go wrong on purpose (offline phone, read receipts, a failed send, disconnect/reconnect the shop), check the connection to the product, a **number directory** (which number is which shop), and the exact settings to copy into the product.
-
-The **❓ How this works** button explains all of this in plain words.
+**Sign-in codes** sent by the product arrive on the phone that has that number, from the reserved number, as an ordinary message. A number with no phone cannot receive anything (the send fails as undeliverable).
 
 ## Run it
 ```
@@ -42,7 +39,7 @@ OTP_CHANNEL=whatsapp_cloud   PLATFORM_SENDER_PHONE_NUMBER_ID=sim-platform   PLAT
 # web (what the browser loads)
 META_APP_ID=sim-app   META_CONFIG_ID=sim-config   META_SDK_URL=http://localhost:9100/sdk.js   META_SIGNUP_ORIGINS=http://localhost:9100
 ```
-Then sign up as a shop owner with a phone number you add in Phone view (the code appears on that phone), press **Connect WhatsApp** (the popup is the simulator's: it creates the shop's number),
+Then sign up as a shop owner with a phone you add on the desk (the code appears on that phone), press **Connect WhatsApp** (the popup is the simulator's: it creates the shop's number),
 and chat to that number from another phone. `e2e/drive_local_product.py` does the whole journey through HTTP as a check.
 
 ## Tests
