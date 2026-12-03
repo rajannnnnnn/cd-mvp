@@ -61,7 +61,11 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0054](0054-mail-to-shop-owners.md) | Mail to shop owners: one component, a database outbox, a sender per purpose |
 | [0055](0055-co-founder-access-by-email-with-expiry.md) | Co-founder console access by email, granted only by the founder, always with an expiry (proposed, not built) |
 | [0056](0056-founder-identity-in-the-environment.md) | The founder's identity (phone, email, authenticator) lives in the environment; a login proves as much as its risk needs; every session is recorded |
+| [0057](0057-mid-turn-handling-token-history-no-pacing-and-an-end-of-turn-model.md) | Mid-turn handling at every stage, history by token budget, no human pacing, a small model for the end of the customer's turn |
+| [0058](0058-owner-whatsapp-alerts-paused-until-platform-sender.md) | Owner WhatsApp alerts are paused until they leave from the platform's own sender |
+| [0059](0059-mock-payment-page.md) | A stand-in payment page (PAYMENT_PROVIDER=mock) |
+| [0060](0060-deployment-is-done-when-real-calls-succeed.md) | A deployment is done only when real calls succeed (database, migrations, a real-prompt model call, Meta) |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0057**.
+reserved as noted. New ADRs continue from **0061**.

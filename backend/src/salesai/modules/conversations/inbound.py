@@ -135,7 +135,12 @@ class ConversationIntake:
                               last_inbound_at = GREATEST(COALESCE(last_inbound_at, %s), %s)
                        WHERE id=%s RETURNING version""", (ts, ts, conv_id))).fetchone()
                 version = upd["version"]
-                await c.execute("UPDATE messages SET status='cancelled', error='superseded' WHERE conversation_id=%s AND direction='out' AND status='queued'", (conv_id,))
+                await c.execute(
+                    """WITH gone AS (UPDATE messages SET status='cancelled', error='superseded' WHERE conversation_id=%s AND direction='out' AND status='queued' RETURNING turn_id)
+                       UPDATE messages SET answered=false WHERE conversation_id=%s AND direction='in' AND sender='customer' AND answered
+                          AND turn_id IN (SELECT turn_id FROM gone WHERE turn_id IS NOT NULL)
+                          AND turn_id NOT IN (SELECT turn_id FROM messages WHERE conversation_id=%s AND direction='out' AND turn_id IS NOT NULL AND status IN ('sent', 'delivered', 'read'))""",
+                    (conv_id, conv_id, conv_id))        # the customer's earlier messages whose whole reply never left are unanswered again: the next turn answers them together with this one
                 await emit(c, "message.received", {"conversation_id": conv_id, "message_id": ins["id"], "version": version},
                            business_id=bid, ordering_key=f"conv:{conv_id}", entity_key=f"conversation:{conv_id}",
                            entity_version=version)

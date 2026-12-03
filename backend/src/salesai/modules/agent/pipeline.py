@@ -10,13 +10,16 @@ Properties (Technical Design: LLM orchestration):
 """
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import random
 import time
 import uuid
+from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, TypeVar
 
 from salesai.alerts import raise_alert
 from salesai.db import Database, jsonb, required
@@ -146,13 +149,22 @@ def route_of(plan: pol.Plan, usage: Usage, *, checks: dict[str, Any] | None = No
             "tiers": {"turn_detection": "rules", **{st: v["tier"] for st, v in stages.items()}}}
 
 
+T = TypeVar("T")
+WATCH_S = 0.25            # how often a running model call looks for a newer customer message
+
+
+class _Moved(Exception):  # noqa: N818  the customer wrote again: this turn is stale, so the call in flight is dropped (INV-7)
+    pass
+
+
 class AgentService:
     def __init__(self, db: Database, llm: LLMProvider, pricing: PricingService, models: Models, *,
-                 llm_checks: bool = True, skip_check_when_low_risk: bool = True, rng: random.Random | None = None):
+                 llm_checks: bool = True, skip_check_when_low_risk: bool = True, rng: random.Random | None = None, watch_s: float = WATCH_S):
         self.db, self.llm, self.pricing, self.models = db, llm, pricing, models
         self.llm_checks = llm_checks
         self.skip_check_when_low_risk = skip_check_when_low_risk
         self.rng = rng
+        self.watch_s = watch_s
         self._recovery_checked: dict[str, float] = {}      # step -> when its failure alerts were last checked for closing
 
     # ------------------------------------------------------------------ public
@@ -175,7 +187,9 @@ class AgentService:
             usage = Usage()
             prompt_refs: dict[str, str] = {}
             try:
-                plan, out = await self._plan(ctx, usage, prompt_refs, trigger)
+                plan, out = await self._plan(ctx, usage, prompt_refs, trigger, version)
+            except _Moved:
+                return TurnOutcome("superseded", reason="the customer wrote again while the AI was planning; the call was dropped", llm=usage.consolidated())
             except LLMUnavailable as e:
                 usage.failed("planner", e)
                 log.error("LLM unavailable at planning: %s", e)
@@ -191,7 +205,11 @@ class AgentService:
                                    route=route_of(plan, usage), llm=usage.consolidated())
 
             typing_started = await self._start_typing(ctx, plan, version, trigger)     # "typing..." while the words are being written, not after
-            parts, reaction, checks_log = await self._write_and_check(ctx, plan, usage, prompt_refs)
+            try:
+                parts, reaction, checks_log = await self._write_and_check(ctx, plan, usage, prompt_refs, version)
+            except _Moved:
+                return TurnOutcome("superseded", reason="the customer wrote again while the AI was writing; the call was dropped",
+                                   route=route_of(plan, usage), llm=usage.consolidated())
             fallback = None
             if parts is None:      # checks failed twice or provider down: safe holding message + handoff
                 fallback = "llm_unavailable" if "llm_unavailable" in checks_log.get("failed", []) else "checks_failed"
@@ -238,17 +256,37 @@ class AgentService:
                        business_id=bid, ordering_key=f"conv:{cid}", entity_key=f"conversation:{cid}", entity_version=version)
         return time.perf_counter()
 
+    async def _abortable(self, ctx: ctxmod.TurnContext, version: int, call: Awaitable[T]) -> T:
+        """Run one model call, but drop it the moment the customer writes again. A newer message makes this whole turn stale (INV-7), so waiting out the call
+        would waste its time and its tokens, and, because the turns of one conversation run one after another, would hold the NEXT turn (the one that answers the
+        new message) behind it. The call is cancelled instead and the turn ends as superseded; the next turn takes both messages together."""
+        task = asyncio.ensure_future(call)
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=self.watch_s)
+                if done:
+                    return task.result()
+                if await self._conversation_moved(ctx.business["id"], ctx.conv["id"], version):
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, Exception):
+                        await task
+                    raise _Moved
+        finally:
+            if not task.done():
+                task.cancel()
+
     async def _conversation_moved(self, business_id: uuid.UUID, conversation_id: uuid.UUID, version: int) -> bool:
         async with self.db.tenant(business_id) as c:
             row = await (await c.execute("SELECT version FROM conversations WHERE id=%s", (conversation_id,))).fetchone()
         return row is None or row["version"] != version
 
     # ------------------------------------------------------------------ steps
-    async def _plan(self, ctx: ctxmod.TurnContext, usage: Usage, prompt_refs: dict[str, str], trigger: str) -> tuple[pol.Plan, PlannerOutput]:
+    async def _plan(self, ctx: ctxmod.TurnContext, usage: Usage, prompt_refs: dict[str, str], trigger: str, version: int) -> tuple[pol.Plan, PlannerOutput]:
         pr = prompts.load("planner")
         prompt_refs["planner"] = pr.ref
-        res = await self.llm.generate(LLMRequest("planner", pr.text, ctx.planner_input(trigger), self.models.planner, pr.ref, max_tokens=1200,
-                                                  cache_keys=PLANNER_CACHE_KEYS, effort=self.models.planner_effort), PlannerOutput)
+        res = await self._abortable(ctx, version, self.llm.generate(
+            LLMRequest("planner", pr.text, ctx.planner_input(trigger), self.models.planner, pr.ref, max_tokens=1200,
+                       cache_keys=PLANNER_CACHE_KEYS, effort=self.models.planner_effort), PlannerOutput))
         usage.add(res, "planner")
         await self._llm_ok("planner")
         out: PlannerOutput = res.output
@@ -262,7 +300,7 @@ class AgentService:
                                 sincere_identity_question=plan.sincere_identity_question, customer_script=plan.script, language=plan.language,
                                 customer_style=ctx.customer_style)
 
-    async def _write_and_check(self, ctx: ctxmod.TurnContext, plan: pol.Plan, usage: Usage, prompt_refs: dict[str, str]
+    async def _write_and_check(self, ctx: ctxmod.TurnContext, plan: pol.Plan, usage: Usage, prompt_refs: dict[str, str], version: int
                                ) -> tuple[list[str] | None, str | None, dict[str, Any]]:
         if plan.silent:
             return [], None, {"silent": True}
@@ -279,7 +317,7 @@ class AgentService:
             "directives": plan.directives, "reaction_emoji": plan.reaction_emoji,
             # an ongoing chat: without these the writer treats every turn as the first and greets again
             "first_reply": not ctx.has_prior_ai_message,
-            "history": [{"sender": m["sender"], "text": (m["body"] or "")[:400]} for m in ctx.history[-12:]],
+            "history": [{"sender": m["sender"], "text": (m["body"] or "")[:2000]} for m in ctx.history],      # the whole token-budgeted window, not the last dozen
             "customer_just_said": [(m["body"] or "")[:400] for m in ctx.unanswered],
             # how this customer writes, and what the reply is asked to match (ADR 0041): language mix, how casual, how long, emoji
             "customer_style": style, "reply_hint": reply_hint(style),
@@ -289,10 +327,10 @@ class AgentService:
         feedback: list[str] = []
         for _ in range(2):
             try:
-                res = await self.llm.generate(
+                res = await self._abortable(ctx, version, self.llm.generate(
                     LLMRequest("writer", wp.text, {**base_input, **({"feedback": feedback} if feedback else {})}, self.models.writer, wp.ref, max_tokens=900,
                                cache_keys=WRITER_CACHE_KEYS, effort=self.models.writer_effort),
-                    WriterOutput)
+                    WriterOutput))
             except LLMUnavailable as e:
                 usage.failed("writer", e)
                 await self._report_llm_failure("writer", e)
@@ -304,7 +342,7 @@ class AgentService:
             result = chk.run_checks(parts, checkctx)
             # in a language the word patterns do not know, the model check is the only judge of "is this a person?" and "does it say it is an assistant?"
             if result.ok and self.llm_checks and (needs_model_check(plan) or not chk.lexical(plan.language) or not self.skip_check_when_low_risk):
-                result = await self._llm_check(ctx, plan, parts, usage, prompt_refs, result)
+                result = await self._llm_check(ctx, plan, parts, usage, prompt_refs, result, version)
             log["attempts"].append({"ok": result.ok, "failures": [f"{f.check}: {f.detail}" for f in result.failures]})
             if result.ok:
                 return parts, res.output.reaction_emoji or plan.reaction_emoji, log
@@ -315,17 +353,17 @@ class AgentService:
         return None, None, log
 
     async def _llm_check(self, ctx: ctxmod.TurnContext, plan: pol.Plan, parts: list[str], usage: Usage, prompt_refs: dict[str, str],
-                         result: chk.CheckResult) -> chk.CheckResult:
+                         result: chk.CheckResult, version: int) -> chk.CheckResult:
         cp = prompts.load("checker")
         prompt_refs["checker"] = cp.ref
         try:
-            res = await self.llm.generate(
+            res = await self._abortable(ctx, version, self.llm.generate(
                 LLMRequest("check", cp.text, {"parts": parts, "business": ctx.business["name"],
                                               # the same facts the writer was given: engine-issued prices, stock, shop info. Without them every correct quote looks invented.
                                               "allowed_facts": plan.directives,
                                               "language": plan.language, "must_disclose": plan.sincere_identity_question,
                                               "facts": ctxmod.topic_text(ctx.business["profile"] or {}, "hours")}, self.models.check, cp.ref, max_tokens=400,
-                           effort=self.models.check_effort), CheckOutput)
+                           effort=self.models.check_effort), CheckOutput))
         except LLMUnavailable as e:
             usage.failed("check", e)
             await self._report_llm_failure("check", e)

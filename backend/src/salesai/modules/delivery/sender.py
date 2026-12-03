@@ -70,6 +70,9 @@ class OutboundSender:
                 raise Defer(wait, "per-number rate limit")
 
             ref, channel = await self.channels.number(bid, num["id"])
+            if not human and await self._moved(bid, cid, p["version"]):          # the last look before Meta: a customer message that landed while the rate limit and token were being read
+                await self._cancel(bid, msg, "superseded")
+                return
             if action in ("mark_read", "typing"):
                 if p.get("inbound_wa_id"):
                     res = await channel.mark_read(ref, p["inbound_wa_id"], typing=action == "typing")      # reading alone shows ticks; only 'typing' shows the indicator
@@ -110,6 +113,11 @@ class OutboundSender:
             await self._number_problem(bid, number_id, "disconnected" if res.permanent == "token_invalid" else "restricted", res)
         await self._fail(bid, cid, msg, res.permanent or "other", f"{res.error_code}: {res.error}")
         raise NonRetryable(f"send failed permanently: {res.permanent}")
+
+    async def _moved(self, bid: uuid.UUID, cid: uuid.UUID, version: int) -> bool:
+        async with self.db.tenant(bid) as c:
+            row = await (await c.execute("SELECT version FROM conversations WHERE id=%s", (cid,))).fetchone()
+        return row is None or row["version"] != version
 
     async def _cancel(self, bid: uuid.UUID, msg: dict[str, Any] | None, why: str) -> None:
         if msg and msg["status"] == "queued":

@@ -9,7 +9,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from salesai.modules.billing import PLANS, ManualProvider, catalogue
+from salesai.modules.billing import PLANS, ManualProvider, MockGateway, catalogue
 from tests.test_api import PRODUCT, V1, hdr, login, operator_token, set_ai
 from tests.test_onboarding import signup
 
@@ -60,7 +60,7 @@ async def test_subscribe_creates_a_gst_invoice_and_paying_activates_the_plan(wor
     again = (await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "growth", "interval": "month"})).json()["invoice"]
     assert again["id"] == inv["id"]                                                         # no duplicate invoices for the same choice
     paid = await client.post(f"{V1}/billing/invoices/{inv['id']}/pay", headers=hdr(owner))
-    assert paid.status_code == 200 and paid.json()["status"] == "paid" and paid.json()["payment"] == {"status": "succeeded", "mode": "test", "instructions": None}
+    assert paid.status_code == 200 and paid.json()["status"] == "paid" and paid.json()["payment"] == {"status": "succeeded", "mode": "test", "instructions": None, "checkout_url": None}
     b = (await client.get(f"{V1}/billing", headers=hdr(owner))).json()
     assert b["status"] == "active" and b["plan"] == "growth" and b["trial_ends_at"] is None and b["open_invoice"] is None
     assert (await client.post(f"{V1}/billing/invoices/{inv['id']}/pay", headers=hdr(owner))).json()["status"] == "paid"     # idempotent
@@ -189,6 +189,39 @@ async def test_plan_limits_are_enforced_and_pilot_shops_have_none(world, client)
     tok = await login(client, shop.owner_phone)
     b = (await client.get(f"{V1}/billing", headers=hdr(tok))).json()
     assert b["status"] == "pilot" and b["limits"] == {"numbers": None, "products": None, "team": None}
+
+
+async def test_the_mock_gateway_sends_the_owner_to_a_page_that_only_marks_the_invoice_paid(world, client):
+    world.rt.billing.provider = MockGateway()
+    owner = await new_shop(world, client)
+    inv = (await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "growth", "interval": "month"})).json()["invoice"]
+    r = (await client.post(f"{V1}/billing/invoices/{inv['id']}/pay", headers=hdr(owner))).json()
+    assert r["status"] == "open" and r["payment"]["status"] == "pending" and r["payment"]["mode"] == "mock"
+    url = r["payment"]["checkout_url"]
+    assert url.startswith(f"{V1}/mock-pay/mock_")
+    back = "/app/shop/billing"
+    page = await client.get(url, params={"return": back})                                     # the page needs no sign-in: it is the gateway's, reached by its own reference
+    assert page.status_code == 200 and "Mark as paid" in page.text and inv["number"] in page.text and "₹2,948.82" in page.text
+    assert (await client.get(f"{V1}/billing", headers=hdr(owner))).json()["status"] == "trialing"      # looking at the page pays nothing
+    done = await client.post(f"{url}/paid", params={"return": back}, follow_redirects=False)
+    assert done.status_code == 303 and done.headers["location"] == f"{back}?paid=1"
+    assert (await client.get(f"{V1}/billing", headers=hdr(owner))).json()["status"] == "active"
+    assert (await client.post(f"{url}/paid", params={"return": back}, follow_redirects=False)).status_code == 303          # a second click changes nothing
+    async with world.rt.db.system_tx() as c:
+        assert [p["status"] for p in await (await c.execute("SELECT status FROM payments WHERE provider='mock'")).fetchall()] == ["succeeded"]
+    evil = await client.post(f"{url}/paid", params={"return": "//evil.example/x"}, follow_redirects=False)
+    assert evil.headers["location"].startswith("/?")                                           # never sent to another site
+    assert (await client.get(f"{V1}/mock-pay/mock_nothing")).status_code == 404
+    world.rt.billing.provider = ManualProvider("Pay by UPI.")
+    assert (await client.get(url)).status_code == 404                                          # only while the mock gateway is the one in use
+
+
+async def test_asking_for_payment_details_twice_is_not_an_error(world, client):
+    world.rt.billing.provider = ManualProvider("Pay by UPI to pay@example and quote the number.")
+    owner = await new_shop(world, client)
+    inv = (await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "growth", "interval": "month"})).json()["invoice"]
+    for _ in range(3):
+        assert (await client.post(f"{V1}/billing/invoices/{inv['id']}/pay", headers=hdr(owner))).status_code == 200
 
 
 async def test_manual_payments_stay_open_until_the_platform_team_confirms(world, client):

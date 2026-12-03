@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, CheckCircle2, CreditCard, Download, FileText, Gauge, Sparkles } from 'lucide-react'
 import { api, ok, type Schemas } from '@/api/client'
@@ -56,7 +56,10 @@ function Checkout({ invoice, mode, onClose }: { invoice: Invoice; mode: string; 
   const [result, setResult] = useState<Schemas['PaidInvoice'] | null>(null)
   const pay = useMutation({
     mutationFn: () => ok(api.POST('/api/v1/billing/invoices/{invoice_id}/pay', { params: { path: { invoice_id: invoice.id } } })),
-    onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['business'] }); qc.invalidateQueries({ queryKey: ['invoices'] }); if (r.status === 'paid') toast(tr('Payment received. Thank you!')) },
+    onSuccess: (r) => {
+      // a hosted payment page (the stand-in gateway in test setups): go there, and come back to this page when it is done
+      if (r.payment.checkout_url) { window.location.assign(`${r.payment.checkout_url}?return=${encodeURIComponent(window.location.pathname)}`); return }
+      setResult(r); qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['business'] }); qc.invalidateQueries({ queryKey: ['invoices'] }); if (r.status === 'paid') toast(tr('Payment received. Thank you!')) },
     onError: (e) => toast((e as Error).message, 'error'),
   })
   const paid = result?.status === 'paid'
@@ -65,6 +68,7 @@ function Checkout({ invoice, mode, onClose }: { invoice: Invoice; mode: string; 
       footer={paid ? <button className="btn btn-primary" onClick={onClose}>{tr('Done')}</button> : result ? <button className="btn btn-primary" onClick={onClose}>{tr('Close')}</button> :
         <><button className="btn btn-outline" onClick={onClose}>{tr('Cancel')}</button><button className="btn btn-primary" disabled={pay.isPending} onClick={() => pay.mutate()}>{pay.isPending ? <Spinner /> : <CreditCard className="h-4 w-4" />} {mode === 'manual' ? tr('Get payment details') : tr('Pay {amount}', { amount: rupees(invoice.total_paise) })}</button></>}>
       {mode === 'test' && <p className="mb-3 rounded-xl bg-accent-soft px-3 py-2 text-xs font-semibold text-[rgb(150_92_0)]">{tr('TEST MODE: no real money moves. Payments are settled instantly so you can try the whole flow.')}</p>}
+      {mode === 'mock' && <p className="mb-3 rounded-xl bg-accent-soft px-3 py-2 text-xs font-semibold text-[rgb(150_92_0)]">{tr('TEST MODE: you will be taken to a stand-in payment page. No real money moves.')}</p>}
       <div className="text-sm text-muted">{tr('Invoice')} {invoice.number} · {day(invoice.period_start)} → {day(invoice.period_end)}</div>
       <table className="mt-3 w-full text-sm"><tbody>
         {invoice.lines.map((l, i) => <tr key={i} className="border-b border-line/60"><td className="py-2 pr-3">{l.description}</td><td className="tnum py-2 text-right">{rupees(l.amount_paise)}</td></tr>)}
@@ -93,6 +97,13 @@ export default function BillingPage() {
   })
   const stop = useMutation({ mutationFn: () => ok(api.POST('/api/v1/billing/cancel')), onSuccess: () => { qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['business'] }); setCancel(false) } })
   const resume = useMutation({ mutationFn: () => ok(api.POST('/api/v1/billing/resume')), onSuccess: () => qc.invalidateQueries({ queryKey: ['billing'] }) })
+  useEffect(() => {          // back from a hosted payment page: it adds ?paid=1 or ?canceled=1
+    const q = new URLSearchParams(window.location.search)
+    if (q.get('paid')) { qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['business'] }); qc.invalidateQueries({ queryKey: ['invoices'] }); toast(tr('Payment received. Thank you!')) }
+    else if (q.get('canceled')) toast(tr('Payment cancelled. You can pay any time from this page.'))
+    if (q.get('paid') || q.get('canceled')) window.history.replaceState(null, '', window.location.pathname)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const openDoc = async (i: Invoice) => {
     try {
       const r = await api.GET('/api/v1/billing/invoices/{invoice_id}/document', { params: { path: { invoice_id: i.id } }, parseAs: 'text' })

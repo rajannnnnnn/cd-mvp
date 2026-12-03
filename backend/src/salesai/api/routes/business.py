@@ -55,7 +55,7 @@ class ConversationSettingsIn(BaseModel):
     owner_pause_minutes: int | None = Field(default=None, ge=1, le=1440)
     business_hours_behavior: Literal["reply_normally", "slower", "wait_for_open"] | None = None
     nudge_after_minutes: int | None = Field(default=None, ge=30, le=1380)
-    history_messages: int | None = Field(default=None, ge=5, le=50)
+    history_tokens: int | None = Field(default=None, ge=1000, le=60_000, description="how much of the conversation every model call is given, in estimated tokens")
 
 
 class Dist(BaseModel):

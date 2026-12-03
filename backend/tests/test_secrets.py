@@ -56,6 +56,8 @@ def test_production_refuses_the_simulator_the_local_llm_and_placeholder_secrets(
     settings(**PROD)
     with pytest.raises(ValidationError, match="PAYMENT_PROVIDER"):
         settings(**{**PROD, "PAYMENT_PROVIDER": "test"})               # the test gateway takes no money; never in production
+    with pytest.raises(ValidationError, match="PAYMENT_PROVIDER=mock"):
+        settings(**{**PROD, "PAYMENT_PROVIDER": "mock"})               # nor the stand-in payment page
 
 
 def test_missing_or_short_secrets_stop_startup():

@@ -45,6 +45,44 @@ merge_env() {
        END { for (i = 1; i <= n; i++) print order[i] "=" val[order[i]] }' "$@"
 }
 
+# A deployment is not done when the containers start: it is done when the part has really talked to what it depends on. After every `up`, each part runs the product's own check
+# (`python -m salesai doctor <role> --deploy`): a login to the database with each of its logins, every migration applied, and, for the agent, a REAL call to the model with the configured
+# key (the stand-in model fails it), for the gateway Meta reachable and the platform token accepted. Any failure stops here with a non-zero exit. There is no way to skip it.
+wait_part() {
+  local deadline=$((SECONDS + 180)) ids id st bad wait
+  while true; do
+    ids="$("$@" ps -q --all)"; bad=""; wait=""
+    [ -n "$ids" ] || { echo "no container is running"; return 1; }
+    for id in $ids; do
+      st="$(docker inspect -f '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.Name}}' "$id")"
+      IFS='|' read -r s h n <<<"$st"
+      if [ "$s" != running ]; then bad="$bad $n is $s;"; elif [ -n "$h" ] && [ "$h" != healthy ]; then wait="$wait $n ($h);"; fi
+    done
+    [ -z "$bad" ] || { echo "$bad"; return 1; }
+    [ -n "$wait" ] || return 0
+    [ $SECONDS -lt $deadline ] || { echo "not healthy after 180 s:$wait"; return 1; }
+    sleep 3
+  done
+}
+
+verify_part() {
+  local p="$1"; shift
+  echo "[$p] verifying the deployment with real calls..."
+  if [ "$p" = db ]; then
+    "$@" run --rm migrate doctor migrate --deploy || { echo "DEPLOYMENT NOT DONE: [$p] a check failed (above). Fix what it says and run this again." >&2; exit 1; }
+  else
+    local why pair svc role pairs
+    why="$(wait_part "$@")" || { echo "DEPLOYMENT NOT DONE: [$p] $why. See: scripts/stack.sh $p logs" >&2; exit 1; }
+    # service:role pairs: the web part is checked twice, the API for the database and the timers for the alert destination
+    case "$p" in web) pairs="api:api scheduler:scheduler" ;; gateway) pairs="send:worker" ;; agent) pairs="agent:worker" ;; admin) pairs="api:admin" ;; esac
+    for pair in $pairs; do
+      svc="${pair%%:*}"; role="${pair##*:}"
+      "$@" exec -T "$svc" python -m salesai doctor "$role" --deploy || { echo "DEPLOYMENT NOT DONE: [$p] a check failed (above). Fix what it says and run this again; nothing is deployed until every check is OK." >&2; exit 1; }
+    done
+  fi
+  echo "[$p] verified."
+}
+
 run_part() {
   local p="$1" dir="$here/$1"
   [ -d "$dir" ] || { echo "unknown part '$p' (db | web | gateway | agent | admin | all)" >&2; exit 1; }
@@ -63,7 +101,8 @@ run_part() {
       else
         local a=(up -d); [ "$build" = 1 ] && a+=(--build)
         "${base[@]}" "${a[@]}" "${scales[@]}"
-      fi ;;
+      fi
+      verify_part "$p" "${base[@]}" ;;
     down) [ "$p" = db ] || "${base[@]}" down ;;
     logs) [ "$p" = db ] || "${base[@]}" logs -f --tail 50 ;;
     ps)   [ "$p" = db ] || "${base[@]}" ps ;;

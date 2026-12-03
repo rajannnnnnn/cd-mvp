@@ -65,6 +65,43 @@ function Show-EnvReport([string]$part, [string[]]$envFiles) {
   } catch { Write-Host "[$part] could not read the settings file for the report: $($_.Exception.Message)" }
 }
 
+# A deployment is not done when the containers start: it is done when the part has really talked to what it depends on. After every `up`, each part runs the product's own
+# check (`python -m salesai doctor <role> --deploy`): a login to the database with each of its logins, every migration applied, and, for the agent, a REAL call to the model with the
+# configured key (the stand-in model fails it), for the gateway Meta reachable and the platform token accepted. Any failure stops here with a non-zero exit. There is no way to skip it.
+function Wait-Part($base, [int]$seconds = 180) {
+  $end = (Get-Date).AddSeconds($seconds)
+  while ($true) {
+    $ids = @(docker @base ps -q --all | Where-Object { $_ })
+    $bad = @(); $wait = @()
+    foreach ($id in $ids) {
+      $s = (docker inspect -f '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.Name}}' $id) -split '\|'
+      if ($s[0] -ne 'running') { $bad += "$($s[2]) is $($s[0])" } elseif ($s[1] -and $s[1] -ne 'healthy') { $wait += "$($s[2]) ($($s[1]))" }
+    }
+    if ($ids.Count -eq 0) { return @{ ok = $false; why = 'no container is running' } }
+    if ($bad.Count) { return @{ ok = $false; why = ($bad -join ', ') } }
+    if (-not $wait.Count) { return @{ ok = $true } }
+    if ((Get-Date) -gt $end) { return @{ ok = $false; why = "not healthy after $seconds s: $($wait -join ', ')" } }
+    Start-Sleep -Seconds 3
+  }
+}
+
+function Test-Deployment([string]$part, [string[]]$base) {
+  Write-Host "[$part] verifying the deployment with real calls..." -ForegroundColor Cyan
+  if ($part -eq 'db') { docker @base run --rm migrate doctor migrate --deploy }
+  else {
+    $w = Wait-Part $base
+    if (-not $w.ok) { throw "DEPLOYMENT NOT DONE: [$part] $($w.why). See: scripts\stack.ps1 $part -Action logs" }
+    # (service, role) pairs: the web part is checked twice, the API for the database and the timers for the alert destination
+    $pairs = @{ web = @(@('api', 'api'), @('scheduler', 'scheduler')); gateway = @(,@('send', 'worker')); agent = @(,@('agent', 'worker')); admin = @(,@('api', 'admin')) }[$part]
+    foreach ($pair in $pairs) {
+      docker @base exec -T $pair[0] python -m salesai doctor $pair[1] --deploy
+      if ($LASTEXITCODE -ne 0) { break }
+    }
+  }
+  if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [$part] a check failed (above). Fix what it says and run this again; nothing is deployed until every check is OK." }
+  Write-Host "[$part] verified." -ForegroundColor Green
+}
+
 function Invoke-Part([string]$part) {
   $dir = Join-Path $deploy $part
   $envFile = Join-Path $dir '.env'
@@ -79,6 +116,9 @@ function Invoke-Part([string]$part) {
     'up' {
       if ($part -eq 'db') { if ($Build) { docker @base build }; docker @base run --rm migrate }
       else { $a = @('up', '-d'); if ($Build) { $a += '--build' }; if ($Service) { $a += @('--scale', "$Service=$Scale") }; if ($Only) { $a += $Only }; docker @base @a }
+      if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [$part] docker could not start it (above)." }
+      if ($Only) { Write-Host "[$part] only some services were started (-Only): the verification is skipped; run this part again without -Only to verify it." -ForegroundColor Yellow }
+      else { Test-Deployment $part $base }
     }
     'down' { if ($part -ne 'db') { if ($Only) { docker @base stop @Only } else { docker @base down } } }
     'logs' { if ($part -ne 'db') { $l = @('logs', '-f', '--tail', '50'); if ($Only) { $l += $Only }; docker @base @l } }

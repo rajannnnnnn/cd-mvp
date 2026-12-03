@@ -2509,8 +2509,11 @@ export interface components {
             default_gap_ms?: number | null;
             /** First Check Ms */
             first_check_ms?: number | null;
-            /** History Messages */
-            history_messages?: number | null;
+            /**
+             * History Tokens
+             * @description how much of the conversation every model call is given, in estimated tokens
+             */
+            history_tokens?: number | null;
             /** Max Wait Ms */
             max_wait_ms?: number | null;
             /** Min Quiet Complete Ms */
@@ -3558,6 +3561,8 @@ export interface components {
         };
         /** PaymentOutcome */
         PaymentOutcome: {
+            /** Checkout Url */
+            checkout_url?: string | null;
             /** Instructions */
             instructions?: string | null;
             /** Mode */

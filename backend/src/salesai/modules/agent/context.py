@@ -88,6 +88,32 @@ def _public_qualification(q: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+DEFAULT_HISTORY_TOKENS = 6000   # how much of the conversation the model is given when a shop has not set its own (conversation_settings.history_tokens)
+HISTORY_ROWS_MAX = 600         # a ceiling on rows read, so a very long chat costs one bounded query
+MIN_HISTORY = 4                # the newest few messages are always kept, however long they are
+
+
+def estimate_tokens(text: str | None) -> int:
+    """A language-neutral estimate of what a message costs the model in tokens (no tokenizer to install, and the same rule for every language): about a
+    quarter of a token per Latin-range character, and about two thirds per character of any other script (Indian scripts take many more tokens per letter)."""
+    s = text or ""
+    basic = sum(1 for ch in s if ord(ch) < 128)
+    return 4 + basic // 4 + ((len(s) - basic) * 2 + 2) // 3
+
+
+def within_budget(rows_newest_first: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+    """The newest messages that fit the token budget, oldest first. The newest MIN_HISTORY are kept even if they alone are over it."""
+    kept: list[dict[str, Any]] = []
+    used = 0
+    for m in rows_newest_first:
+        cost = estimate_tokens(m.get("body"))
+        if len(kept) >= MIN_HISTORY and used + cost > budget:
+            break
+        kept.append(m)
+        used += cost
+    return list(reversed(kept))
+
+
 async def load(db: Database, business_id: uuid.UUID, conversation_id: uuid.UUID, now: datetime) -> TurnContext:
     async with db.tenant(business_id) as c:
         business = required(await (await c.execute("SELECT * FROM businesses WHERE id=%s", (business_id,))).fetchone(), "business")
@@ -99,10 +125,11 @@ async def load(db: Database, business_id: uuid.UUID, conversation_id: uuid.UUID,
         unanswered = await (await c.execute(
             """SELECT id, kind, body, wa_message_id, created_at FROM messages
                WHERE conversation_id=%s AND direction='in' AND NOT answered ORDER BY created_at, id""", (conversation_id,))).fetchall()
-        n = int((business["conversation_settings"] or {}).get("history_messages", 20))
-        history = list(reversed(await (await c.execute(
-            """SELECT id, sender, body, kind, created_at FROM messages WHERE conversation_id=%s AND (answered OR direction='out')
-               ORDER BY created_at DESC, id DESC LIMIT %s""", (conversation_id, n))).fetchall()))
+        budget = int((business["conversation_settings"] or {}).get("history_tokens", DEFAULT_HISTORY_TOKENS))
+        history = within_budget(await (await c.execute(       # a reply that was cancelled before it was sent (a newer message arrived) was never seen by the customer
+            """SELECT id, sender, body, kind, created_at FROM messages
+               WHERE conversation_id=%s AND (answered OR direction='out') AND NOT (direction='out' AND status IN ('cancelled', 'failed'))
+               ORDER BY created_at DESC, id DESC LIMIT %s""", (conversation_id, HISTORY_ROWS_MAX))).fetchall(), budget)
         recent_customer = " ".join([m["body"] or "" for m in unanswered] + [m["body"] or "" for m in history if m["sender"] == "customer"][-2:])
         candidates = await catalog.retrieve(c, recent_customer, limit=8)
         focus = (conv["qualification"] or {}).get("focus_variant_id")

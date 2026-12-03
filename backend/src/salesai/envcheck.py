@@ -67,6 +67,8 @@ def advisories(s: Any) -> list[str]:
         out.append("ALERT_EMAIL_TO (and SMTP_HOST or SES_REGION) are not set: platform alerts will appear in the console only, not by email.")
     if s.role in ("api", "all", "web") and str(getattr(s, "invoice_seller_name", "")).startswith("["):
         out.append("INVOICE_SELLER_NAME / ADDRESS / GSTIN still hold the placeholder text: invoices will show it.")
+    if getattr(s, "uses_model", False) and getattr(s, "eot_provider", "") == "jev" and not getattr(s, "eot_key", ""):
+        out.append("EOT_PROVIDER=jev but there is no OpenRouter key (EOT_API_KEY, or OPENAI_COMPAT_API_KEY pointing at OpenRouter): the rules alone decide when a customer has finished.")
     if getattr(s, "uses_model", False) and all(s.llm_stage_provider(st) == "local" for st in ("planner", "writer", "check")):
         out.append("LLM_PROVIDER is the local stand-in: replies are rule-based, not from a real model.")
     return out

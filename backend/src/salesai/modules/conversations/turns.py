@@ -94,7 +94,8 @@ class TurnWorker:
             if self.alert_turns_per_10min and turns_10min >= self.alert_turns_per_10min:
                 await self._tell_founder_unusually_active(bid, cid, turns_10min)             # visible, never blocking
             signals: dict[str, Any] = {"eot": {"reason": decision.reason, "rechecks": rechecks,
-                               "waited_ms": int((now - msgs[0]["created_at"]).total_seconds() * 1000), "messages": len(msgs)}}
+                               "waited_ms": int((now - msgs[0]["created_at"]).total_seconds() * 1000), "messages": len(msgs),
+                               **({"model": decision.detail} if decision.detail else {})}}
             signals["read_sent"] = await self._read_now(bid, cid, version, biz, msgs, signals["eot"]["waited_ms"])
             detail = {"eot_reason": decision.reason, **signals["eot"]}
             trigger = "takeover" if cause == "takeover" else "turn_detection"          # the clock woke it, or the customer did

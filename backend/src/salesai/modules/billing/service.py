@@ -180,7 +180,7 @@ class BillingService:
             if inv is None:
                 raise BillingError("not_found", "Invoice not found.", 404)
             if inv["status"] == "paid":
-                return {**self._inv(inv), "payment": {"status": "succeeded", "mode": self.provider.mode, "instructions": None}}
+                return {**self._inv(inv), "payment": {"status": "succeeded", "mode": self.provider.mode, "instructions": None, "checkout_url": None}}
             if inv["status"] != "open":
                 raise BillingError("invoice_closed", "This invoice can no longer be paid.")
             biz = required(await (await c.execute("SELECT id, name FROM businesses WHERE id=%s", (business_id,))).fetchone(), "business")
@@ -192,7 +192,32 @@ class BillingService:
             elif res.status not in ("pending", "succeeded"):             # a real gateway can refuse a charge; "pending" is a bank transfer awaiting money
                 await enqueue(c, business_id, "payment_failed", {"number": inv["number"], "total_paise": inv["total_paise"]},
                               f"payment_failed:{invoice_id}:{res.provider_ref}")
-        return {**self._inv(inv), "payment": {"status": res.status, "mode": res.mode, "instructions": res.instructions}}
+        return {**self._inv(inv), "payment": {"status": res.status, "mode": res.mode, "instructions": res.instructions, "checkout_url": res.checkout_url}}
+
+    # ------------------------------------------------------------------ the stand-in payment page (PAYMENT_PROVIDER=mock)
+    async def mock_checkout(self, ref: str) -> dict[str, Any] | None:
+        """What the stand-in page shows for one payment attempt; None when this is not the mock gateway or the reference is unknown."""
+        if self.provider.name != "mock":
+            return None
+        async with self.db.system_tx() as c:
+            return await (await c.execute(
+                """SELECT i.id, i.number, i.status, i.total_paise, i.currency, b.name AS business_name, p.status AS payment_status
+                   FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN businesses b ON b.id=i.business_id
+                   WHERE p.provider='mock' AND p.provider_ref=%s""", (ref,))).fetchone()
+
+    async def mock_mark_paid(self, ref: str) -> bool:
+        """The stand-in for the gateway's callback: the payment attempt succeeded, so the invoice is paid and the plan starts. Idempotent."""
+        if self.provider.name != "mock":
+            return False
+        async with self.db.system_tx() as c:
+            pay = await (await c.execute("SELECT id, invoice_id, status FROM payments WHERE provider='mock' AND provider_ref=%s FOR UPDATE", (ref,))).fetchone()
+            if pay is None:
+                return False
+            inv = await (await c.execute("SELECT * FROM invoices WHERE id=%s FOR UPDATE", (pay["invoice_id"],))).fetchone()
+            if inv is not None and inv["status"] == "open" and pay["status"] == "pending":
+                await c.execute("UPDATE payments SET status='succeeded' WHERE id=%s", (pay["id"],))
+                await self._settle(c, inv)
+            return True
 
     async def settle_manually(self, invoice_id: uuid.UUID, reference: str | None = None) -> dict[str, Any]:
         """Platform team confirms money arrived (bank transfer / UPI) for an open invoice."""

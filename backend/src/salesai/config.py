@@ -140,6 +140,14 @@ class Settings(BaseSettings):
     llm_provider_check: Literal["", "local", "anthropic", "openai_compat"] = ""
     llm_fallback_provider: Literal["local", "anthropic", "openai_compat", "none"] = "none"
     llm_fallback_model: str = ""                       # model the fallback runs; "" = each stage's own model
+    eot_provider: Literal["rules", "jev"] = Field("jev", description="how the end of the customer's turn is judged: the rules alone, or a small fast decision model that can release a turn early when it is confident (ADR 0057)")
+    eot_model: str = Field("typesafe/jev-1.14", description="the decision model on OpenRouter; pin a version, because thresholds are tuned against one")
+    eot_base_url: str = "https://openrouter.ai/api"
+    eot_api_key: str = Field("", description="an OpenRouter key for the end-of-turn model; empty = the model key (OPENAI_COMPAT_API_KEY) when that is an OpenRouter one")
+    eot_after_ms: int = Field(600, ge=100, le=5000, description="the quiet time after which the model is asked whether the customer has finished")
+    eot_release_p: float = Field(0.85, ge=0.5, le=0.999, description="how sure the model must be that the customer has finished before a turn starts early")
+    eot_timeout_ms: int = Field(800, ge=100, le=5000, description="how long to wait for the model before the rules decide")
+    owner_wa_alerts: bool = Field(False, description="send the owner a WhatsApp alert when a customer needs them, a deal is captured or a plan is nearly used. Off: those go out from the shop's own number to the owner's own number, which is a message to oneself. Turn on again when they are sent from the platform's own sender (see docs/PROGRESS.md)")
     anthropic_api_key: str = ""
     anthropic_base_url: str = "https://api.anthropic.com"
     openai_compat_base_url: str = "https://openrouter.ai/api/v1"   # OpenRouter by default; e.g. https://api.groq.com/openai/v1, or a self-hosted vLLM
@@ -168,7 +176,7 @@ class Settings(BaseSettings):
         return {k: float(v) for k, v in json.loads(self.meta_rates_inr).items()}
 
     # --- billing: how money is collected. `test` settles instantly (demo); `manual` = bank transfer/UPI marked paid by the platform team
-    payment_provider: Literal["test", "manual"] = "test"
+    payment_provider: Literal["test", "manual", "mock"] = "test"      # mock = the owner is sent to a stand-in payment page that offers "Mark as paid" (like a hosted gateway; no money moves)
     payment_instructions: str = "Pay by UPI or bank transfer to the account shared by our team and quote the invoice number."
     invoice_seller_name: str = "[Company name]"
     invoice_seller_address: str = "[Registered address]"
@@ -334,6 +342,11 @@ class Settings(BaseSettings):
         return self.role == "all" or (self.role == "worker" and bool(set(self.queues) & MODEL_QUEUES))
 
     @property
+    def eot_key(self) -> str:
+        """The key the end-of-turn model is called with: its own, or the model key when that one is an OpenRouter key."""
+        return self.eot_api_key or (self.openai_compat_api_key if "openrouter.ai" in self.openai_compat_base_url else "")
+
+    @property
     def client_mail_enabled(self) -> bool:
         return bool(self.client_email_from or self.client_email_from_billing or self.client_email_from_support
                     or self.client_email_from_account or self.client_email_from_updates)
@@ -404,8 +417,8 @@ class Settings(BaseSettings):
                 raise ValueError("OTP_ACCEPT_ANY must be false in production: it would let anyone sign in as any number")
             if self.simulator_enabled or self.otp_channel == "simulator":
                 raise ValueError("SIMULATOR_ENABLED must be false and OTP_CHANNEL=whatsapp_cloud in production")
-            if self.payment_provider == "test":
-                raise ValueError("PAYMENT_PROVIDER=test settles invoices without taking money; use PAYMENT_PROVIDER=manual in production")
+            if self.payment_provider in ("test", "mock"):
+                raise ValueError(f"PAYMENT_PROVIDER={self.payment_provider} settles invoices without taking money; use PAYMENT_PROVIDER=manual in production")
             if self.role == "admin" and (not self.admin_origins or "*" in self.admin_origins):
                 raise ValueError("ADMIN_ALLOWED_ORIGINS must name the console's own origin in production (never empty or *)")
             weak = ("change-me", "dev-", "test-")

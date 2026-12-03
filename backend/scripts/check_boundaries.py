@@ -112,7 +112,7 @@ def _target_component(parts: list[str], root: Path) -> tuple[str | None, str]:
 VENDOR_ADAPTERS = {
     "anthropic": {"modules/agent/llm/anthropic_provider.py"},
     "httpx": {"modules/channels/whatsapp.py", "modules/channels/embedded_signup.py", "modules/agent/llm/anthropic_provider.py",
-              "modules/agent/llm/openai_compat_provider.py", "modules/alerting/webhook_sink.py"},
+              "modules/agent/llm/openai_compat_provider.py", "modules/alerting/webhook_sink.py", "modules/conversations/eot_jev.py"},
     "redis": {"queue/redis_backend.py"},
     "smtplib": {"modules/alerting/email_sink.py"},
     "boto3": {"modules/alerting/email_sink.py"},

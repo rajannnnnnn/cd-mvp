@@ -58,3 +58,111 @@ def test_the_command_is_wired_and_documented():
     assert '"doctor"' in main
     assert "doctor" in (pathlib.Path(__file__).parents[2] / "docs" / "GO_LIVE_CHECKLIST.md").read_text()
     assert Settings  # imported: the command reads the same settings the services do
+
+
+# ---------------------------------------------------------------- the deployment check (`doctor <role> --deploy`): a deployment is not done until every real call works
+
+async def test_the_agents_deployment_check_fails_without_a_real_model_call(rt):
+    agent = rt.settings.model_copy(update={"role": "worker", "worker_queues": "conversation.turns"})
+    c = by_name(await run_checks(agent, deploy=True))
+    assert c["model"].status == "fail" and "stand-in" in c["model"].detail            # the stand-in model is a skip in the plain doctor and a failure here
+    assert set(c) == {"database", "migrations", "model"}
+
+
+async def test_each_part_is_checked_for_what_it_needs_and_nothing_can_be_skipped(rt):
+    api = by_name(await run_checks(rt.settings.model_copy(update={"role": "api"}), deploy=True))
+    assert set(api) == {"database", "migrations", "separation"} and all(c.status == "ok" for c in api.values()), api
+    mig = by_name(await run_checks(rt.settings.model_copy(update={"role": "migrate"}), deploy=True))
+    assert set(mig) == {"database", "migrations"} and all(c.status == "ok" for c in mig.values())
+    assert not any(c.status == "skip" for c in api.values())
+
+
+async def test_the_gateways_deployment_check_needs_meta_reachable(rt):
+    gw = rt.settings.model_copy(update={"role": "worker", "worker_queues": "outbound.actions", "meta_graph_base": "http://127.0.0.1:1"})
+    c = by_name(await run_checks(gw, deploy=True))
+    assert c["meta_reach"].status == "fail" and "META_GRAPH_BASE" in c["meta_reach"].hint and "model" not in c
+
+
+def test_the_stack_scripts_verify_every_deployment_and_cannot_be_told_to_skip_it():
+    import pathlib
+    scripts = pathlib.Path(__file__).parents[2] / "scripts"
+    for name in ("stack.ps1", "stack.sh"):
+        text = (scripts / name).read_text(encoding="utf-8")
+        assert "--deploy" in text and "DEPLOYMENT NOT DONE" in text, name
+        assert "skipverify" not in text.lower() and "no-verify" not in text.lower(), name
+
+
+# ---------------------------------------------------------------- the real-prompt model probe: what it must catch before the first customer does
+
+class FakeModel:
+    """Answers each stage with a valid result; `flaw` changes one thing about the answer."""
+    def __init__(self, flaw=None):
+        self.flaw, self.calls = flaw, []
+
+    async def generate(self, req, schema):
+        from salesai.modules.agent.llm.base import LLMResult
+        from salesai.modules.agent.models import CheckOutput, PlannerOutput, WriterOutput
+        self.calls.append((req.stage, req.max_tokens, req.model, req.prompt_ref))
+        if schema is PlannerOutput:
+            refs = [{"variant_id": "00000000-0000-4000-8000-0000000000ff"}] if self.flaw == "invented_product" else [{"variant_id": "3f0c2d9e-5b1a-4c7e-9a64-0d2f6b8e1a11"}]
+            out = PlannerOutput.model_validate({"intent": "availability", "product_refs": refs, "language": "hi", "rationale": "ok" if self.flaw != "garbled" else "à¤¹à¤¿"})
+        elif schema is WriterOutput:
+            out = WriterOutput(parts=["ji, hai. kaunsa rang?"])
+        else:
+            out = CheckOutput()
+        tokens = {"zero": (0, 0), "near_limit": (500, req.max_tokens)}.get(self.flaw, (500, 60))
+        return LLMResult(output=out, provider="fake", model="openai/gpt-oss-20b" if self.flaw != "unpriced" else "no-such-model", input_tokens=tokens[0], output_tokens=tokens[1],
+                         latency_ms=99_000 if self.flaw == "slow" else 700)
+
+
+def _real(rt):
+    return rt.settings.model_copy(update={"role": "worker", "worker_queues": "conversation.turns", "llm_provider": "openai_compat"})
+
+
+async def test_a_healthy_model_passes_with_the_real_prompts_and_the_production_limits(rt, monkeypatch):
+    from salesai.modules.agent.llm import factory
+    fake = FakeModel()
+    monkeypatch.setattr(factory, "make_llm", lambda s: fake)
+    c = by_name(await run_checks(_real(rt), deploy=True))["model"]
+    assert c.status == "ok" and "English and Hindi" in c.detail, c
+    stages = [(st, mt) for st, mt, _m, _p in fake.calls]
+    assert stages == [("planner", 1200), ("writer", 900), ("planner", 1200), ("writer", 900), ("check", 400)]            # the limits a customer turn really uses
+    assert all(ref.startswith(("planner", "writer", "checker")) for _s, _mt, _m, ref in fake.calls)                    # the shipped prompts, not a stand-in
+
+
+async def test_a_model_that_goes_wrong_in_any_of_these_ways_fails_the_deployment(rt, monkeypatch):
+    from salesai.modules.agent.llm import factory
+    cases = {"zero": "no token usage", "near_limit": "cut off", "unpriced": "no price", "garbled": "garbled", "invented_product": "not in the list", "slow": "wait that long"}
+    for flaw, expect in cases.items():
+        monkeypatch.setattr(factory, "make_llm", lambda s, fl=flaw: FakeModel(fl))
+        c = by_name(await run_checks(_real(rt), deploy=True))["model"]
+        assert c.status == "fail" and expect in c.detail and c.hint, (flaw, c)
+
+
+async def test_a_call_that_fails_outright_is_reported_with_the_reason_and_what_to_check(rt, monkeypatch):
+    from salesai.modules.agent.llm import factory
+    class Down:
+        async def generate(self, req, schema):
+            raise RuntimeError("connection: ConnectError: [SSL: WRONG_VERSION_NUMBER] wrong version number")
+    monkeypatch.setattr(factory, "make_llm", lambda s: Down())
+    c = by_name(await run_checks(_real(rt), deploy=True))["model"]
+    assert c.status == "fail" and "WRONG_VERSION_NUMBER" in c.detail and "network" in c.hint
+
+
+async def test_the_timers_deployment_check_needs_an_alert_destination_outside_development(rt):
+    base = rt.settings.model_copy(update={"role": "scheduler", "alert_email_to": "", "alert_webhook_url": "", "alert_whatsapp_numbers": ""})
+    dev = by_name(await run_checks(base.model_copy(update={"env": "dev"}), deploy=True))["alerts"]
+    assert dev.status == "skip" and "console only" in dev.detail and "ALERT_EMAIL_TO" in dev.hint               # raised and shown in the console, nobody told: said out loud
+    prod = by_name(await run_checks(base.model_copy(update={"env": "staging"}), deploy=True))["alerts"]
+    assert prod.status == "fail"                                                                                # anywhere else the deployment is not done
+    hook = by_name(await run_checks(base.model_copy(update={"env": "staging", "alert_webhook_url": "https://hooks.example/x"}), deploy=True))["alerts"]
+    assert hook.status == "ok"
+
+
+async def test_the_probe_calls_the_model_even_when_rules_would_answer_the_planner_for_free(rt, monkeypatch):
+    from salesai.modules.agent.llm import factory
+    seen = []
+    monkeypatch.setattr(factory, "make_llm", lambda s: (seen.append(s.tiering_enabled), FakeModel())[1])
+    s = _real(rt).model_copy(update={"tiering_enabled": True})
+    assert by_name(await run_checks(s, deploy=True))["model"].status == "ok"
+    assert seen == [False]                          # rules in front of the planner (ADR 0039) would have answered the probe without a model call, and proved nothing

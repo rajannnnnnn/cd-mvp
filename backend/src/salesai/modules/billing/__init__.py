@@ -3,6 +3,7 @@ from salesai.modules.billing.meta_usage import MetaUsage  # noqa: F401
 from salesai.modules.billing.payments import (  # noqa: F401
     Checkout,
     ManualProvider,
+    MockGateway,
     PaymentProvider,
     TestGateway,
 )

@@ -60,6 +60,13 @@ services:
       OPENAI_COMPAT_BASE_URL: ${OPENAI_COMPAT_BASE_URL:-https://openrouter.ai/api/v1}
       OPENAI_COMPAT_API_KEY: ${OPENAI_COMPAT_API_KEY:-}
       OPENAI_COMPAT_THINKING_TOKENS: ${OPENAI_COMPAT_THINKING_TOKENS:-0}
+      EOT_PROVIDER: ${EOT_PROVIDER:-jev}
+      EOT_MODEL: ${EOT_MODEL:-typesafe/jev-1.14}
+      EOT_BASE_URL: ${EOT_BASE_URL:-https://openrouter.ai/api}
+      EOT_API_KEY: ${EOT_API_KEY:-}
+      EOT_AFTER_MS: ${EOT_AFTER_MS:-600}
+      EOT_RELEASE_P: ${EOT_RELEASE_P:-0.85}
+      EOT_TIMEOUT_MS: ${EOT_TIMEOUT_MS:-800}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
   scheduler:

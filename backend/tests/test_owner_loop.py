@@ -40,6 +40,21 @@ async def test_handoff_alerts_the_owner_with_a_template_outside_their_window(wor
     assert om["purpose"] == "handoff_alert" and om["status"] == "sent"
 
 
+def test_owner_whatsapp_alerts_are_off_by_default():
+    from salesai.config import Settings
+    assert Settings.model_fields["owner_wa_alerts"].default is False             # the product ships with them off; the test world turns them on to keep the code under test
+
+
+async def test_with_alerts_off_a_handoff_is_recorded_but_nothing_is_sent_to_the_owner(world, monkeypatch):
+    shop, _ = await shop_with_catalog(world)
+    monkeypatch.setattr(world.rt.owner, "wa_alerts", False)                       # restored after the test: the runtime is shared
+    await world.customer_says(shop, "+919600000002", "I want to talk to the owner")
+    await world.drain_for(2.0)
+    assert await world.q(shop, "SELECT id FROM handoffs")                         # the handoff itself still exists, and the dashboard shows it
+    assert await world.q(shop, "SELECT id FROM owner_messages WHERE purpose='handoff_alert'") == []
+    assert await last_owner_reply(world, shop) is None                           # nothing reached the owner's phone
+
+
 async def test_alert_is_free_form_inside_the_owner_window_and_done_resolves_the_handoff(world):
     shop, _ = await shop_with_catalog(world)
     await owner_says(world, shop, "help")                                  # opens the owner's 24h window

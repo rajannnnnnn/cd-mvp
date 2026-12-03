@@ -152,7 +152,7 @@ def _dispatch(args: list[str]) -> int:
             os.environ["ROLE"] = extra[0]
         elif "ROLE" not in os.environ:
             print("Tip: tell the doctor which part to check, e.g.  python -m salesai doctor worker   (api, worker, ingress, admin, scheduler, migrate).\n")
-        text, code = render(asyncio.run(run_checks(get_settings(), send_mail="--send-test-mail" in args)))
+        text, code = render(asyncio.run(run_checks(get_settings(), send_mail="--send-test-mail" in args, deploy="--deploy" in args)))   # --deploy: what a deployment needs, every check real and none skippable
         print(text)
         return code
     role = args[0] if args else os.environ.get("ROLE", "all")

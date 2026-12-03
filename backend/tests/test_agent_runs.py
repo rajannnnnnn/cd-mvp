@@ -265,3 +265,74 @@ async def test_the_audit_needs_the_admin_session_and_a_shop_sees_only_its_own_ru
         await c.execute("INSERT INTO agent_runs (business_id, conversation_id, trigger, status) VALUES (%s,%s,'turn_detection','running')", (other.business_id, conv))
     assert await runs(world, shop) == []                                  # row-level security: a shop cannot see another shop's runs
     await asyncio.sleep(0)
+
+
+# ---------------------------------------------------------------- a newer message drops the call in flight and frees the next turn
+
+class Slow:
+    """A model whose writer takes five seconds (and notes whether it was cancelled), so a message arriving mid-call can be seen to drop it at once."""
+    name = "slow"
+
+    def __init__(self, bump_in: str, seconds: float = 5.0, on_bump=None):
+        self.inner, self.bump_in, self.seconds, self.on_bump, self.calls, self.cancelled = LocalRulesProvider(), bump_in, seconds, on_bump, [], []
+
+    async def generate(self, req, schema):
+        self.calls.append(req.stage)
+        if req.stage == self.bump_in:
+            if self.on_bump:
+                await self.on_bump()
+            try:
+                await asyncio.sleep(self.seconds)
+            except asyncio.CancelledError:
+                self.cancelled.append(req.stage)
+                raise
+        res = await self.inner.generate(req, schema)
+        return replace(res, model="gpt-oss-20b", input_tokens=1000, output_tokens=200, latency_ms=50)
+
+
+async def test_a_newer_message_drops_the_model_call_in_flight_instead_of_waiting_it_out(world):
+    import time
+    shop, _ = await shop_with_catalog(world)
+    phone = "+919800020010"
+
+    async def customer_writes_again():
+        async with world.rt.db.tenant(shop.business_id) as c:        # the new message lands while the writer is thinking
+            await c.execute("UPDATE conversations SET version = version + 1")
+    llm = Slow("writer", seconds=5.0, on_bump=customer_writes_again)
+    install_llm(world, llm)
+    await world.customer_says(shop, phone, "silk saree price?")
+    started = time.perf_counter()
+    for _ in range(60):
+        await world.drain_for(0.1, ["inbound.events", "conversation.events", "conversation.turns"])
+        if await runs(world, shop):
+            break
+    took = time.perf_counter() - started
+    [r] = await runs(world, shop)
+    assert r["outcome"] == "superseded" and "writing" in r["reason"] and "dropped" in r["reason"]
+    assert llm.cancelled == ["writer"] and took < 3.0                  # the five-second call was cut short, not waited out
+    assert not await world.q(shop, "SELECT 1 FROM turns")                  # nothing committed for the stale turn
+
+
+async def test_the_stale_turn_does_not_hold_the_next_one_behind_it(world):
+    """Turns of one conversation run one after another, so a stale turn that waited out a slow call would delay the answer to the NEW message by its whole length."""
+    shop, _ = await shop_with_catalog(world)
+    phone = "+919800020011"
+    state = {"bumped": False}
+
+    async def customer_writes_again():
+        if not state["bumped"]:
+            state["bumped"] = True
+            async with world.rt.db.tenant(shop.business_id) as c:
+                await c.execute("UPDATE conversations SET version = version + 1")
+    llm = Slow("planner", seconds=30.0, on_bump=customer_writes_again)
+    install_llm(world, llm)
+    await world.customer_says(shop, phone, "silk saree price?")
+    for _ in range(60):
+        await world.drain_for(0.1, ["inbound.events", "conversation.events", "conversation.turns"])
+        if await runs(world, shop):
+            break
+    assert (await runs(world, shop))[0]["outcome"] == "superseded" and llm.cancelled == ["planner"]
+    llm.bump_in = "never"                                                   # the next turn's model is fast
+    await world.customer_says(shop, phone, "and the blue one?")
+    await settle(world, shop, phone)
+    assert [r["outcome"] for r in await runs(world, shop)][-1] == "replied"

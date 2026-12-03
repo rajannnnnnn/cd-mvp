@@ -54,7 +54,7 @@ def plan_delivery(parts: list[str], reaction: str | None, timing: dict[str, Any]
             credit = elapsed_ms                                         # already typing for this long, while the words were being written
         typing_ms = len(part) * sample(timing["typing_ms_per_char"], rng, multiplier)
         started = t - credit
-        t += typing_ms if credit <= 0 else max(BEAT_MS, typing_ms - credit)
+        t += typing_ms if (credit <= 0 or typing_ms <= 0) else max(BEAT_MS, typing_ms - credit)      # no typing time configured = no beat either
         for k in range(1, int(max(0.0, t - started) // KEEP_ALIVE_MS) + 1):
             at = started + k * KEEP_ALIVE_MS
             if 0 < at < t:

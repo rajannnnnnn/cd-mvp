@@ -51,7 +51,7 @@ processes with `pkill -f vite` from a shell whose own command line contains the 
 
 ## 2b. Billing, alerts and other new settings
 
-`PAYMENT_PROVIDER=test` (demo) settles invoices instantly and the UI says TEST MODE; `manual` (production) leaves invoices open for the
+`PAYMENT_PROVIDER=mock` (local) sends the owner to a stand-in payment page whose only button is "Mark as paid", then back to Billing; `PAYMENT_PROVIDER=test` (demo) settles invoices instantly and the UI says TEST MODE; `manual` (production) leaves invoices open for the
 platform team to confirm in Operator → Billing. `INVOICE_SELLER_*` fill the tax invoice. `ALERT_WEBHOOK_URL` / `ALERT_WHATSAPP_NUMBERS`
 route operator alerts to the team (ADR 0017). Plans and prices live in `backend/src/salesai/modules/billing/plans.py`; after changing them run
 `python scripts/export_plans.py` (the pricing page and billing screen read the exported file; a test fails if it is stale).

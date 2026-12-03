@@ -27,6 +27,7 @@ class EotDecision:
     ready: bool
     wait_ms: int
     reason: str
+    detail: dict[str, Any] | None = None     # what a helper model said (probability, time, cost), recorded with the run
 
 
 class EndOfTurnPredictor(Protocol):

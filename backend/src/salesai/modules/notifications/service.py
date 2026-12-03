@@ -31,8 +31,11 @@ def short(u: uuid.UUID | str) -> str:
 
 
 class OwnerLoop:
-    def __init__(self, db: Database, llm: LLMProvider, config_model: str):
-        self.db, self.llm, self.config_model = db, llm, config_model
+    # alerts that go out from the shop's own number to the owner's own number (a message to oneself); off until they are sent from the platform's sender
+    SELF_NUMBER_ALERTS = frozenset({"handoff_alert", "deal_alert", "usage_warning"})
+
+    def __init__(self, db: Database, llm: LLMProvider, config_model: str, wa_alerts: bool = False):
+        self.db, self.llm, self.config_model, self.wa_alerts = db, llm, config_model, wa_alerts
 
     # ------------------------------------------------------------------ sending to owners
     async def _targets(self, c: Conn, bid: uuid.UUID, business_user_id: uuid.UUID | None) -> list[dict[str, Any]]:
@@ -45,6 +48,9 @@ class OwnerLoop:
         """Decide how to reach the owner, and ask the gateway to send it (ADR 0025): the agent never talks to Meta. Free-form
         text inside the owner's 24h window, an approved template outside it; the gateway checks the window again when it sends
         (INV-8 applies to every recipient)."""
+        if purpose in self.SELF_NUMBER_ALERTS and not self.wa_alerts:
+            log.info("owner WhatsApp alerts are off; %s not sent (it stays in the dashboard)", purpose)
+            return
         in_window = window_open(user["last_inbound_at"])
         use_template = (not in_window) and template is not None
         if not in_window and template is None:

@@ -77,6 +77,7 @@ def env(pg_urls: dict[str, str]) -> dict[str, str]:
         "MIGRATION_DATABASE_URL": pg_urls["owner"],
         "SIMULATOR_ENABLED": "true",       # the test world plays customers through the product's in-process stand-in network; the product itself defaults to the real thing
         "OTP_CHANNEL": "simulator",
+        "OWNER_WA_ALERTS": "true",           # the product defaults to off; the test world keeps the alert code under test, one test pins the default
         "LLM_PROVIDER": "local",             # the tests run the deterministic stand-in; the product itself defaults to OpenRouter
         "MASTER_KEY": base64.b64encode(b"k" * 32).decode(),
         "JWT_SECRET": "test-jwt-secret-0123456789abcdefghij",

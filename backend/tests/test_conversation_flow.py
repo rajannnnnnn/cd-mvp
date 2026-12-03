@@ -118,9 +118,11 @@ async def test_new_message_after_planning_discards_the_stale_reply(world):
     await world.customer_says(shop, phone, "actually do you open on sunday?")
     texts = await settle(world, shop, phone, timeout=10)
     joined = " ".join(texts)
-    assert "₹" not in joined                                      # the answer to the OLD question was never sent
     cancelled = await world.q(shop, "SELECT 1 FROM messages WHERE direction='out' AND status='cancelled'")
-    assert cancelled
+    assert cancelled                                              # the reply planned for the first message alone was never sent...
+    sent_turns = {r["turn_id"] for r in await world.q(shop, "SELECT turn_id FROM messages WHERE direction='out' AND status IN ('sent','delivered','read')")}
+    assert len(sent_turns) == 1                                   # ...everything that was sent came from ONE turn, the one that saw both messages
+    assert "₹" in joined                                          # and that turn did not drop the first question: it is answered together with the new one (ADR 0057)
 
 
 async def test_ai_reply_is_never_sent_after_the_24h_window_closes(world):
