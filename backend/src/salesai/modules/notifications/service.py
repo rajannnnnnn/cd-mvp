@@ -1,5 +1,5 @@
 """Owner loop (M9): alerts to the owner's WhatsApp, owner commands, configuration by chat with read-back
-confirmation, daily summary, number disconnection. The owner talks to the platform from their own number; the
+confirmation, number disconnection. The owner talks to the platform from their own number; the
 24-hour window applies to them too: inside it we send free-form text, outside it an approved template."""
 from __future__ import annotations
 
@@ -10,11 +10,11 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
+from salesai.alerts import raise_alert
 from salesai.db import Conn, Database, jsonb, required
 from salesai.events.outbox import emit
 from salesai.modules.agent import LLMProvider, LLMRequest, LLMUnavailable, prompts
 from salesai.modules.catalog import PolicyIn, ProductIn, VariantIn, repo
-from salesai.modules.channels import ChannelRegistry
 from salesai.modules.handoffs import answer_gap, resolve_handoff
 from salesai.modules.notifications import messages as M
 from salesai.modules.notifications.models import ConfigChanges
@@ -31,8 +31,11 @@ def short(u: uuid.UUID | str) -> str:
 
 
 class OwnerLoop:
-    def __init__(self, db: Database, channels: ChannelRegistry, llm: LLMProvider, config_model: str):
-        self.db, self.channels, self.llm, self.config_model = db, channels, llm, config_model
+    # alerts that go out from the shop's own number to the owner's own number (a message to oneself); off until they are sent from the platform's sender
+    SELF_NUMBER_ALERTS = frozenset({"handoff_alert", "deal_alert", "usage_warning"})
+
+    def __init__(self, db: Database, llm: LLMProvider, config_model: str, wa_alerts: bool = False):
+        self.db, self.llm, self.config_model, self.wa_alerts = db, llm, config_model, wa_alerts
 
     # ------------------------------------------------------------------ sending to owners
     async def _targets(self, c: Conn, bid: uuid.UUID, business_user_id: uuid.UUID | None) -> list[dict[str, Any]]:
@@ -42,36 +45,29 @@ class OwnerLoop:
 
     async def send_to_owner(self, bid: uuid.UUID, user: dict[str, Any], purpose: str, body: str, template: str | None = None,
                             params: list[str] | None = None) -> None:
-        """Free-form inside the owner's 24h window, an approved template outside it (INV-8 applies to every recipient)."""
-        async with self.db.tenant(bid) as c:
-            num = await (await c.execute(
-                "SELECT id FROM whatsapp_numbers WHERE status='connected' ORDER BY created_at LIMIT 1")).fetchone()
-        if num is None:        # e.g. the business number is the thing that disconnected: use the platform sender
-            ref, channel = self.channels.platform_sender()
-        else:
-            ref, channel = await self.channels.number(bid, num["id"])
-        to = user["phone"].lstrip("+")
+        """Decide how to reach the owner, and ask the gateway to send it (ADR 0025): the agent never talks to Meta. Free-form
+        text inside the owner's 24h window, an approved template outside it; the gateway checks the window again when it sends
+        (INV-8 applies to every recipient)."""
+        if purpose in self.SELF_NUMBER_ALERTS and not self.wa_alerts:
+            log.info("owner WhatsApp alerts are off; %s not sent (it stays in the dashboard)", purpose)
+            return
         in_window = window_open(user["last_inbound_at"])
         use_template = (not in_window) and template is not None
         if not in_window and template is None:
             log.info("owner outside window and no template for %s; message not sent", purpose)
             return
-        res = await (channel.send_template(ref, to, template or "", user["language"], params or []) if use_template else channel.send_text(ref, to, body))
         async with self.db.tenant(bid) as c:
-            await c.execute(
-                """INSERT INTO owner_messages (business_id, business_user_id, direction, kind, purpose, template_name, body, wa_message_id, status, error, sent_at)
-                   VALUES (%s,%s,'out',%s,%s,%s,%s,%s,%s,%s, now())""",
-                (bid, user["id"], "template" if use_template else "text", purpose, template if use_template else None, body, res.message_id,
-                 "sent" if res.ok else "failed", None if res.ok else res.error))
-        if not res.ok:
-            await self._operator_alert(bid, "owner_alert_failed", f"Could not alert the owner: {res.error}", {"purpose": purpose})
-            if res.retryable:
-                raise RuntimeError(res.error or "owner alert failed")
+            row = required(await (await c.execute(
+                """INSERT INTO owner_messages (business_id, business_user_id, direction, kind, purpose, template_name, body, params, language, status)
+                   VALUES (%s,%s,'out',%s,%s,%s,%s,%s,%s,'queued') RETURNING id""",
+                (bid, user["id"], "template" if use_template else "text", purpose, template if use_template else None, body,
+                 jsonb(params or []), user["language"]))).fetchone(), "owner message")
+            await emit(c, "owner.message_requested", {"owner_message_id": row["id"]}, business_id=bid,
+                       ordering_key=f"owner:{user['id']}")                        # one owner's messages stay in order
 
-    async def _operator_alert(self, bid: uuid.UUID | None, kind: str, message: str, detail: dict[str, Any], severity: str = "warning") -> None:
+    async def _operator_alert(self, bid: uuid.UUID | None, kind: str, message: str, detail: dict[str, Any], severity: str = "medium") -> None:
         async with self.db.system_tx() as s:
-            await s.execute("INSERT INTO operator_alerts (business_id, severity, kind, message, detail) VALUES (%s,%s,%s,%s,%s)",
-                            (bid, severity, kind, message, jsonb(detail)))
+            await raise_alert(s, severity, kind, message, business_id=bid, detail=detail)
 
     # ------------------------------------------------------------------ notify (handoff / deal / generic) — owner.notifications:notify
     async def notify(self, job: Job) -> None:
@@ -118,9 +114,9 @@ class OwnerLoop:
             elif built["purpose"] == "disconnect_alert":
                 data = built["data"]
                 body, params = M.disconnect_alert(lang, biz["name"], data.get("number", ""), data.get("reason", ""))
-            elif built["purpose"] == "daily_summary":
-                body = f"📊 {biz['name']}\n" + built["data"]["text"]
-                params = [biz["name"], built["data"]["text"]]
+            elif built["purpose"] == "usage_warning":
+                data = built["data"]
+                body, params = M.usage_warning(lang, biz["name"], int(data.get("used", 0)), int(data.get("cap", 0)), int(data.get("threshold", 80)))
             else:
                 body, params = built["data"].get("text", ""), []
             await self.send_to_owner(bid, u, built["purpose"], body, built["template"], params)
@@ -300,18 +296,6 @@ class OwnerLoop:
                 done.append("answer saved")
         return ", ".join(done) if done else "no changes"
 
-    # ------------------------------------------------------------------ daily summary
-    async def daily_summary(self, job: Job) -> None:
-        bid = job.spec.business_id
-        assert bid is not None
-        m = await self.metrics(bid)
-        async with self.db.tenant(bid) as c:
-            users = await self._targets(c, bid, None)
-            biz = await (await c.execute("SELECT name FROM businesses WHERE id=%s", (bid,))).fetchone()
-        for u in users:
-            text = M.summary_body(u["language"], m)
-            await self.send_to_owner(bid, u, "daily_summary", f"📊 {biz['name']} — {M.pick(u['language'], 'daily summary', 'दैनिक सारांश')}\n{text}", "daily_summary", [biz["name"], text])
-
     # ------------------------------------------------------------------ platform events: account / number status
     async def account_update(self, job: Job) -> None:
         p, bid = job.spec.payload, job.spec.business_id
@@ -319,7 +303,9 @@ class OwnerLoop:
         kind, detail, pn = p["kind"], p.get("detail", {}), p.get("phone_number_id")
         async with self.db.tenant(bid) as c:
             num = await (await c.execute("SELECT * FROM whatsapp_numbers WHERE phone_number_id=%s", (pn,))).fetchone()
-        if num is None:
+        if num is None:                         # INV-12: an account event that matches no number is never dropped quietly
+            await self._operator_alert(bid, "account_event_unmatched", f"WhatsApp account event '{kind}' matched no number",
+                                       {"phone_number_id": pn, "detail": detail})
             return
         if kind == "quality":
             rating = detail.get("quality_rating")
@@ -327,7 +313,7 @@ class OwnerLoop:
                 async with self.db.tenant(bid) as c:
                     await c.execute("UPDATE whatsapp_numbers SET quality_rating=%s WHERE id=%s", (rating, num["id"]))
                 if rating != "green":
-                    await self._operator_alert(bid, "quality_drop", f"WhatsApp quality rating is now {rating}", {"number": num["display_phone"]}, "critical" if rating == "red" else "warning")
+                    await self._operator_alert(bid, "quality_drop", f"WhatsApp quality rating is now {rating}", {"number": num["display_phone"]}, "high" if rating == "red" else "medium")
         elif kind in ("disconnected", "restricted"):
             await self._set_status(bid, num, kind, detail.get("event", kind))
         elif kind == "reconnected":
@@ -349,7 +335,7 @@ class OwnerLoop:
 
     async def _alert_disconnected(self, bid: uuid.UUID, num: dict[str, Any], reason: str) -> None:
         """FR-ON-4: stop the AI (ai_block_reason sees the disconnected number) and alert owner + operator."""
-        await self._operator_alert(bid, "number_disconnected", f"WhatsApp number {num['display_phone']} disconnected: {reason}", {"number": num["display_phone"], "reason": reason}, "critical")
+        await self._operator_alert(bid, "number_disconnected", f"WhatsApp number {num['display_phone']} disconnected: {reason}", {"number": num["display_phone"], "reason": reason}, "high")
         async with self.db.tenant(bid) as c:
             await emit(c, "owner.notification_requested", {"purpose": "disconnect_alert", "data": {"number": num["display_phone"], "reason": reason}},
                        business_id=bid, ordering_key=f"biz:{bid}")

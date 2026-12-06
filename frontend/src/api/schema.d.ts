@@ -4,6 +4,193 @@
  */
 
 export interface paths {
+    "/admin/v1/auth/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Console sign-in activity, newest first: sign-ins, refused attempts, locks, ended sessions */
+        get: operations["events_admin_v1_auth_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/extend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Extend the session with a fresh authenticator code */
+        post: operations["extend_admin_v1_auth_extend_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End this session now (only this one; it needs no code) */
+        post: operations["logout_admin_v1_auth_logout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who is signed in and until when */
+        get: operations["me_admin_v1_auth_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every console session: where from, on what, how it was proven, for how long */
+        get: operations["sessions_admin_v1_auth_sessions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End every other session (or all, with include_this_session). Needs a fresh authenticator code */
+        post: operations["revoke_others_admin_v1_auth_sessions_revoke_others_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/sessions/{session_id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** End one session. Needs a fresh authenticator code */
+        post: operations["revoke_session_admin_v1_auth_sessions__session_id__revoke_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The authenticator code. Returns a session, or a ticket when more codes (WhatsApp, email) are needed as well */
+        post: operations["sign_in_admin_v1_auth_sign_in_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/step-up/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send one code, by WhatsApp or email, to the founder (needs a ticket) */
+        post: operations["step_up_send_admin_v1_auth_step_up_send_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/step-up/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Where a sign-in stands (so a page refresh loses nothing). Sends nothing */
+        post: operations["step_up_status_admin_v1_auth_step_up_status_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/v1/auth/step-up/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** One code. Returns the console session, or the ticket's progress when more is needed */
+        post: operations["step_up_verify_admin_v1_auth_step_up_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/analytics": {
         parameters: {
             query?: never;
@@ -304,7 +491,7 @@ export interface paths {
         get: operations["get_business_api_v1_business_get"];
         put?: never;
         post?: never;
-        /** Permanently delete your shop and every trace of its data */
+        /** Delete your shop and every trace of its data after a grace period (60 days by default); you can cancel until then */
         delete: operations["delete_my_business_api_v1_business_delete"];
         options?: never;
         head?: never;
@@ -312,7 +499,7 @@ export interface paths {
         patch: operations["patch_business_api_v1_business_patch"];
         trace?: never;
     };
-    "/api/v1/business/ai": {
+    "/api/v1/business/deletion/cancel": {
         parameters: {
             query?: never;
             header?: never;
@@ -321,25 +508,8 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Pause or resume the AI for the whole business (needs the confirmation code) */
-        post: operations["toggle_ai_api_v1_business_ai_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/business/ai/code": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Send a confirmation code to your own number before switching the AI */
-        post: operations["ai_code_api_v1_business_ai_code_post"];
+        /** Cancel a scheduled deletion; the assistant and renewals go back as they were */
+        post: operations["cancel_my_deletion_api_v1_business_deletion_cancel_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -355,6 +525,23 @@ export interface paths {
         };
         /** Download all of your shop's data as JSON (never includes lowest prices, tokens or secrets) */
         get: operations["export_my_data_api_v1_business_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business/platform-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who from the platform team looked at your shop's data, when, and why (ADR 0028) */
+        get: operations["platform_access_api_v1_business_platform_access_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -860,6 +1047,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/alerts/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Every attempt to tell the founder: when, which way, accepted or not (ADR 0053) */
+        get: operations["alert_deliveries_api_v1_operator_alerts_deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/alerts/{alert_id}/resolve": {
         parameters: {
             query?: never;
@@ -871,6 +1075,57 @@ export interface paths {
         put?: never;
         /** Resolve Alert */
         post: operations["resolve_alert_api_v1_operator_alerts__alert_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/audit/agent/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent runs, newest first, filterable */
+        get: operations["runs_api_v1_operator_audit_agent_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/audit/agent/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One run: what woke it, each model call, the decision, the replies, and the time at each step */
+        get: operations["run_api_v1_operator_audit_agent_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/audit/agent/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agent audit: runs by outcome and trigger, total model cost, latency, how well turn detection waited */
+        get: operations["summary_api_v1_operator_audit_agent_summary_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -889,6 +1144,91 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/boards/growth": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Growth: signed up, number connected, first AI reply, first commitment, paid; trials, churn, support load */
+        get: operations["growth_api_v1_operator_boards_growth_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/boards/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Health: queues, dead letters, alerts, numbers needing attention, model and send failure rates */
+        get: operations["health_api_v1_operator_boards_health_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/boards/money": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Money: MRR, ARPU, variable cost per shop split model and channel, margin per shop */
+        get: operations["money_api_v1_operator_boards_money_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/boards/sales": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Sales outcome: autonomy, lead to commitment, owner-confirmed wins, what the reply checks stopped */
+        get: operations["sales_api_v1_operator_boards_sales_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/break-glass/{grant_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** End a grant now */
+        delete: operations["end_break_glass_api_v1_operator_break_glass__grant_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -930,6 +1270,57 @@ export interface paths {
         patch: operations["patch_business_api_v1_operator_businesses__business_id__patch"];
         trace?: never;
     };
+    "/api/v1/operator/businesses/{business_id}/break-glass": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open a time-boxed grant to read this shop's conversations (needs a reason; audited; the shop can see it) */
+        post: operations["open_break_glass_api_v1_operator_businesses__business_id__break_glass_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/businesses/{business_id}/conversations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A shop's conversations (break-glass: needs ?grant=) */
+        get: operations["break_glass_conversations_api_v1_operator_businesses__business_id__conversations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/businesses/{business_id}/conversations/{conversation_id}/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One conversation's messages (break-glass: needs ?grant=) */
+        get: operations["break_glass_messages_api_v1_operator_businesses__business_id__conversations__conversation_id__messages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/businesses/{business_id}/export": {
         parameters: {
             query?: never;
@@ -956,8 +1347,29 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Short-lived owner access for support (audited) */
+        /** Short-lived owner access for support: needs a stated reason, which the shop can see (audited) */
         post: operations["impersonate_api_v1_operator_businesses__business_id__impersonate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/businesses/{business_id}/meta-usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Estimated Meta message charges for a shop's month (ADR 0026)
+         * @description Delivered messages per number, the free allowance, who pays (the shop's own WhatsApp account or ours) and an
+         *     estimated cost. Platform-only: a shop never sees this view. Meta's invoice is the source of truth.
+         */
+        get: operations["meta_usage_api_v1_operator_businesses__business_id__meta_usage_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1032,6 +1444,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/operator/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Mail sent to shop owners: what, to which shop, and whether it went (ADR 0054) */
+        get: operations["shop_mail_api_v1_operator_mail_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/operator/queues": {
         parameters: {
             query?: never;
@@ -1092,6 +1521,23 @@ export interface paths {
         };
         /** All tickets, waiting-for-support first */
         get: operations["all_tickets_api_v1_operator_support_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/support/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A picture on any ticket */
+        get: operations["picture_for_support_api_v1_operator_support_attachments__attachment_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1495,6 +1941,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/support/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A picture on one of your tickets */
+        get: operations["my_picture_api_v1_support_attachments__attachment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/support/tickets": {
         parameters: {
             query?: never;
@@ -1541,6 +2004,23 @@ export interface paths {
         put?: never;
         /** Add to a ticket (reopens it if it was resolved) */
         post: operations["add_message_api_v1_support_tickets__ticket_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/support/tickets/{ticket_id}/messages/{message_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Attach a picture (PNG, JPEG or WebP, up to 3 MB, up to 3 per message) to one of your own messages */
+        post: operations["add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1638,16 +2118,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** AiToggle */
-        AiToggle: {
-            /**
-             * Code
-             * @description The code sent to the signed-in number by POST /business/ai/code.
-             */
-            code: string;
-            /** Enabled */
-            enabled: boolean;
-        };
         /** AlertOut */
         AlertOut: {
             /** Business Id */
@@ -1663,8 +2133,15 @@ export interface components {
             id: number;
             /** Kind */
             kind: string;
+            /** Last Seen At */
+            last_seen_at?: string | null;
             /** Message */
             message: string;
+            /**
+             * Occurrences
+             * @default 1
+             */
+            occurrences: number;
             /** Resolved At */
             resolved_at: string | null;
             /** Severity */
@@ -1713,6 +2190,18 @@ export interface components {
              */
             confirm: boolean;
         };
+        /** AttachmentOut */
+        AttachmentOut: {
+            /** Content Type */
+            content_type: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Size Bytes */
+            size_bytes: number;
+        };
         /** BillingOut */
         BillingOut: {
             /** Assistant Paused By Billing */
@@ -1749,6 +2238,11 @@ export interface components {
             /** Trial Ends At */
             trial_ends_at: string | null;
             usage: components["schemas"]["Usage"];
+        };
+        /** Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post */
+        Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post: {
+            /** File */
+            file: string;
         };
         /** BusinessBrief */
         BusinessBrief: {
@@ -1807,10 +2301,14 @@ export interface components {
         BusinessOut: {
             /** Ai Enabled */
             ai_enabled: boolean;
+            /** Billing Email */
+            billing_email?: string | null;
             /** Conversation Settings */
             conversation_settings: {
                 [key: string]: unknown;
             };
+            /** Deletion Scheduled For */
+            deletion_scheduled_for?: string | null;
             /**
              * Id
              * Format: uuid
@@ -1847,6 +2345,11 @@ export interface components {
         };
         /** BusinessPatch */
         BusinessPatch: {
+            /**
+             * Billing Email
+             * @description The one address for billing and support mail. Empty clears it.
+             */
+            billing_email?: string | null;
             conversation_settings?: components["schemas"]["ConversationSettingsIn"] | null;
             /** Name */
             name?: string | null;
@@ -2002,14 +2505,15 @@ export interface components {
         ConversationSettingsIn: {
             /** Business Hours Behavior */
             business_hours_behavior?: ("reply_normally" | "slower" | "wait_for_open") | null;
-            /** Daily Summary Hour */
-            daily_summary_hour?: number | null;
             /** Default Gap Ms */
             default_gap_ms?: number | null;
             /** First Check Ms */
             first_check_ms?: number | null;
-            /** History Messages */
-            history_messages?: number | null;
+            /**
+             * History Tokens
+             * @description how much of the conversation every model call is given, in estimated tokens
+             */
+            history_tokens?: number | null;
             /** Max Wait Ms */
             max_wait_ms?: number | null;
             /** Min Quiet Complete Ms */
@@ -2248,6 +2752,35 @@ export interface components {
             /** Value */
             value: string | null;
         };
+        /** DeliveryOut */
+        DeliveryOut: {
+            /** Alert Id */
+            alert_id: number | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: number;
+            /**
+             * Items
+             * @default 1
+             */
+            items: number;
+            /** Kind */
+            kind: string;
+            /** Ok */
+            ok: boolean;
+            /** Provider Ref */
+            provider_ref?: string | null;
+            /** Severity */
+            severity: string;
+            /** Sink */
+            sink: string;
+        };
         /** DeviceOut */
         DeviceOut: {
             /** Current */
@@ -2261,6 +2794,10 @@ export interface components {
             id: string;
             /** Ip */
             ip: string | null;
+            /** Name */
+            name?: string | null;
+            /** Phone */
+            phone: string;
             /** Signed In At */
             signed_in_at: unknown;
         };
@@ -2274,6 +2811,27 @@ export interface components {
             mu: number;
             /** Sigma */
             sigma: number;
+        };
+        /** EventOut */
+        EventOut: {
+            /** Action */
+            action: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: number;
+        };
+        /** ExtendIn */
+        ExtendIn: {
+            /** Code */
+            code: string;
         };
         /** GapOut */
         GapOut: {
@@ -2298,6 +2856,19 @@ export interface components {
              * @enum {string}
              */
             status: "open" | "answered" | "dismissed";
+        };
+        /** GrantIn */
+        GrantIn: {
+            /**
+             * Minutes
+             * @default 15
+             */
+            minutes: number;
+            /**
+             * Reason
+             * @description Why you need this. The shop's owner can read it; do not put a customer's name here.
+             */
+            reason: string;
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -2708,7 +3279,7 @@ export interface components {
             /** Starts At */
             starts_at?: string | null;
             /** Value */
-            value?: number | string | null;
+            value?: (number | string) | null;
             /** Variant Id */
             variant_id?: string | null;
         };
@@ -2990,6 +3561,8 @@ export interface components {
         };
         /** PaymentOutcome */
         PaymentOutcome: {
+            /** Checkout Url */
+            checkout_url?: string | null;
             /** Instructions */
             instructions?: string | null;
             /** Mode */
@@ -3006,6 +3579,21 @@ export interface components {
             name?: string | null;
             /** Phone */
             phone: string;
+        };
+        /** PlatformAccessOut */
+        PlatformAccessOut: {
+            /** Action */
+            action: string;
+            /** Created At */
+            created_at: unknown;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: number;
+            /** Reason */
+            reason: string | null;
         };
         /** Point */
         Point: {
@@ -3051,18 +3639,18 @@ export interface components {
              */
             disclosure: "fixed" | "range" | "starts_from" | "after_qualifying" | "on_request";
             /** Floor Price */
-            floor_price?: number | string | null;
+            floor_price?: (number | string) | null;
             /** List Price */
-            list_price?: number | string | null;
+            list_price?: (number | string) | null;
             /**
              * Negotiable
              * @default false
              */
             negotiable: boolean;
             /** Range Max */
-            range_max?: number | string | null;
+            range_max?: (number | string) | null;
             /** Range Min */
-            range_min?: number | string | null;
+            range_min?: (number | string) | null;
             /**
              * Round To
              * @default 1
@@ -3213,6 +3801,14 @@ export interface components {
             /** Running */
             running: number;
         };
+        /** Reason */
+        Reason: {
+            /**
+             * Reason
+             * @description Why you need this. The shop's owner can read it; do not put a customer's name here.
+             */
+            reason: string;
+        };
         /** RefreshIn */
         RefreshIn: {
             /** Refresh Token */
@@ -3233,16 +3829,47 @@ export interface components {
              */
             type: "quantity" | "advance_payment" | "repeat_customer";
         };
+        /** RevokeAllIn */
+        RevokeAllIn: {
+            /** Code */
+            code: string;
+            /**
+             * Include This Session
+             * @description sign out everywhere, this browser too, and forget every trusted browser
+             * @default false
+             */
+            include_this_session: boolean;
+        };
+        /** RevokeIn */
+        RevokeIn: {
+            /**
+             * Code
+             * @description a fresh authenticator code: ending a session is as protected as signing in
+             */
+            code: string;
+            /**
+             * Forget Browser
+             * @description also stop trusting that browser, so it needs the WhatsApp code again
+             * @default true
+             */
+            forget_browser: boolean;
+        };
         /** SalesSettingsIn */
         SalesSettingsIn: {
+            /** Discount Default */
+            discount_default?: ("no" | "little") | null;
             /** Handoff Value Threshold */
             handoff_value_threshold?: number | string | null;
+            /** Handover Instructions */
+            handover_instructions?: string | null;
             /** Honorific */
             honorific?: string | null;
             /** Language Default */
             language_default?: ("en" | "hi" | "hinglish") | null;
             /** May Mention Offers */
             may_mention_offers?: boolean | null;
+            /** Owner Title */
+            owner_title?: ("sir" | "madam") | null;
             /** Proactiveness */
             proactiveness?: ("low" | "medium" | "high") | null;
         };
@@ -3260,6 +3887,127 @@ export interface components {
         SendIn: {
             /** Text */
             text: string;
+        };
+        /** SessionOut */
+        SessionOut: {
+            /**
+             * Browser Id
+             * @description the same value means the same browser
+             */
+            browser_id: string | null;
+            /**
+             * City
+             * @description only when the front proxy sends it
+             */
+            city?: string | null;
+            /** Country */
+            country: string | null;
+            /**
+             * Device
+             * @description for example 'Chrome 142 on Windows'
+             */
+            device: string;
+            /** Duration S */
+            duration_s: number;
+            /** Ended At */
+            ended_at: string | null;
+            /** Ended Reason */
+            ended_reason: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Ip */
+            ip: string | null;
+            /** Is Current */
+            is_current: boolean;
+            /**
+             * Language
+             * @description the browser's preferred language
+             */
+            language?: string | null;
+            /** Last Seen At */
+            last_seen_at: string | null;
+            /**
+             * Method
+             * @description every proof used, e.g. authenticator+whatsapp+email, or extended
+             */
+            method: string | null;
+            /** Network */
+            network: string | null;
+            /**
+             * Proofs
+             * @description the proofs used, in order
+             */
+            proofs?: string | null;
+            /**
+             * Region
+             * @description only when the front proxy sends it
+             */
+            region?: string | null;
+            /**
+             * Risk
+             * @description routine | elevated | high: how much proof this login had to give
+             */
+            risk?: string | null;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Status
+             * @description active | ended | expired
+             */
+            status: string;
+            /** Step Up Reason */
+            step_up_reason: string | null;
+            /** User Agent */
+            user_agent: string | null;
+            /**
+             * Usual Network
+             * @description the network the founder's last good sign-in came from
+             */
+            usual_network: boolean;
+            /** Where */
+            where: string;
+        };
+        /** ShopMailOut */
+        ShopMailOut: {
+            /** Attempts */
+            attempts: number;
+            /** Business Name */
+            business_name: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Error */
+            error?: string | null;
+            /** Id */
+            id: number;
+            /** Provider Ref */
+            provider_ref?: string | null;
+            /** Purpose */
+            purpose: string;
+            /** Sent At */
+            sent_at?: string | null;
+            /** Status */
+            status: string;
+            /** Template */
+            template: string;
+        };
+        /** SignInIn */
+        SignInIn: {
+            /** Code */
+            code: string;
         };
         /** SimAccount */
         SimAccount: {
@@ -3399,6 +4147,28 @@ export interface components {
              * @enum {string}
              */
             step: "details" | "whatsapp" | "assistant";
+        };
+        /** StepUpSend */
+        StepUpSend: {
+            /**
+             * Channel
+             * @description where to send the code
+             */
+            channel: string;
+            /** Ticket */
+            ticket: string;
+        };
+        /** StepUpVerify */
+        StepUpVerify: {
+            /**
+             * Channel
+             * @description the channel the code came from
+             */
+            channel: string;
+            /** Code */
+            code: string;
+            /** Ticket */
+            ticket: string;
         };
         /** StyleIn */
         StyleIn: {
@@ -3589,21 +4359,13 @@ export interface components {
              */
             updated_at: string;
         };
-        /** TicketIn */
-        TicketIn: {
-            /**
-             * Category
-             * @default question
-             * @enum {string}
-             */
-            category: "question" | "problem" | "billing" | "whatsapp" | "other";
-            /** Message */
-            message: string;
-            /** Subject */
-            subject: string;
-        };
         /** TicketMessageOut */
         TicketMessageOut: {
+            /**
+             * Attachments
+             * @default []
+             */
+            attachments: components["schemas"]["AttachmentOut"][];
             /**
              * Author
              * @enum {string}
@@ -3711,6 +4473,12 @@ export interface components {
             intent: string | null;
             /** Latency Ms */
             latency_ms: number | null;
+            /** Llm Calls */
+            llm_calls: number;
+            /** Llm Calls By Stage */
+            llm_calls_by_stage: {
+                [key: string]: number;
+            };
             /** Model */
             model: string | null;
             /** Output Tokens */
@@ -3720,14 +4488,10 @@ export interface components {
         Usage: {
             /** Conversations */
             conversations: number;
-            /** Extra Conversations */
-            extra_conversations: number;
             /** Included Conversations */
             included_conversations: number | null;
             /** Numbers */
             numbers: number;
-            /** Overage Estimate Paise */
-            overage_estimate_paise: number;
             /** Period End */
             period_end: string | null;
             /** Period Start */
@@ -3855,6 +4619,24 @@ export interface components {
             /** Phone */
             phone: string;
         };
+        /** TicketIn */
+        salesai__api__routes__admin_auth__TicketIn: {
+            /** Ticket */
+            ticket: string;
+        };
+        /** TicketIn */
+        salesai__api__routes__support__TicketIn: {
+            /**
+             * Category
+             * @default question
+             * @enum {string}
+             */
+            category: "question" | "problem" | "billing" | "whatsapp" | "other";
+            /** Message */
+            message: string;
+            /** Subject */
+            subject: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -3864,6 +4646,383 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    events_admin_v1_auth_events_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extend_admin_v1_auth_extend_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExtendIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    logout_admin_v1_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    me_admin_v1_auth_me_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sessions_admin_v1_auth_sessions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_others_admin_v1_auth_sessions_revoke_others_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeAllIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: number;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revoke_session_admin_v1_auth_sessions__session_id__revoke_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevokeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sign_in_admin_v1_auth_sign_in_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_send_admin_v1_auth_step_up_send_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpSend"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_status_admin_v1_auth_step_up_status_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["salesai__api__routes__admin_auth__TicketIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    step_up_verify_admin_v1_auth_step_up_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StepUpVerify"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     analytics_api_v1_analytics_get: {
         parameters: {
             query?: {
@@ -4512,42 +5671,7 @@ export interface operations {
             };
         };
     };
-    toggle_ai_api_v1_business_ai_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AiToggle"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BusinessOut"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    ai_code_api_v1_business_ai_code_post: {
+    cancel_my_deletion_api_v1_business_deletion_cancel_post: {
         parameters: {
             query?: never;
             header?: {
@@ -4564,7 +5688,9 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["OtpSent"];
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -4596,6 +5722,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    platform_access_api_v1_business_platform_access_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlatformAccessOut"][];
                 };
             };
             /** @description Validation Error */
@@ -5718,6 +6875,39 @@ export interface operations {
             };
         };
     };
+    alert_deliveries_api_v1_operator_alerts_deliveries_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     resolve_alert_api_v1_operator_alerts__alert_id__resolve_post: {
         parameters: {
             query?: never;
@@ -5737,6 +6927,115 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    runs_api_v1_operator_audit_agent_runs_get: {
+        parameters: {
+            query?: {
+                days?: number;
+                outcome?: string | null;
+                trigger?: string | null;
+                business_id?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_api_v1_operator_audit_agent_runs__run_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    summary_api_v1_operator_audit_agent_summary_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
             };
             /** @description Validation Error */
             422: {
@@ -5770,6 +7069,181 @@ export interface operations {
                         [key: string]: unknown;
                     };
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    growth_api_v1_operator_boards_growth_get: {
+        parameters: {
+            query?: {
+                /** @description Look back this many days */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    health_api_v1_operator_boards_health_get: {
+        parameters: {
+            query?: {
+                /** @description Look back this many days */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    money_api_v1_operator_boards_money_get: {
+        parameters: {
+            query?: {
+                /** @description Look back this many days */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    sales_api_v1_operator_boards_sales_get: {
+        parameters: {
+            query?: {
+                /** @description Look back this many days */
+                days?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    end_break_glass_api_v1_operator_break_glass__grant_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                grant_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -5920,6 +7394,120 @@ export interface operations {
             };
         };
     };
+    open_break_glass_api_v1_operator_businesses__business_id__break_glass_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    break_glass_conversations_api_v1_operator_businesses__business_id__conversations_get: {
+        parameters: {
+            query?: {
+                grant?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    break_glass_messages_api_v1_operator_businesses__business_id__conversations__conversation_id__messages_get: {
+        parameters: {
+            query?: {
+                grant?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                business_id: string;
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_api_v1_operator_businesses__business_id__export_get: {
         parameters: {
             query?: never;
@@ -5958,6 +7546,48 @@ export interface operations {
     impersonate_api_v1_operator_businesses__business_id__impersonate_post: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    meta_usage_api_v1_operator_businesses__business_id__meta_usage_get: {
+        parameters: {
+            query: {
+                /** @description YYYY-MM, UTC */
+                month: string;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -6132,6 +7762,39 @@ export interface operations {
             };
         };
     };
+    shop_mail_api_v1_operator_mail_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShopMailOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     queues_api_v1_operator_queues_get: {
         parameters: {
             query?: never;
@@ -6248,6 +7911,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OperatorTicket"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    picture_for_support_api_v1_operator_support_attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
                 };
             };
             /** @description Validation Error */
@@ -7164,6 +8860,39 @@ export interface operations {
             };
         };
     };
+    my_picture_api_v1_support_attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     my_tickets_api_v1_support_tickets_get: {
         parameters: {
             query?: never;
@@ -7206,7 +8935,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TicketIn"];
+                "application/json": components["schemas"]["salesai__api__routes__support__TicketIn"];
             };
         };
         responses: {
@@ -7287,6 +9016,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TicketDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ticket_id: string;
+                message_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachmentOut"];
                 };
             };
             /** @description Validation Error */

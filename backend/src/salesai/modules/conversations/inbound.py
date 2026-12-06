@@ -1,6 +1,6 @@
-"""Event router: Meta webhook payload -> messages, versions, pauses, statuses, account events.
-Runs as the `route_webhook` job on inbound.events. Idempotent: reprocessing a payload never produces
-duplicate messages or side effects (INV-6)."""
+"""Conversation intake: channel-neutral events -> messages, versions, pauses, statuses, account events (ADR 0025).
+Runs as the `channel_event` job on conversation.events, after the gateway has read Meta's webhook and handed the agent
+one event per change. Idempotent: handling an event twice never produces duplicate messages or side effects (INV-6)."""
 from __future__ import annotations
 
 import logging
@@ -10,17 +10,19 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from salesai.alerts import raise_alert
 from salesai.db import Conn, Database, jsonb
-from salesai.events.outbox import emit
-from salesai.modules.channels import (
+from salesai.events.outbox import announce_change, emit
+from salesai.modules.channels.base import (
     AccountEvent,
-    ChannelEvent,
     EchoMessage,
     InboundMessage,
     StatusUpdate,
-    parse_webhook,
+    event_from_dict,
 )
+from salesai.modules.handoffs import capture_owner_answer
 from salesai.obs import bind
+from salesai.obs import log as log_with
 from salesai.queue.base import Job, Queue
 from salesai.rules import is_opt_in, is_opt_out
 
@@ -28,42 +30,33 @@ log = logging.getLogger("salesai.inbound")
 _RANK = {"queued": 0, "sent": 1, "delivered": 2, "read": 3}
 
 
-def event_phone_number_id(ev: ChannelEvent) -> str | None:
-    if isinstance(ev, InboundMessage):
-        return ev.to_phone_number_id
-    if isinstance(ev, EchoMessage):
-        return ev.from_phone_number_id
-    return ev.phone_number_id
+class ConversationIntake:
+    """The agent's `intake`: acts on the channel-neutral events the gateway handed over (ADR 0025).
 
+    It never sees Meta's wire format and never resolves a number from a payload: the gateway did both. Each event is a
+    row in `channel_events`; handling one is idempotent (a duplicate message id, a repeated status, a repeated account
+    update change nothing), so at-least-once delivery from the queue is safe."""
 
-class InboundRouter:
     def __init__(self, db: Database, queue: Queue):
         self.db, self.queue = db, queue
 
-    # ---------------------------------------------------------------- job handler
-    async def route_webhook(self, job: Job) -> None:
-        wid = job.spec.payload["webhook_event_id"]
-        async with self.db.system_tx() as c:
-            row = await (await c.execute("SELECT payload FROM webhook_events WHERE id=%s", (wid,))).fetchone()
-        if row is None:
+    async def handle(self, job: Job) -> None:
+        bid = job.spec.business_id
+        assert bid is not None
+        eid = uuid.UUID(str(job.spec.payload["channel_event_id"]))
+        async with self.db.tenant(bid) as c:
+            row = await (await c.execute("SELECT * FROM channel_events WHERE id=%s", (eid,))).fetchone()
+            if row is None or row["status"] == "done":
+                return                                                           # handled already (at-least-once delivery)
+            number = await (await c.execute(
+                "SELECT id, business_id, display_phone, status, channel, phone_number_id FROM whatsapp_numbers WHERE id=%s",
+                (row["number_id"],))).fetchone()
+        if number is None:                                                       # the number was removed before we got to it
+            await self._finish(bid, eid, None)
             return
+        ev = event_from_dict(row["event"])
         try:
-            await self.process_payload(row["payload"])
-        except Exception as e:
-            async with self.db.system_tx() as c:
-                await c.execute("UPDATE webhook_events SET error=%s WHERE id=%s", (str(e)[:500], wid))
-            raise
-        async with self.db.system_tx() as c:
-            await c.execute("UPDATE webhook_events SET processed_at=now(), error=NULL WHERE id=%s", (wid,))
-
-    async def process_payload(self, payload: dict[str, Any]) -> None:
-        for ev in parse_webhook(payload):
-            pn = event_phone_number_id(ev)
-            number = await self._resolve_number(pn) if pn else None
-            if number is None:
-                await self._unknown_number(pn, ev)
-                continue
-            with bind(business_id=number["business_id"]):
+            with bind(business_id=bid):
                 if isinstance(ev, InboundMessage):
                     await self._inbound(number, ev)
                 elif isinstance(ev, EchoMessage):
@@ -72,25 +65,15 @@ class InboundRouter:
                     await self._status(number, ev)
                 elif isinstance(ev, AccountEvent):
                     await self._account(number, ev)
+        except Exception as e:
+            async with self.db.tenant(bid) as c:
+                await c.execute("UPDATE channel_events SET error=%s WHERE id=%s", (str(e)[:500], eid))
+            raise                                                                # the queue retries it; nothing is lost (NFR-3)
+        await self._finish(bid, eid, None)
 
-    async def _resolve_number(self, phone_number_id: str) -> dict[str, Any] | None:
-        async with self.db.system_tx() as c:
-            return await (await c.execute(
-                "SELECT id, business_id, display_phone, status, channel FROM whatsapp_numbers WHERE phone_number_id=%s",
-                (phone_number_id,))).fetchone()
-
-    async def _unknown_number(self, pn: str | None, ev: ChannelEvent) -> None:
-        """INV-12: never silent. A webhook for a number we do not know is an operator alert."""
-        log.error("webhook for unknown phone_number_id %s", pn)
-        async with self.db.system_tx() as c:
-            exists = await (await c.execute(
-                "SELECT 1 FROM operator_alerts WHERE kind='unknown_number' AND detail->>'phone_number_id'=%s AND resolved_at IS NULL",
-                (pn,))).fetchone()
-            if not exists:
-                import json
-                await c.execute(
-                    "INSERT INTO operator_alerts (severity, kind, message, detail) VALUES ('warning','unknown_number',%s,%s::jsonb)",
-                    (f"Webhook received for unknown WhatsApp number id {pn}", json.dumps({"phone_number_id": pn})))
+    async def _finish(self, bid: uuid.UUID, eid: uuid.UUID, error: str | None) -> None:
+        async with self.db.tenant(bid) as c:
+            await c.execute("UPDATE channel_events SET status='done', error=%s, handled_at=now() WHERE id=%s", (error, eid))
 
     # ---------------------------------------------------------------- inbound customer / owner messages
     async def _inbound(self, number: dict[str, Any], ev: InboundMessage) -> None:
@@ -141,6 +124,8 @@ class InboundRouter:
                  not needs_reply, ev.timestamp))).fetchone()
             if ins is None:
                 return  # duplicate redelivery: ignored (INV-6)
+            log_with(log, logging.INFO, f"message in ({ev.kind})" + ("" if needs_reply else ", recorded without a reply (opt-out, personal contact or reaction)"),
+                     business_id=bid, conversation_id=conv_id)
 
             now = datetime.now(UTC)
             ts = min(ev.timestamp, now)
@@ -150,10 +135,16 @@ class InboundRouter:
                               last_inbound_at = GREATEST(COALESCE(last_inbound_at, %s), %s)
                        WHERE id=%s RETURNING version""", (ts, ts, conv_id))).fetchone()
                 version = upd["version"]
-                await c.execute("UPDATE messages SET status='cancelled', error='superseded' WHERE conversation_id=%s AND direction='out' AND status='queued'", (conv_id,))
+                await c.execute(
+                    """WITH gone AS (UPDATE messages SET status='cancelled', error='superseded' WHERE conversation_id=%s AND direction='out' AND status='queued' RETURNING turn_id)
+                       UPDATE messages SET answered=false WHERE conversation_id=%s AND direction='in' AND sender='customer' AND answered
+                          AND turn_id IN (SELECT turn_id FROM gone WHERE turn_id IS NOT NULL)
+                          AND turn_id NOT IN (SELECT turn_id FROM messages WHERE conversation_id=%s AND direction='out' AND turn_id IS NOT NULL AND status IN ('sent', 'delivered', 'read'))""",
+                    (conv_id, conv_id, conv_id))        # the customer's earlier messages whose whole reply never left are unanswered again: the next turn answers them together with this one
                 await emit(c, "message.received", {"conversation_id": conv_id, "message_id": ins["id"], "version": version},
                            business_id=bid, ordering_key=f"conv:{conv_id}", entity_key=f"conversation:{conv_id}",
                            entity_version=version)
+                await announce_change(c, bid, conv_id)
             else:
                 await c.execute("UPDATE conversations SET last_inbound_at = GREATEST(COALESCE(last_inbound_at, %s), %s) WHERE id=%s",
                                 (ts, ts, conv_id))
@@ -190,8 +181,8 @@ class InboundRouter:
                 latency = int((ev.timestamp - conv["last_inbound_at"]).total_seconds() * 1000)
             ins = await (await c.execute(
                 """INSERT INTO messages (business_id, conversation_id, wa_message_id, direction, sender, kind, body, payload,
-                                         status, gap_ms, answered, wa_timestamp, sent_at)
-                   VALUES (%s,%s,%s,'out','owner',%s,%s,%s,'sent',%s,true,%s,%s)
+                                         status, gap_ms, answered, wa_timestamp, sent_at, sent_via)
+                   VALUES (%s,%s,%s,'out','owner',%s,%s,%s,'sent',%s,true,%s,%s,'business_app')
                    ON CONFLICT (wa_message_id) DO NOTHING RETURNING id""",
                 (bid, conv_id, ev.channel_message_id, ev.kind, ev.text, _json(ev.raw), latency, ev.timestamp, ev.timestamp))).fetchone()
             if ins is None:
@@ -204,7 +195,10 @@ class InboundRouter:
                    WHERE id=%s RETURNING version""", (pause, conv_id))).fetchone()
             version = upd["version"]
             await c.execute("UPDATE messages SET status='cancelled', error='superseded' WHERE conversation_id=%s AND direction='out' AND status='queued' AND sender='ai'", (conv_id,))
+            # ADR 0031: an answer to a handed-over conversation is recorded with its context (before "answered" is set)
+            await capture_owner_answer(c, business_id=bid, conversation_id=conv_id, owner_text=ev.text, source="business_app")
             await c.execute("UPDATE messages SET answered=true WHERE conversation_id=%s AND direction='in' AND NOT answered", (conv_id,))
+            await announce_change(c, bid, conv_id)                               # the owner stepped in: the clock plans the take-over check
         await self.queue.cancel_superseded(f"conversation:{conv_id}", version)
 
     # ---------------------------------------------------------------- delivery / read receipts
@@ -235,7 +229,6 @@ class InboundRouter:
 
     async def _failed_delivery(self, c: Conn, bid: uuid.UUID, msg: dict[str, Any], ev: StatusUpdate) -> None:
         """INV-12: a message that Meta reports as failed becomes a handoff + operator alert."""
-        import json
         open_h = await (await c.execute(
             "SELECT 1 FROM handoffs WHERE conversation_id=%s AND status='open'", (msg["conversation_id"],))).fetchone()
         if not open_h and msg["sender"] == "ai":
@@ -245,14 +238,14 @@ class InboundRouter:
             await emit(c, "handoff.created", {"handoff_id": h["id"], "conversation_id": msg["conversation_id"], "reason": "system_failure"},
                        business_id=bid, ordering_key=f"biz:{bid}")
         async with self.db.system_tx() as s:
-            await s.execute("INSERT INTO operator_alerts (business_id, severity, kind, message, detail) VALUES (%s,'warning','delivery_failed',%s,%s::jsonb)",
-                            (bid, f"Delivery failed: {ev.error_code} {ev.error}", json.dumps({"code": ev.error_code, "message_id": ev.channel_message_id})))
+            await raise_alert(s, "medium", "delivery_failed", f"Delivery failed: {ev.error_code} {ev.error}", business_id=bid,
+                              dedup_key=str(ev.error_code), detail={"code": ev.error_code, "message_id": ev.channel_message_id})
 
     # ---------------------------------------------------------------- account events
     async def _account(self, number: dict[str, Any], ev: AccountEvent) -> None:
         async with self.db.tenant(number["business_id"]) as c:
-            await emit(c, "platform.account_update",
-                       {"phone_number_id": ev.phone_number_id or "", "kind": ev.kind, "detail": ev.detail},
+            await emit(c, "platform.account_update",                # the number we resolved, not whatever the payload carried
+                       {"phone_number_id": number["phone_number_id"], "kind": ev.kind, "detail": ev.detail},
                        business_id=number["business_id"], ordering_key=f"biz:{number['business_id']}")
 
 

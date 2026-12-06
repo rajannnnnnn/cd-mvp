@@ -25,3 +25,47 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0018](0018-self-serve-signup-onboarding-slugs.md) | Self-serve sign-up, onboarding and shop addresses |
 | [0019](0019-billing.md) | Billing: plans, trial, GST invoices, payment provider port |
 | [0020](0020-support-tickets.md) | Support tickets from Settings; operators read ticket text |
+| [0020](0020-channel-gateway.md) | Channel gateway: receive, inbound, send; Meta tokens reachable only by `send` |
+| [0021](0021-table-domains-plan.md) | Grouping the tables into `platform` / `shop` / `convo` / `infra` schemas (step 1 locked for before pilot) |
+| [0022](0022-loading-skeletons.md) | Loading skeletons |
+| [0023](0023-support-pictures.md) | Pictures on support tickets |
+| 0024 | **Reserved** — client-rendered marketing site; the file exists only on the founder's machine (commit `ef05e4f`, unpushed). Do not reuse this number. |
+| [0025](0025-three-components-and-their-contract.md) | Three components (web, gateway, agent) plus a migration job, and the contract between them |
+| [0026](0026-channel-cost-is-a-budget.md) | Meta per-message cost is counted and budgeted; reply parts are a per-tenant budget |
+| [0027](0027-ai-priorities-caching-and-evals.md) | AI priorities: security, answer quality, latency, cost; prompt caching; evals measure selling too |
+| [0028](0028-admin-plane-and-founder-dashboard.md) | Founder dashboard on its own origin and API role; aggregates by default, break-glass audited |
+| [0029](0029-platform-alerting-to-the-founder.md) | Platform alerts by email to the founder only, with severity, grouping and cooldowns |
+| [0030](0030-audit-retention-and-dpdp.md) | Append-only audit log, declared retention schedule, DPDP processor posture |
+| [0031](0031-per-tenant-learning-loop.md) | Per-tenant learning loop: propose the narrowest scope, never assume; owner-authored sources only |
+| [0032](0032-plan-packaging-by-conversations.md) | Plans sold by conversations included per month, with overage |
+| [0033](0033-two-question-pricing-setup.md) | Pricing setup reduced to two questions; the rest derived, advanced fields kept |
+| [0034](0034-llm-routing-is-configuration.md) | LLM vendor, model and effort per stage are configuration; gpt-oss-20b is the default |
+| [0035](0035-restart-tolerance.md) | Restart tolerance: renewed short leases, fencing, release on stop, and a recovery sweep from the database's own state |
+| [0036](0036-turn-detection-rules-first-and-measured.md) | Turn detection: rules first, measured on a labelled corpus and live, with a guard before the writer; a small model only for the unclear band |
+| [0037](0037-agent-audit-trail.md) | The agent audit: one `agent_runs` row per AI run with trigger, routing, consolidated cost, tier, outcome and latency |
+| [0038](0038-agent-timers.md) | Agent timers: durable follow-back and owner take-over checks, set and moved by every event |
+| [0039](0039-tiered-intelligence.md) | Tiered intelligence: rules, then a small model, then the large model; the tier of every decision is recorded |
+| [0040](0040-daily-summary-removed.md) | Daily summaries removed (founder decision; supersedes FR-RP-1) |
+| [0041](0041-chat-native-adaptation.md) | The AI talks the way the customer talks: style by rules, told to the writer, enforced by a voice check |
+| [0042](0042-floor-login-only-for-the-turn-worker.md) | The database login that can read price floors goes to the agent's turn worker only |
+| [0045](0045-mocks-live-outside-the-product.md) | Stand-ins for outside services live outside the product and are wired by settings only |
+| [0044](0044-deletion-has-a-grace-period.md) | Deleting a shop is scheduled: 60 days of grace, then the scheduler erases it |
+| [0043](0043-console-database-login.md) | The founder console gets its own database login; admin sign-in secrets and sessions leave the shared platform role |
+| [0047](0047-founder-sign-in.md) | Founder console sign-in: authenticator first, then a WhatsApp code from a new browser |
+| [0048](0048-console-sessions-and-security-activity.md) | Console sessions and the security activity screen |
+| [0049](0049-email-notifications-founder-and-client.md) | Email: one flow, founder at highest priority; mandatory client mail only (proposed) |
+| [0050](0050-database-and-deployment-hardening.md) | Database and deployment hardening: least-privilege grants, per-login limits, owner login only for migrations, private ports |
+| [0051](0051-language-neutral-turn-detection-and-replies.md) | Language-neutral turn detection and replies in the customer's language; the named hand-over message |
+| [0052](0052-amazon-ses-api-for-founder-mail.md) | Amazon SES API as a second way to send founder alert mail (`EMAIL_TRANSPORT`) |
+| [0053](0053-record-of-founder-alert-deliveries.md) | A record of every attempt to tell the founder, shown in the console ("Sent to you") |
+| [0054](0054-mail-to-shop-owners.md) | Mail to shop owners: one component, a database outbox, a sender per purpose |
+| [0055](0055-co-founder-access-by-email-with-expiry.md) | Co-founder console access by email, granted only by the founder, always with an expiry (proposed, not built) |
+| [0056](0056-founder-identity-in-the-environment.md) | The founder's identity (phone, email, authenticator) lives in the environment; a login proves as much as its risk needs; every session is recorded |
+| [0057](0057-mid-turn-handling-token-history-no-pacing-and-an-end-of-turn-model.md) | Mid-turn handling at every stage, history by token budget, no human pacing, a small model for the end of the customer's turn |
+| [0058](0058-owner-whatsapp-alerts-paused-until-platform-sender.md) | Owner WhatsApp alerts are paused until they leave from the platform's own sender |
+| [0059](0059-mock-payment-page.md) | A stand-in payment page (PAYMENT_PROVIDER=mock) |
+| [0060](0060-deployment-is-done-when-real-calls-succeed.md) | A deployment is done only when real calls succeed (database, migrations, a real-prompt model call, Meta) |
+
+**Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
+`0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
+reserved as noted. New ADRs continue from **0061**.

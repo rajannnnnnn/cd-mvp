@@ -8,36 +8,17 @@ test.describe('owner app', () => {
     await expect(page.getByText(/need you/i).first()).toBeVisible()
     await expect(page.getByText('Conversations').first()).toBeVisible()
     await expect(page.getByRole('switch', { name: 'AI assistant' })).toHaveCount(0)            // the master switch lives in Settings only
+    await expect(page.getByText('AI assistant is ON')).toHaveCount(0)                           // nothing is said while the assistant works …
+    await expect(page.getByText('AI assistant paused')).toHaveCount(0)
   })
 
-  test('the AI switch lives in Settings and needs a code sent to the owner to pause or resume', async ({ page }) => {
+  test('the shop has no assistant switch: only the platform team can pause it', async ({ page }) => {
     await page.goto(`${SHOP}/settings`)
     await page.getByRole('tab', { name: 'Assistant' }).click()
-    const sw = page.getByRole('switch', { name: 'AI assistant' })
-    await expect(sw).toHaveAttribute('aria-checked', 'true')
-
-    await sw.click()                                                                              // asking sends the code …
-    const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('heading', { name: 'Switch the assistant off?' })).toBeVisible()
-    const code = dialog.getByLabel('Confirmation code')
-    await code.fill('000000')                                                                     // … a wrong one changes nothing
-    await dialog.getByRole('button', { name: 'Confirm and switch off' }).click()
-    await expect(dialog.getByRole('alert')).toBeVisible()
-    await expect(sw).toHaveAttribute('aria-checked', 'true')
-    await page.waitForTimeout(1500)                                                               // codes are rate-spaced (OTP_MIN_INTERVAL_S)
-    await dialog.getByRole('button', { name: 'Send the code again' }).click()
-    await expect(code).toHaveValue(/\d{6}/, { timeout: 15_000 })                                  // dev: the simulated WhatsApp fills the new code in
-    await dialog.getByRole('button', { name: 'Confirm and switch off' }).click()
-    await expect(sw).toHaveAttribute('aria-checked', 'false')
-    await page.goto(`${SHOP}/home`)
-    await expect(page.getByText('The AI assistant is paused')).toBeVisible()                     // home only says so, and points back to Settings
-
-    await page.goto(`${SHOP}/settings`)
-    await page.getByRole('tab', { name: 'Assistant' }).click()
-    await page.getByRole('switch', { name: 'AI assistant' }).click()
-    await expect(code).toHaveValue(/\d{6}/, { timeout: 15_000 })
-    await page.getByRole('dialog').getByRole('button', { name: 'Confirm and switch on' }).click()
-    await expect(page.getByRole('switch', { name: 'AI assistant' })).toHaveAttribute('aria-checked', 'true')
+    await expect(page.getByRole('switch', { name: 'AI assistant' })).toHaveCount(0)               // no toggle anywhere for the customer
+    await expect(page.getByRole('heading', { name: 'Assistant on / off' })).toHaveCount(0)
+    // Pausing a shop is the platform team's action and now needs a console session (WhatsApp code + authenticator code, ADR 0028), which this suite does not hold.
+    // The pause itself is covered by `test_pause_and_resume_whole_business` (backend); a browser check of the owner's paused banner needs an enrolled test admin and is not covered.
   })
 
   test('a conversation opens with its history, lead details and negotiation', async ({ page }) => {
@@ -75,16 +56,16 @@ test.describe('owner app', () => {
     await expect(page.getByRole('button', { name: 'Answer' }).first()).toBeVisible()
   })
 
-  test('offers can be created, switched off and deleted', async ({ page }) => {
+  test('offers can be created, paused and deleted', async ({ page }) => {
     await page.goto(`${SHOP}/offers`)
     await page.getByRole('button', { name: 'New offer' }).click()
-    await page.getByPlaceholder('e.g. Festive 10% off').fill('E2E test offer')
-    await page.getByPlaceholder('10', { exact: true }).fill('5')
+    await page.getByPlaceholder('Offer name').fill('E2E test offer')
+    await page.getByLabel('Percent off').fill('5')
     await page.getByRole('button', { name: 'Save offer' }).click()
     await expect(page.getByText('E2E test offer')).toBeVisible()
-    const row = page.locator('div.card', { hasText: 'E2E test offer' })
-    await row.getByRole('button', { name: 'Delete' }).click()
-    await page.getByRole('button', { name: 'Delete' }).last().click()
+    await page.getByRole('button', { name: 'More actions for E2E test offer' }).click()
+    await page.getByRole('menuitem', { name: 'Delete' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(page.getByText('E2E test offer')).toHaveCount(0)
   })
 
@@ -98,17 +79,20 @@ test.describe('owner app', () => {
     void row
   })
 
-  test('settings: shop details and the reply-speed preset save', async ({ page }) => {
+  test('settings: shop details save and the assistant tab has no reply-speed control', async ({ page }) => {
     await page.goto(`${SHOP}/settings`)
-    await page.getByLabel('Shop phone').fill('+91 99999 00002')
-    await page.getByRole('button', { name: 'Save changes' }).first().click()
-    await expect(page.getByText('Saved').first()).toBeVisible()
-    await page.getByRole('tab', { name: 'Assistant' }).click()                                      // speed and voice live under Assistant, not in tabs of their own
+    await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0)                   // the shop opens as a read-only view
+    await page.getByRole('button', { name: 'More actions for your shop details' }).first().click()    // Edit lives in the three-dot menu
+    await page.getByRole('menuitem', { name: 'Edit' }).click()
+    const save = page.getByRole('button', { name: 'Save changes' }).first()
+    await expect(save).toBeDisabled()                                                              // nothing changed yet: nothing to save
+    await page.getByRole('textbox', { name: 'Shop phone' }).fill(`+91 99999 000${10 + Math.floor(Math.random() * 80)}`)
+    await expect(save).toBeEnabled()
+    await save.click()
+    await expect(page.getByRole('button', { name: 'Save changes' })).toHaveCount(0)                   // saved: back to the view
+    await page.getByRole('tab', { name: 'Assistant' }).click()                                      // my voice lives under Assistant, not in a tab of its own
     await expect(page.getByRole('tab', { name: /Speed|My voice/ })).toHaveCount(0)
-    const speed = page.locator('section', { has: page.getByRole('heading', { name: 'Reply speed' }) })
-    await speed.getByRole('button', { name: /Natural/ }).click()
-    await speed.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(page.getByText('Saved').first()).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Reply speed' })).toHaveCount(0)               // owners no longer tune pacing; the assistant uses its natural default
   })
 
   test('settings: the owner can download their data and is asked to type the shop name before deleting', async ({ page }) => {
@@ -125,26 +109,27 @@ test.describe('owner app', () => {
 
   test('catalog: cards and grid views, a confirmed on/off switch, and a bulk change with a final confirmation', async ({ page }) => {
     await page.goto(`${SHOP}/products`)
-    await expect(page.getByRole('switch', { name: /is for sale/ }).first()).toBeVisible()
+    await expect(page.getByRole('button', { name: 'More actions for Banarasi Silk Saree' }).first()).toBeVisible()
     await page.getByRole('tab', { name: 'Grid' }).click()
-    await expect(page.getByRole('columnheader', { name: 'For sale' })).toBeVisible()
+    await expect(page.getByRole('columnheader', { name: 'Status' })).toBeVisible()
     await page.reload()
-    await expect(page.getByRole('columnheader', { name: 'For sale' })).toBeVisible()                // the view is remembered
+    await expect(page.getByRole('columnheader', { name: 'Status' })).toBeVisible()                // the view is remembered
     await page.getByRole('tab', { name: 'Cards' }).click()
 
-    // one product: the switch only asks, the dialog decides
-    const first = page.getByRole('switch', { name: /is for sale/ }).first()
-    await expect(first).toHaveAttribute('aria-checked', 'true')
-    await first.click()
-    await expect(page.getByRole('heading', { name: /Switch off/ })).toBeVisible()
+    // one product: hiding lives in the card's menu; the menu only asks, the dialog decides
+    const menu = page.getByRole('button', { name: 'More actions for Banarasi Silk Saree' }).first()
+    await menu.click()
+    await page.getByRole('menuitem', { name: 'Hide' }).click()
+    await expect(page.getByRole('heading', { name: /Hide/ })).toBeVisible()
     await page.getByRole('button', { name: 'Cancel' }).click()
-    await expect(first).toHaveAttribute('aria-checked', 'true')                                     // cancelled: nothing changed
-    await first.click()
-    await page.getByRole('button', { name: 'Switch off', exact: true }).click()
-    await expect(first).toHaveAttribute('aria-checked', 'false')
-    await first.click()                                                                              // put it back
-    await page.getByRole('button', { name: 'Switch on', exact: true }).click()
-    await expect(first).toHaveAttribute('aria-checked', 'true')
+    await menu.click()
+    await expect(page.getByRole('menuitem', { name: 'Hide' })).toBeVisible()                        // cancelled: nothing changed
+    await page.getByRole('menuitem', { name: 'Hide' }).click()
+    await page.getByRole('button', { name: 'Hide', exact: true }).click()
+    await menu.click()
+    await expect(page.getByRole('menuitem', { name: 'Show' })).toBeVisible()                        // now hidden: the menu offers Show
+    await page.getByRole('menuitem', { name: 'Show' }).click()
+    await page.getByRole('button', { name: 'Show', exact: true }).click()
 
     // several products: tick, choose, and confirm once more
     const ticks = page.getByRole('checkbox', { name: /^Select (?!all)/ })
@@ -152,14 +137,14 @@ test.describe('owner app', () => {
     await page.getByRole('button', { name: 'Select', exact: true }).click()
     await ticks.nth(0).click(); await ticks.nth(1).click()
     await expect(page.getByText('2 selected')).toBeVisible()
-    await page.getByRole('region', { name: 'Selected products' }).getByRole('button', { name: 'Switch off' }).click()
-    await expect(page.getByRole('heading', { name: 'Switch off 2 products?' })).toBeVisible()
-    await page.getByRole('button', { name: 'Yes, switch off 2' }).click()
+    await page.getByRole('region', { name: 'Selected products' }).getByRole('button', { name: 'Hide' }).click()
+    await expect(page.getByRole('heading', { name: 'Hide 2 products?' })).toBeVisible()
+    await page.getByRole('button', { name: 'Yes, hide 2' }).click()
     await expect(page.getByText('2 products updated')).toBeVisible()
     await page.getByRole('button', { name: 'Select', exact: true }).click()                         // the bulk change ended selection; start again to restore both
     await ticks.nth(0).click(); await ticks.nth(1).click()
-    await page.getByRole('region', { name: 'Selected products' }).getByRole('button', { name: 'Switch on' }).click()
-    await page.getByRole('button', { name: 'Yes, switch on 2' }).click()
+    await page.getByRole('region', { name: 'Selected products' }).getByRole('button', { name: 'Show' }).click()
+    await page.getByRole('button', { name: 'Yes, show 2' }).click()
     await expect(page.getByText('2 products updated').first()).toBeVisible()
   })
 
@@ -174,10 +159,10 @@ test.describe('owner app', () => {
     const panel = page.getByRole('complementary', { name: 'Add a product' })
     await expect(panel).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)
-    await expect(page.getByRole('switch', { name: /is for sale/ }).first()).toBeVisible()
+    await expect(panel.getByRole('switch', { name: 'For sale' })).toBeVisible()
     await panel.getByLabel('Product name').fill(`E2E Kurta ${stamp}`)
     await panel.getByRole('combobox', { name: 'Category' }).fill(cat)
-    await panel.getByPlaceholder('e.g. 7650').fill('500')
+    await panel.getByPlaceholder('e.g. 450').fill('500')                                              // one typed price: the two-question setup
     await panel.getByRole('button', { name: 'Add product' }).click()
     await expect(page.getByText('Product added')).toBeVisible()
     await expect(panel).toHaveCount(0)
@@ -195,14 +180,15 @@ test.describe('owner app', () => {
     await second.getByRole('option', { name: cat }).click()
     await expect(box).toHaveValue(cat)
     await second.getByLabel('Product name').fill(`E2E Dupatta ${stamp}`)
-    await second.getByPlaceholder('e.g. 7650').fill('600')
+    await second.getByPlaceholder('e.g. 450').fill('600')
     await second.getByRole('button', { name: 'Add product' }).click()
     await expect(page.getByText('Product added').first()).toBeVisible()
 
-    // every card has Edit, Delete and the on/off switch
+    // every card has Edit and Delete
     const kurta = page.getByText(`E2E Kurta ${stamp}`)
     await expect(kurta).toBeVisible()
-    await page.getByRole('button', { name: `Edit E2E Kurta ${stamp}` }).click()
+    await page.getByRole('button', { name: `More actions for E2E Kurta ${stamp}` }).click()                 // Edit, Hide and Delete live in the card's menu
+    await page.getByRole('menuitem', { name: 'Edit' }).click()
     const edit = page.getByRole('complementary', { name: 'Edit product' })
     await expect(edit.getByLabel('Product name')).toHaveValue(`E2E Kurta ${stamp}`)
     await expect(page.getByRole('dialog')).toHaveCount(0)
@@ -210,11 +196,13 @@ test.describe('owner app', () => {
     await expect(edit).toHaveCount(0)
 
     // delete one, with a confirmation
-    await page.getByRole('button', { name: `Delete E2E Kurta ${stamp}` }).click()
+    await page.getByRole('button', { name: `More actions for E2E Kurta ${stamp}` }).click()
+    await page.getByRole('menuitem', { name: 'Delete' }).click()
     await expect(page.getByRole('heading', { name: `Delete “E2E Kurta ${stamp}”?` })).toBeVisible()
     await page.getByRole('button', { name: 'Cancel' }).click()
     await expect(kurta).toBeVisible()                                                                  // cancelled: still there
-    await page.getByRole('button', { name: `Delete E2E Kurta ${stamp}` }).click()
+    await page.getByRole('button', { name: `More actions for E2E Kurta ${stamp}` }).click()
+    await page.getByRole('menuitem', { name: 'Delete' }).click()
     await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(kurta).toHaveCount(0)
 
@@ -236,7 +224,7 @@ test.describe('owner app', () => {
     await expect(page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Conversations' })).toBeVisible()
     await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Pipeline' }).click()
     await expect(page).toHaveURL(/\/pipeline$/)
-    await expect(nav.getByRole('link', { name: 'Chats' })).toHaveClass(/nav-item-active/)           // the one menu entry stays lit
+    await expect(nav.getByRole('link', { name: 'Sales' })).toHaveClass(/nav-item-active/)           // the one menu entry stays lit
     await page.getByRole('navigation', { name: 'Views' }).getByRole('link', { name: 'Conversations' }).click()
     await page.getByRole('link', { name: 'Try the assistant' }).click()                              // the practice chat is a button on Chats
     await expect(page).toHaveURL(/\/try$/)
@@ -258,6 +246,8 @@ test.describe('owner app', () => {
     const panel = page.getByRole('complementary', { name: 'Add a product' })
     await expect(panel.getByText('Offer this to customers')).toHaveCount(0)
     await expect(panel.getByRole('option', { name: 'Out of stock' })).toHaveCount(0)
+    await expect(panel.getByRole('radiogroup', { name: 'How the price is shown' })).toHaveCount(0)   // a new product asks two questions, not for a price type first
+    await panel.getByRole('button', { name: 'More options' }).click()                              // the full editor: every field, as before
     const types = panel.getByRole('radiogroup', { name: 'How the price is shown' })
     await expect(types.getByRole('radio')).toHaveText(['Fixed price', 'Starts from', 'Price range', 'On request'])
     await expect(panel.getByText('The assistant tells customers the price straight away.')).toHaveCount(0)
@@ -279,7 +269,7 @@ test.describe('owner app', () => {
     await expect(panel).toBeVisible()
     await expect(page.getByRole('dialog')).toHaveCount(0)                                            // beside the list, not over it
     await expect(panel.getByText('Offer is live')).toHaveCount(0)
-    await panel.getByLabel('Offer name').fill(a)
+    await panel.getByRole('textbox', { name: 'Offer name' }).fill(a)
     await panel.getByLabel('Percent off').fill('10')
     const target = panel.getByLabel('Applies to')
     await expect(target.locator('optgroup[label="A whole category"] option')).not.toHaveCount(0)    // categories can be picked, not only products
@@ -288,22 +278,24 @@ test.describe('owner app', () => {
     await expect(page.getByText('Offer created')).toBeVisible()
     await page.getByRole('button', { name: 'New offer' }).first().click()
     const second = page.getByRole('complementary', { name: 'New offer' })
-    await second.getByLabel('Offer name').fill(b)
+    await second.getByRole('textbox', { name: 'Offer name' }).fill(b)
     await second.getByLabel('Percent off').fill('5')
     await second.getByRole('button', { name: 'Save offer' }).click()
     await expect(page.getByText(b)).toBeVisible()
 
-    const sw = page.getByRole('switch', { name: `${a} is on` })                                       // switch, with a confirmation
-    await sw.click()
-    await expect(page.getByRole('heading', { name: `Switch off “${a}”?` })).toBeVisible()
+    const menu = page.getByRole('button', { name: `More actions for ${a}` })                          // Edit, Pause and Delete live in the card's menu
+    await menu.click()
+    await page.getByRole('menuitem', { name: 'Pause' }).click()                                       // asks first
+    await expect(page.getByRole('heading', { name: `Pause “${a}”?` })).toBeVisible()
     await page.getByRole('button', { name: 'Cancel' }).click()
-    await expect(sw).toHaveAttribute('aria-checked', 'true')
-    await sw.click()
-    await page.getByRole('button', { name: 'Switch off', exact: true }).click()
-    await expect(sw).toHaveAttribute('aria-checked', 'false')
-
-    await page.getByRole('button', { name: `Edit ${a}` }).click()                                      // edit opens beside the list
-    await expect(page.getByRole('complementary', { name: 'Edit offer' }).getByLabel('Offer name')).toHaveValue(a)
+    await menu.click()
+    await expect(page.getByRole('menuitem', { name: 'Pause' })).toBeVisible()                         // cancelled: still running
+    await page.getByRole('menuitem', { name: 'Pause' }).click()
+    await page.getByRole('button', { name: 'Pause', exact: true }).click()
+    await menu.click()
+    await expect(page.getByRole('menuitem', { name: 'Resume' })).toBeVisible()                        // now paused
+    await page.getByRole('menuitem', { name: 'Edit' }).click()                                        // edit opens beside the list
+    await expect(page.getByRole('complementary', { name: 'Edit offer' }).getByRole('textbox', { name: 'Offer name' })).toHaveValue(a)
     await page.getByRole('complementary', { name: 'Edit offer' }).getByRole('button', { name: 'Cancel' }).click()
 
     await page.getByRole('tab', { name: 'Grid' }).click()                                              // grid view, tick both, delete in bulk

@@ -1,5 +1,6 @@
 .env
 .env.*
+deploy/all.env
 !.env.example
 __pycache__/
 *.pyc
@@ -11,6 +12,7 @@ __pycache__/
 .data/
 node_modules/
 dist/
+dist-admin/
 *.log
 test-results/
 playwright-report/
@@ -21,3 +23,6 @@ backend/loadtest/results/
 deploy/terraform/**/.terraform/
 deploy/terraform/**/*.tfstate*
 deploy/terraform/**/*.tfvars
+
+DockerInstaller.exe
+*.exe

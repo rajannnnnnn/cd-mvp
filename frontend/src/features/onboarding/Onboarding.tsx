@@ -1,18 +1,21 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, MessageCircle, PartyPopper, Phone, Plus, Rocket, Sparkles, Store, Tag, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, LogOut, MessageCircle, PartyPopper, Phone, Plus, Rocket, Sparkles, Store, Tag, X } from 'lucide-react'
 import { api, ok, type Schemas } from '@/api/client'
 import { useAuth } from '@/auth/AuthProvider'
 import { usePublicConfig } from '@/api/hooks'
 import { startEmbeddedSignup } from '@/features/settings/signup'
-import { blank, toPolicy, validate, type Draft } from '@/features/catalog/draft'
+import { blank, fieldErrors, toPolicy, type Draft } from '@/features/catalog/draft'
+import { MoneyInput } from '@/ui/inputs'
 import { CategoryField } from '@/features/catalog/CategoryField'
 import { categoriesOf } from '@/features/catalog/category'
 import { shopUrl } from '@/lib/slug'
 import { cx } from '@/lib/format'
-import { Field, Logo, Segmented, Spinner, Switch, useToast } from '@/ui'
+import { Field, focusFirstInvalid, Logo, Segmented, SignOutConfirm, Spinner, Switch, useToast } from '@/ui'
 import { tr } from '@/i18n/tr'
+import { FormSkeleton } from '@/ui/skeletons'
+import { clearDraftGroup, useDraft } from '@/lib/drafts'
 
 type Onb = Schemas['OnboardingOut']
 type StepKey = Onb['steps'][number]['key']
@@ -37,11 +40,11 @@ function Nav({ back, next, nextLabel, busy, nextDisabled, skip }: { back?: () =>
 }
 
 /* ------------------------------------------------------------------ 1. the business (creates it) */
-function BusinessStep() {
+function BusinessStep({ onLeave }: { onLeave: () => void }) {
   const { adopt } = useAuth(); const toast = useToast()
   const cats = useQuery({ queryKey: ['ob-cats'], queryFn: () => ok(api.GET('/api/v1/onboarding/categories')), staleTime: Infinity })
-  const [name, setName] = useState(''); const [owner, setOwner] = useState(''); const [category, setCategory] = useState(''); const [city, setCity] = useState('')
-  const [language, setLanguage] = useState<'en' | 'hi' | 'hinglish'>('hinglish')
+  const [name, setName] = useDraft('setup.name', ''); const [owner, setOwner] = useDraft('setup.owner', ''); const [category, setCategory] = useDraft('setup.category', ''); const [city, setCity] = useDraft('setup.city', '')
+  const [language, setLanguage] = useDraft<'en' | 'hi' | 'hinglish'>('setup.language', 'hinglish')
   const [slug, setSlug] = useState(''); const [slugTouched, setSlugTouched] = useState(false)
   const [check, setCheck] = useState<Schemas['SlugCheck'] | null>(null)
   useEffect(() => { if (!slugTouched) setSlug(name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 34)) }, [name, slugTouched])
@@ -53,43 +56,99 @@ function BusinessStep() {
   const create = useMutation({
     mutationFn: async () => {
       const r = await ok(api.POST('/api/v1/onboarding/business', { body: { name: name.trim(), owner_name: owner.trim(), category: category || null, city: city.trim() || null, slug: check?.available ? check.slug : (check?.suggestion ?? null), language } }))
+      clearDraftGroup('setup.')
       await adopt(r)
       const me = await ok(api.GET('/api/v1/auth/me'))
       window.location.assign(shopUrl(me.business!.slug!, '/onboarding?step=details'))      // the shop's own address from here on
     },
     onError: (e) => toast((e as Error).message, 'error'),
   })
-  const valid = name.trim().length >= 2 && owner.trim().length >= 1
+  const [tried, setTried] = useState(false)
+  const form = useRef<HTMLFormElement>(null)
+  const errs = {
+    name: name.trim().length >= 2 ? undefined : tr('Enter your business name'),
+    owner: owner.trim().length >= 1 ? undefined : tr('Enter your name'),
+    slug: slug.length >= 2 ? undefined : tr('Choose a web address'),
+  }
+  const valid = !errs.name && !errs.owner && !errs.slug
+  const go = () => { setTried(true); if (!valid) { setTimeout(() => focusFirstInvalid(form.current), 30); return } create.mutate() }
   return (
-    <form onSubmit={(e) => { e.preventDefault(); if (valid) create.mutate() }}>
+    <form ref={form} onSubmit={(e) => { e.preventDefault(); go() }}>
       <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('Tell us about your business')}</h2>
       <p className="mt-1.5 text-[15px] text-muted">{tr('This takes about five minutes. You can change everything later.')}</p>
       <div className="mt-6 space-y-4">
-        <Field label={tr('Business name')} hint={tr('The name your customers know')}><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('e.g. Sharma Sarees & Fabrics')} /></Field>
-        <Field label={tr('Your name')}><input className="input" value={owner} onChange={(e) => setOwner(e.target.value)} placeholder={tr('e.g. Meera Sharma')} /></Field>
+        
+        <Field label={tr('Business name')} hint={tr('The name your customers know')} required error={tried ? errs.name : undefined}><input maxLength={80} className="input" autoFocus autoComplete="organization" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Business name')} /></Field>
+        <Field label={tr('Your name')} required error={tried ? errs.owner : undefined}><input maxLength={80} className="input" autoComplete="name" value={owner} onChange={(e) => setOwner(e.target.value)} placeholder={tr('Your name')} /></Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={tr('What do you sell?')}><select className="select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">{tr('Choose…')}</option>{cats.data?.map((c) => <option key={c}>{c}</option>)}</select></Field>
-          <Field label={tr('City')}><input className="input" value={city} onChange={(e) => setCity(e.target.value)} placeholder={tr('e.g. Pune')} /></Field>
+          <Field label={tr('City')}><input maxLength={80} className="input" autoComplete="address-level2" value={city} onChange={(e) => setCity(e.target.value)} placeholder={tr('City')} /></Field>
         </div>
         <Field label={tr('How do your customers talk?')} hint={tr('The assistant still follows each customer’s own language')}>
           <Segmented value={language} onChange={setLanguage} options={[{ value: 'hinglish', label: 'Hinglish' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]} />
         </Field>
-        <Field label={tr('Your web address')} hint={check && !check.available ? (check.reason ?? undefined) : undefined}>
+        <Field label={tr('Your web address')} hint={check && !check.available ? (check.reason ?? undefined) : undefined} required error={tried ? errs.slug : undefined}>
           <div className="flex items-stretch overflow-hidden rounded-xl border border-line bg-surface focus-within:border-brand focus-within:ring-4 focus-within:ring-brand/15">
             <span className="grid place-items-center border-r border-line bg-surface2 px-3 text-sm text-muted">{window.location.host}/</span>
-            <input className="min-w-0 flex-1 bg-transparent px-3 py-3 font-semibold outline-none" value={slug} onChange={(e) => { setSlugTouched(true); setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')) }} aria-label={tr('Your web address')} />
+            <input maxLength={40} className="min-w-0 flex-1 bg-transparent px-3 py-3 font-semibold outline-none" value={slug} onChange={(e) => { setSlugTouched(true); setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')) }} aria-label={tr('Your web address')} />
             {check && <span className={cx('grid place-items-center px-3 text-xs font-bold', check.available ? 'text-brand-ink' : 'text-danger')}>{check.available ? tr('Available') : tr('Taken')}</span>}
           </div>
           {check && !check.available && <p className="mt-1.5 text-xs text-muted">{tr('We’ll use')} <b>{check.suggestion}</b> {tr('unless you change it.')}</p>}
         </Field>
       </div>
-      <Nav next={() => create.mutate()} nextDisabled={!valid} busy={create.isPending} nextLabel={tr('Create my shop')} />
+      <Nav next={go} busy={create.isPending} nextLabel={tr('Create my shop')} />
+      <div className="mt-5 text-center"><button type="button" className="text-sm font-semibold text-muted underline hover:text-ink" onClick={onLeave}>{tr('Cancel and sign out')}</button></div>
     </form>
   )
 }
 
 /* ------------------------------------------------------------------ 2. shop details */
-function DetailsStep({ onDone }: { onDone: () => void }) {
+/* The first section again, once the shop exists (Back from "Shop details"): the same form with what was entered, saved only when Next is pressed. The web address stays as it is. */
+function BusinessEdit({ onNext }: { onNext: () => void }) {
+  const toast = useToast(); const qc = useQueryClient()
+  const cats = useQuery({ queryKey: ['ob-cats'], queryFn: () => ok(api.GET('/api/v1/onboarding/categories')), staleTime: Infinity })
+  const biz = useQuery({ queryKey: ['business'], queryFn: () => ok(api.GET('/api/v1/business')) })
+  const [name, setName] = useState(''); const [category, setCategory] = useState(''); const [city, setCity] = useState('')
+  const [language, setLanguage] = useState<'en' | 'hi' | 'hinglish'>('hinglish'); const [seeded, setSeeded] = useState(false); const [tried, setTried] = useState(false)
+  useEffect(() => {
+    if (biz.data && !seeded) {
+      const p = (biz.data.profile ?? {}) as Record<string, any>; const s = (biz.data.sales_settings ?? {}) as Record<string, any>
+      setName(biz.data.name); setCategory(p.category ?? ''); setCity(p.city ?? ''); setLanguage(s.language_default ?? 'hinglish'); setSeeded(true)
+    }
+  }, [biz.data])   // eslint-disable-line react-hooks/exhaustive-deps
+  const save = useMutation({
+    mutationFn: async () => {
+      await ok(api.PATCH('/api/v1/business', { body: { name: name.trim(), profile: { category: category || null, city: city.trim() || null }, sales_settings: { language_default: language } } as any }))
+      await qc.invalidateQueries({ queryKey: ['business'] }); await qc.invalidateQueries({ queryKey: ['onboarding'] })
+    },
+    onSuccess: onNext, onError: (e) => toast((e as Error).message, 'error'),
+  })
+  const nameErr = name.trim().length >= 2 ? undefined : tr('Enter your business name')
+  const press = () => { setTried(true); if (!nameErr) save.mutate() }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); press() }}>
+      <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('Tell us about your business')}</h2>
+      <p className="mt-1.5 text-[15px] text-muted">{tr('This takes about five minutes. You can change everything later.')}</p>
+      {biz.isLoading ? <FormSkeleton fields={4} /> : (
+        <div className="mt-6 space-y-4">
+          <Field label={tr('Business name')} hint={tr('The name your customers know')} required error={tried ? nameErr : undefined}><input maxLength={80} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Business name')} /></Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={tr('What do you sell?')}><select className="select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">{tr('Choose…')}</option>{cats.data?.map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <Field label={tr('City')}><input maxLength={80} className="input" value={city} onChange={(e) => setCity(e.target.value)} placeholder={tr('City')} /></Field>
+          </div>
+          <Field label={tr('How do your customers talk?')} hint={tr('The assistant still follows each customer’s own language')}>
+            <Segmented value={language} onChange={setLanguage} options={[{ value: 'hinglish', label: 'Hinglish' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]} />
+          </Field>
+          <Field label={tr('Your web address')} hint={tr('Change it in Settings')}>
+            <div className="flex items-stretch overflow-hidden rounded-xl border border-line bg-surface2/60"><span className="grid place-items-center border-r border-line px-3 text-sm text-muted">{window.location.host}/</span><span className="min-w-0 flex-1 px-3 py-3 font-semibold">{biz.data?.slug}</span></div>
+          </Field>
+        </div>)}
+      <Nav next={press} busy={save.isPending} nextLabel={tr('Continue')} />
+    </form>
+  )
+}
+
+function DetailsStep({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   const toast = useToast(); const qc = useQueryClient()
   const biz = useQuery({ queryKey: ['business'], queryFn: () => ok(api.GET('/api/v1/business')) })
   const p = (biz.data?.profile ?? {}) as Record<string, any>
@@ -110,16 +169,16 @@ function DetailsStep({ onDone }: { onDone: () => void }) {
       <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('Shop details')}</h2>
       <p className="mt-1.5 text-[15px] text-muted">{tr('The assistant only states facts that are written here or in your products. Skip anything you’d rather answer yourself.')}</p>
       <div className="mt-6 space-y-4">
-        <Field label={tr('About your shop')} hint={tr('One or two lines in your own words')}><textarea className="textarea min-h-[70px]" value={about} onChange={(e) => setAbout(e.target.value)} placeholder={tr('e.g. Family-run saree shop since 1998. Silk, cotton and bridal collections.')} /></Field>
-        <Field label={tr('Address')}><textarea className="textarea min-h-[70px]" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={tr('Shop number, street, area, city, PIN')} /></Field>
-        <Field label={tr('Opening hours')}><input className="input" value={hours} onChange={(e) => setHours(e.target.value)} placeholder={tr('e.g. Mon–Sat 10am–8pm, Sunday closed')} /></Field>
+        <Field label={tr('About your shop')} hint={tr('One or two lines in your own words')}><textarea maxLength={600} className="textarea min-h-[70px]" value={about} onChange={(e) => setAbout(e.target.value)} placeholder={tr('A short description of your shop')} /></Field>
+        <Field label={tr('Address')}><textarea maxLength={500} className="textarea min-h-[70px]" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={tr('Full address')} /></Field>
+        <Field label={tr('Opening hours')}><input maxLength={200} className="input" value={hours} onChange={(e) => setHours(e.target.value)} placeholder={tr('Opening days and hours')} /></Field>
         <Field label={tr('How customers can pay')}>
           <div className="flex flex-wrap gap-2">{MODES.map((m) => <button type="button" key={m} className={cx('chip', pay.includes(m) && 'chip-active')} onClick={() => setPay((a) => (a.includes(m) ? a.filter((x) => x !== m) : [...a, m]))}>{pay.includes(m) && <Check className="mr-1 inline h-3.5 w-3.5" />}{m}</button>)}</div>
         </Field>
-        <Field label={tr('Delivery')}><input className="input" value={delivery} onChange={(e) => setDelivery(e.target.value)} placeholder={tr('e.g. Free delivery within Pune in 2 days; courier elsewhere')} /></Field>
-        <Field label={tr('Returns and exchange')}><input className="input" value={returns} onChange={(e) => setReturns(e.target.value)} placeholder={tr('e.g. Exchange within 7 days with the bill')} /></Field>
+        <Field label={tr('Delivery')}><input maxLength={1000} className="input" value={delivery} onChange={(e) => setDelivery(e.target.value)} placeholder={tr('Delivery details')} /></Field>
+        <Field label={tr('Returns and exchange')}><input maxLength={1500} className="input" value={returns} onChange={(e) => setReturns(e.target.value)} placeholder={tr('Returns and exchange policy')} /></Field>
       </div>
-      <Nav next={() => save.mutate()} busy={save.isPending} skip={() => skip.mutate()} />
+      <Nav back={onBack} next={() => save.mutate()} busy={save.isPending} skip={() => skip.mutate()} />
     </div>
   )
 }
@@ -131,14 +190,18 @@ function ProductsStep({ onDone, onBack }: { onDone: () => void; onBack: () => vo
   const [name, setName] = useState(''); const [category, setCategory] = useState('')
   const [d, setD] = useState<Draft>({ ...blank(true), negotiable: false })
   const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }))
+  const [tried, setTried] = useState(false)
+  const card = useRef<HTMLDivElement>(null)
+  const draft = { ...d, ai_may_negotiate: d.negotiable }
+  const found = fieldErrors(draft)
+  const nameErr = name.trim() ? undefined : tr('Give the product a name')
+  const problems = (nameErr ? 1 : 0) + Object.keys(found).length
+  const press = () => { setTried(true); if (problems > 0) { setTimeout(() => focusFirstInvalid(card.current), 30); return } add.mutate() }
   const add = useMutation({
     mutationFn: async () => {
-      if (!name.trim()) throw new Error(tr('Give the product a name'))
-      const draft = { ...d, ai_may_negotiate: d.negotiable }
-      const m = validate(draft); if (m) throw new Error(m)
       await ok(api.POST('/api/v1/products', { body: { name: name.trim(), category: category.trim() || null, description: null, active: true, attributes: {}, variants: [{ name: 'Standard', availability: d.availability as any, stock_qty: null, is_default: true, active: true, attributes: {}, policy: toPolicy(draft) }] } as any }))
     },
-    onSuccess: () => { setName(''); setD({ ...blank(true), negotiable: false }); qc.invalidateQueries({ queryKey: ['products'] }); qc.invalidateQueries({ queryKey: ['onboarding'] }); toast(tr('Product added')) },
+    onSuccess: () => { setTried(false); setName(''); setD({ ...blank(true), negotiable: false }); qc.invalidateQueries({ queryKey: ['products'] }); qc.invalidateQueries({ queryKey: ['onboarding'] }); toast(tr('Product added')) },
     onError: (e) => toast((e as Error).message, 'error'),
   })
   const items = list.data?.items ?? []
@@ -150,12 +213,12 @@ function ProductsStep({ onDone, onBack }: { onDone: () => void; onBack: () => vo
         <ul className="mt-5 divide-y divide-line/60 rounded-2xl border border-line/70 bg-surface">
           {items.map((p) => <li key={p.id} className="flex items-center gap-3 px-4 py-3"><CheckCircle2 className="h-4 w-4 text-brand" /><span className="flex-1 font-semibold">{p.name}</span><span className="text-xs text-muted">{p.category ?? ''}</span></li>)}
         </ul>)}
-      <div className="mt-5 rounded-2xl border border-line/70 bg-surface2/50 p-4">
-        <div className="mb-3 text-sm font-bold">{items.length ? tr('Add another') : tr('Add your first product')}</div>
+      <div className="mt-5 rounded-2xl border border-line/70 bg-surface2/50 p-4" ref={card}>
+        <div className="mb-3 flex items-center justify-between gap-3"><span className="text-sm font-bold">{items.length ? tr('Add another') : tr('Add your first product')}</span></div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={tr('Product or service name')}><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('e.g. Banarasi Silk Saree')} /></Field>
-          <Field label={tr('Category')} hint={tr('Optional')}><CategoryField value={category} onChange={setCategory} options={categoriesOf(items)} placeholder={tr('e.g. Sarees')} /></Field>
-          <Field label={tr('Price (₹)')}><input className="input" inputMode="decimal" value={d.list_price} onChange={(e) => set({ list_price: e.target.value.replace(/[^0-9.]/g, '') })} placeholder="1999" /></Field>
+          <Field label={tr('Product or service name')} required error={tried ? nameErr : undefined}><input maxLength={120} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Product name')} /></Field>
+          <Field label={tr('Category')} hint={tr('Optional')}><CategoryField value={category} onChange={setCategory} options={categoriesOf(items)} placeholder={tr('Category')} /></Field>
+          <Field label={tr('Price (₹)')} required error={tried ? found.list_price : undefined}><MoneyInput value={d.list_price} onChange={(v) => set({ list_price: v })} placeholder={tr('Price in ₹')} /></Field>
           <Field label={tr('Availability')}><select className="select" value={d.availability} onChange={(e) => set({ availability: e.target.value })}><option value="in_stock">{tr('In stock')}</option><option value="limited">{tr('Limited')}</option><option value="made_to_order">{tr('Made to order')}</option><option value="out_of_stock">{tr('Out of stock')}</option></select></Field>
         </div>
         <div className="mt-3 flex items-center gap-3 rounded-xl bg-surface p-3">
@@ -163,9 +226,9 @@ function ProductsStep({ onDone, onBack }: { onDone: () => void; onBack: () => vo
           <div className="flex-1 text-sm"><b>{tr('Customers may bargain')}</b><div className="text-xs text-muted">{tr('The assistant comes down in small steps, never below your lowest price.')}</div></div>
         </div>
         {d.negotiable && (
-          <Field className="mt-3" label={tr('Lowest price you’ll accept (₹)')} hint={tr('Private')}><input className="input" inputMode="decimal" value={d.floor_price} onChange={(e) => set({ floor_price: e.target.value.replace(/[^0-9.]/g, '') })} placeholder="1600" />
+          <Field className="mt-3" label={tr('Lowest price you’ll accept (₹)')} hint={tr('Private')} required error={tried ? found.floor_price : undefined}><MoneyInput value={d.floor_price} onChange={(v) => set({ floor_price: v })} placeholder={tr('Lowest price in ₹')} />
             <p className="mt-1.5 text-xs text-muted">{tr('Your lowest price is stored separately and is never shown again, not even to you. The assistant can’t see it either; only the pricing engine can, and it never goes below it.')}</p></Field>)}
-        <button type="button" className="btn btn-outline mt-4" disabled={add.isPending} onClick={() => add.mutate()}>{add.isPending ? <Spinner /> : <Plus className="h-4 w-4" />} {tr('Add product')}</button>
+        <button type="button" className="btn btn-outline mt-4" disabled={add.isPending} onClick={press}>{add.isPending ? <Spinner /> : <Plus className="h-4 w-4" />} {tr('Add product')}</button>
       </div>
       <Nav back={onBack} next={onDone} nextDisabled={items.length === 0} />
       {items.length === 0 && <p className="mt-2 text-right text-xs text-muted">{tr('Add at least one product or service to continue.')}</p>}
@@ -224,10 +287,11 @@ function AssistantStep({ onDone, onBack }: { onDone: () => void; onBack: () => v
   const s = (biz.data?.sales_settings ?? {}) as Record<string, any>
   const [lang, setLang] = useState<'en' | 'hi' | 'hinglish'>('hinglish'); const [pro, setPro] = useState<'low' | 'medium' | 'high'>('medium')
   const [offers, setOffers] = useState(true); const [honorific, setHonorific] = useState('ji'); const [seeded, setSeeded] = useState(false)
-  useEffect(() => { if (biz.data && !seeded) { setLang(s.language_default ?? 'hinglish'); setPro(s.proactiveness ?? 'medium'); setOffers(s.may_mention_offers ?? true); setHonorific(s.honorific ?? 'ji'); setSeeded(true) } }, [biz.data])   // eslint-disable-line react-hooks/exhaustive-deps
+  const [disc, setDisc] = useState<'no' | 'little'>('no')
+  useEffect(() => { if (biz.data && !seeded) { setLang(s.language_default ?? 'hinglish'); setPro(s.proactiveness ?? 'medium'); setOffers(s.may_mention_offers ?? true); setHonorific(s.honorific ?? 'ji'); setDisc(s.discount_default ?? 'no'); setSeeded(true) } }, [biz.data])   // eslint-disable-line react-hooks/exhaustive-deps
   const save = useMutation({
     mutationFn: async () => {
-      await ok(api.PATCH('/api/v1/business', { body: { sales_settings: { language_default: lang, proactiveness: pro, may_mention_offers: offers, honorific: honorific.trim() || null } } }))
+      await ok(api.PATCH('/api/v1/business', { body: { sales_settings: { language_default: lang, proactiveness: pro, may_mention_offers: offers, honorific: honorific.trim() || null, discount_default: disc } } }))
       await ok(api.POST('/api/v1/onboarding/steps', { body: { step: 'assistant', action: 'done' } }))
       await qc.invalidateQueries({ queryKey: ['onboarding'] }); await qc.invalidateQueries({ queryKey: ['business'] })
     },
@@ -240,6 +304,9 @@ function AssistantStep({ onDone, onBack }: { onDone: () => void; onBack: () => v
       <div className="mt-6 space-y-5">
         <Field label={tr('Default language')} hint={tr('The assistant still follows the customer’s own language.')}>
           <Segmented value={lang} onChange={setLang} options={[{ value: 'hinglish', label: 'Hinglish' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]} />
+        </Field>
+        <Field label={tr('Can you usually give a discount?')} hint={tr('New products start with this answer. You can change it for any product.')}>
+          <Segmented value={disc} onChange={setDisc} options={[{ value: 'no', label: tr('No') }, { value: 'little', label: tr('Yes, a little') }]} />
         </Field>
         <Field label={tr('How proactive should it be?')}>
           <Segmented value={pro} onChange={setPro} options={[{ value: 'low', label: tr('Answer only') }, { value: 'medium', label: tr('Balanced') }, { value: 'high', label: tr('Go for the sale') }]} />
@@ -272,7 +339,7 @@ function LiveStep({ data, onBack, goto }: { data: Onb; onBack: () => void; goto:
       <ul className="mt-6 divide-y divide-line/60 rounded-2xl border border-line/70 bg-surface">
         {rows.map((s) => (
           <li key={s.key} className="flex items-center gap-3 px-4 py-3">
-            {s.done ? <CheckCircle2 className="h-5 w-5 text-brand" /> : <span className="grid h-5 w-5 place-items-center rounded-full border border-line text-[10px] text-muted">{s.skipped ? '–' : ''}</span>}
+            {s.done ? <CheckCircle2 className="h-5 w-5 text-brand" /> : <span className="grid h-5 w-5 place-items-center rounded-full border border-line text-[11px] text-muted">{s.skipped ? '–' : ''}</span>}
             <div className="flex-1"><div className="text-sm font-semibold">{tr(s.title)}</div><div className="text-xs text-muted">{s.done ? tr('Done') : s.skipped ? tr('Skipped. You can do it later.') : tr(s.required ? 'Needed' : 'Not done')}</div></div>
             {!s.done && <button className="btn btn-ghost btn-sm" onClick={() => goto(s.key)}>{tr('Do it now')}</button>}
           </li>))}
@@ -288,6 +355,9 @@ export default function Onboarding() {
   const q = useOnboarding()
   const [sp, setSp] = useSearchParams()
   const nav = useNavigate()
+  const { logout } = useAuth()
+  const [askOut, setAskOut] = useState(false)
+  const leave = async () => { await logout(); nav('/login', { replace: true }) }
   const data = q.data
   const firstOpen = useMemo(() => {
     if (!data) return 'business' as StepKey
@@ -295,17 +365,20 @@ export default function Onboarding() {
     return (data.steps.find((s) => !s.done && !s.skipped && s.key !== 'business')?.key ?? 'live') as StepKey
   }, [data])
   const asked = sp.get('step') as StepKey | null
-  const active: StepKey = !data ? 'business' : !data.has_business ? 'business' : asked && ORDER.includes(asked) && asked !== 'business' ? asked : firstOpen
+  const active: StepKey = !data ? 'business' : !data.has_business ? 'business' : asked && ORDER.includes(asked) ? asked : firstOpen
   const idx = ORDER.indexOf(active)
   const go = (k: StepKey) => setSp({ step: k }, { replace: false })
   const next = () => go(ORDER[Math.min(ORDER.length - 1, idx + 1)])
-  const back = () => go(ORDER[Math.max(1, idx - 1)])
+  const back = () => go(ORDER[Math.max(0, idx - 1)])
   const stepState = (k: StepKey) => data?.steps.find((s) => s.key === k)
   useEffect(() => { if (data?.complete && !sp.get('step')) nav('/home', { replace: true }) }, [data?.complete])   // eslint-disable-line react-hooks/exhaustive-deps
+  // Pin the step in the address. Without it the wizard followed the data: the first product added, or a number connected, marked the step done and the page moved on by itself.
+  // The person moves on only by pressing Next (or Continue, or Skip).
+  useEffect(() => { if (data?.has_business && !data.complete && !sp.get('step')) setSp({ step: firstOpen }, { replace: true }) }, [data?.has_business, data?.complete, firstOpen, sp])   // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="min-h-dvh bg-bg">
-      <header className="mx-auto flex max-w-[1040px] items-center justify-between px-5 py-5"><Logo /><span className="text-sm text-muted">{data?.business?.name ?? ''}</span></header>
+      <header className="mx-auto flex max-w-[1040px] items-center justify-between gap-3 px-5 py-5"><Logo /><div className="flex min-w-0 items-center gap-3"><span className="hidden truncate text-sm text-muted sm:inline">{data?.business?.name ?? ''}</span><button type="button" className="btn btn-outline btn-sm shrink-0" onClick={() => setAskOut(true)}><LogOut className="h-4 w-4" />{tr('Sign out')}</button></div></header>
       <div className="mx-auto grid max-w-[1040px] gap-8 px-5 pb-16 lg:grid-cols-[240px_1fr]">
         <nav aria-label={tr('Setup steps')} className="lg:sticky lg:top-6 lg:self-start">
           <ol className="flex gap-2 overflow-x-auto pb-1 lg:flex-col lg:gap-1 lg:overflow-visible">
@@ -314,7 +387,7 @@ export default function Onboarding() {
               const locked = !data?.has_business && k !== 'business'
               return (
                 <li key={k}>
-                  <button type="button" disabled={locked} onClick={() => k !== 'business' && go(k)} aria-current={here ? 'step' : undefined}
+                  <button type="button" disabled={locked} onClick={() => go(k)} aria-current={here ? 'step' : undefined}
                     className={cx('flex w-full items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition', here ? 'bg-brand-soft text-brand-ink' : 'text-muted hover:bg-surface2', locked && 'opacity-50')}>
                     <span className={cx('grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold', done ? 'bg-brand text-white' : here ? 'bg-brand-ink text-white' : 'bg-surface2')}>{done ? <Check className="h-3.5 w-3.5" /> : i + 1}</span>
                     {tr(SHORT[k])}{st?.skipped && !done && <X className="h-3 w-3 opacity-50" />}
@@ -324,15 +397,17 @@ export default function Onboarding() {
           </ol>
         </nav>
         <main className="card min-w-0 p-5 sm:p-8">
-          {q.isLoading && <div className="grid place-items-center py-16"><Spinner className="h-6 w-6" /></div>}
-          {data && active === 'business' && <BusinessStep />}
-          {data && active === 'details' && <DetailsStep onDone={next} />}
+          {q.isLoading && <FormSkeleton fields={5} />}
+          {data && !data.has_business && active === 'business' && <BusinessStep onLeave={() => setAskOut(true)} />}
+          {data && data.has_business && active === 'business' && <BusinessEdit onNext={next} />}
+          {data && active === 'details' && <DetailsStep onDone={next} onBack={back} />}
           {data && active === 'products' && <ProductsStep onDone={next} onBack={() => go('details')} />}
           {data && active === 'whatsapp' && <WhatsAppStep onDone={next} onBack={back} />}
           {data && active === 'assistant' && <AssistantStep onDone={next} onBack={back} />}
           {data && active === 'live' && <LiveStep data={data} onBack={back} goto={go} />}
         </main>
       </div>
+      <SignOutConfirm open={askOut} onClose={() => setAskOut(false)} onConfirm={leave} />
     </div>
   )
 }

@@ -8,6 +8,8 @@ import { Avatar, Badge, Confirm, EmptyState, ErrorNote, Modal, Segmented, Skelet
 import { ago, inr } from '@/lib/format'
 import { HANDOFF_LABEL, HANDOFF_TONE } from '@/lib/stages'
 import { tr } from '@/i18n/tr'
+import { CardListSkeleton } from '@/ui/skeletons'
+import { clearDraftGroup, useDraft } from '@/lib/drafts'
 
 type Tab = 'handoffs' | 'deals' | 'gaps'
 
@@ -20,7 +22,7 @@ function Handoffs() {
   const toast = useToast(); const refresh = useRefresh()
   const q = useQuery({ queryKey: ['handoffs', 'open', 'all'], queryFn: () => ok(api.GET('/api/v1/handoffs', { params: { query: { status: 'open', limit: 100 } } })) })
   const resolve = useMutation({ mutationFn: (id: string) => ok(api.POST('/api/v1/handoffs/{handoff_id}/resolve', { params: { path: { handoff_id: id } } })), onSuccess: () => { refresh(); toast(tr('Marked as handled')) }, onError: (e) => toast((e as Error).message, 'error') })
-  if (q.isLoading) return <Skeleton className="h-40 rounded-2xl" />
+  if (q.isLoading) return <CardListSkeleton count={3} />
   if (q.error) return <ErrorNote error={q.error} retry={() => q.refetch()} />
   if (!q.data?.length) return <div className="card"><EmptyState icon={<Hand className="h-6 w-6" />} title={tr('No customers are waiting for you')} body={tr('When a customer asks for you, complains, or needs a price only you can give, they’ll show up here.')} /></div>
   return (
@@ -51,7 +53,7 @@ function Deals() {
     mutationFn: (v: { id: string; status: 'won' | 'lost' }) => ok(api.POST('/api/v1/deals/{deal_id}/close', { params: { path: { deal_id: v.id } }, body: { status: v.status } })),
     onSuccess: (_d, v) => { refresh(); setLost(null); toast(v.status === 'won' ? tr('Order confirmed') : tr('Marked as lost')) }, onError: (e) => toast((e as Error).message, 'error'),
   })
-  if (q.isLoading) return <Skeleton className="h-40 rounded-2xl" />
+  if (q.isLoading) return <CardListSkeleton count={3} />
   if (q.error) return <ErrorNote error={q.error} retry={() => q.refetch()} />
   if (!q.data?.length) return <div className="card"><EmptyState icon={<ShoppingBag className="h-6 w-6" />} title={tr('No orders or visits to confirm')} body={tr('When a customer agrees to buy or book a visit, the AI records it here for you to confirm.')} /></div>
   return (
@@ -90,14 +92,14 @@ function Deals() {
 function Gaps() {
   const toast = useToast(); const refresh = useRefresh()
   const [target, setTarget] = useState<Schemas['GapOut'] | null>(null)
-  const [answer, setAnswer] = useState('')
+  const [answer, setAnswer] = useDraft(target ? `inbox.answer.${target.id}` : null, '')
   const q = useQuery({ queryKey: ['gaps', 'open', 'all'], queryFn: () => ok(api.GET('/api/v1/knowledge-gaps', { params: { query: { status: 'open' } } })) })
   const send = useMutation({
     mutationFn: (v: { id: string; answer: string }) => ok(api.POST('/api/v1/knowledge-gaps/{gap_id}/answer', { params: { path: { gap_id: v.id } }, body: { answer: v.answer, confirm: true } })),
-    onSuccess: () => { refresh(); setTarget(null); setAnswer(''); toast(tr('Saved. The AI will use this from now on.')) }, onError: (e) => toast((e as Error).message, 'error'),
+    onSuccess: () => { refresh(); if (target) clearDraftGroup(`inbox.answer.${target.id}`); setTarget(null); toast(tr('Saved. The AI will use this from now on.')) }, onError: (e) => toast((e as Error).message, 'error'),
   })
   const dismiss = useMutation({ mutationFn: (id: string) => ok(api.POST('/api/v1/knowledge-gaps/{gap_id}/dismiss', { params: { path: { gap_id: id } } })), onSuccess: () => { refresh(); toast(tr('Dismissed')) } })
-  if (q.isLoading) return <Skeleton className="h-40 rounded-2xl" />
+  if (q.isLoading) return <CardListSkeleton count={3} />
   if (q.error) return <ErrorNote error={q.error} retry={() => q.refetch()} />
   if (!q.data?.length) return <div className="card"><EmptyState icon={<CircleHelp className="h-6 w-6" />} title={tr('No unanswered questions')} body={tr('Questions the AI couldn’t answer from your shop details land here. Answer once and it knows forever.')} /></div>
   return (
@@ -106,14 +108,14 @@ function Gaps() {
         <div key={g.id} className="card card-pad flex flex-wrap items-center gap-4">
           <span className="grid h-11 w-11 place-items-center rounded-xl bg-info-soft text-info"><CircleHelp className="h-5 w-5" /></span>
           <div className="min-w-0 flex-1"><p className="font-semibold">“{g.question}”</p><p className="text-xs text-muted">{tr('Asked')} {ago(g.created_at)}</p></div>
-          <div className="flex gap-2"><button className="btn btn-primary btn-sm" onClick={() => { setTarget(g); setAnswer('') }}>{tr('Answer')}</button><button className="btn btn-ghost btn-sm" onClick={() => dismiss.mutate(g.id)}>{tr('Dismiss')}</button></div>
+          <div className="flex gap-2"><button className="btn btn-primary btn-sm" onClick={() => { setTarget(g) }}>{tr('Answer')}</button><button className="btn btn-ghost btn-sm" onClick={() => dismiss.mutate(g.id)}>{tr('Dismiss')}</button></div>
         </div>
       ))}
       <Modal open={!!target} onClose={() => setTarget(null)} title={tr('Teach the assistant')}
         footer={<><button className="btn btn-ghost" onClick={() => setTarget(null)}>{tr('Cancel')}</button><button className="btn btn-primary" disabled={!answer.trim() || send.isPending} onClick={() => target && send.mutate({ id: target.id, answer: answer.trim() })}>{send.isPending ? <Spinner /> : <ClipboardCheck className="h-4 w-4" />} {tr('Save as a shop fact')}</button></>}>
         <p className="rounded-xl bg-surface2 px-3 py-2 text-sm font-medium">“{target?.question}”</p>
-        <label className="mt-4 block text-sm font-semibold">{tr('Your answer')}</label>
-        <textarea className="textarea mt-1.5 min-h-[110px]" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={tr('e.g. Yes, we do free alterations within 7 days of purchase.')} autoFocus />
+        <label className="mt-4 block text-sm font-semibold">{tr('Your answer')}<span aria-hidden="true" className="ml-0.5 font-bold text-danger"> *</span></label>
+        <textarea aria-required maxLength={1000} className="textarea mt-1.5 min-h-[110px]" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={tr('Your answer')} autoFocus />
         <p className="mt-2 text-xs text-muted">{tr('This becomes a fact the assistant may tell any customer. Don’t include prices you want to keep private.')}</p>
       </Modal>
     </div>

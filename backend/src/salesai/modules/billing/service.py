@@ -12,9 +12,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from salesai.alerts import raise_alert
 from salesai.db import Database, jsonb, required
+from salesai.events.outbox import emit
 from salesai.modules.billing.payments import PaymentProvider
 from salesai.modules.billing.plans import GRACE_DAYS, PLANS, TRIAL_DAYS, TRIAL_PLAN, Plan, gst_for
+from salesai.modules.mail import enqueue
 
 INVOICE_DUE_DAYS = 3
 
@@ -91,7 +94,6 @@ class BillingService:
             start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
             end = now + timedelta(seconds=1)
         use = await self.usage(business_id, start or now, end or now)
-        extra = max(0, use["conversations"] - plan.included_conversations) if plan.included_conversations is not None else 0
         trial_days_left = max(0, (sub["trial_ends_at"] - now).days + (1 if (sub["trial_ends_at"] - now).seconds else 0)) if sub["status"] == "trialing" and sub["trial_ends_at"] else None
         state = sub["status"]
         if state == "canceled":
@@ -101,7 +103,7 @@ class BillingService:
             "trial_ends_at": sub["trial_ends_at"], "trial_days_left": trial_days_left,
             "current_period_start": sub["current_period_start"], "current_period_end": sub["current_period_end"],
             "cancel_at_period_end": sub["cancel_at_period_end"], "pending_plan": sub["pending_plan"], "pending_interval": sub["pending_interval"],
-            "usage": {**use, "included_conversations": plan.included_conversations, "extra_conversations": extra, "overage_estimate_paise": extra * plan.overage_paise,
+            "usage": {**use, "included_conversations": plan.included_conversations,
                       "period_start": start, "period_end": end},
             "limits": {"numbers": plan.max_numbers, "products": plan.max_products, "team": plan.max_team},
             "open_invoice": dict(open_inv) if open_inv else None,
@@ -178,7 +180,7 @@ class BillingService:
             if inv is None:
                 raise BillingError("not_found", "Invoice not found.", 404)
             if inv["status"] == "paid":
-                return {**self._inv(inv), "payment": {"status": "succeeded", "mode": self.provider.mode, "instructions": None}}
+                return {**self._inv(inv), "payment": {"status": "succeeded", "mode": self.provider.mode, "instructions": None, "checkout_url": None}}
             if inv["status"] != "open":
                 raise BillingError("invoice_closed", "This invoice can no longer be paid.")
             biz = required(await (await c.execute("SELECT id, name FROM businesses WHERE id=%s", (business_id,))).fetchone(), "business")
@@ -187,7 +189,35 @@ class BillingService:
                             (business_id, invoice_id, self.provider.name, res.provider_ref, inv["total_paise"], res.status))
             if res.status == "succeeded":
                 inv = await self._settle(c, inv)
-        return {**self._inv(inv), "payment": {"status": res.status, "mode": res.mode, "instructions": res.instructions}}
+            elif res.status not in ("pending", "succeeded"):             # a real gateway can refuse a charge; "pending" is a bank transfer awaiting money
+                await enqueue(c, business_id, "payment_failed", {"number": inv["number"], "total_paise": inv["total_paise"]},
+                              f"payment_failed:{invoice_id}:{res.provider_ref}")
+        return {**self._inv(inv), "payment": {"status": res.status, "mode": res.mode, "instructions": res.instructions, "checkout_url": res.checkout_url}}
+
+    # ------------------------------------------------------------------ the stand-in payment page (PAYMENT_PROVIDER=mock)
+    async def mock_checkout(self, ref: str) -> dict[str, Any] | None:
+        """What the stand-in page shows for one payment attempt; None when this is not the mock gateway or the reference is unknown."""
+        if self.provider.name != "mock":
+            return None
+        async with self.db.system_tx() as c:
+            return await (await c.execute(
+                """SELECT i.id, i.number, i.status, i.total_paise, i.currency, b.name AS business_name, p.status AS payment_status
+                   FROM payments p JOIN invoices i ON i.id=p.invoice_id JOIN businesses b ON b.id=i.business_id
+                   WHERE p.provider='mock' AND p.provider_ref=%s""", (ref,))).fetchone()
+
+    async def mock_mark_paid(self, ref: str) -> bool:
+        """The stand-in for the gateway's callback: the payment attempt succeeded, so the invoice is paid and the plan starts. Idempotent."""
+        if self.provider.name != "mock":
+            return False
+        async with self.db.system_tx() as c:
+            pay = await (await c.execute("SELECT id, invoice_id, status FROM payments WHERE provider='mock' AND provider_ref=%s FOR UPDATE", (ref,))).fetchone()
+            if pay is None:
+                return False
+            inv = await (await c.execute("SELECT * FROM invoices WHERE id=%s FOR UPDATE", (pay["invoice_id"],))).fetchone()
+            if inv is not None and inv["status"] == "open" and pay["status"] == "pending":
+                await c.execute("UPDATE payments SET status='succeeded' WHERE id=%s", (pay["id"],))
+                await self._settle(c, inv)
+            return True
 
     async def settle_manually(self, invoice_id: uuid.UUID, reference: str | None = None) -> dict[str, Any]:
         """Platform team confirms money arrived (bank transfer / UPI) for an open invoice."""
@@ -207,6 +237,9 @@ class BillingService:
     async def _settle(self, c: Any, inv: dict[str, Any]) -> dict[str, Any]:
         now = self.now()
         inv = required(await (await c.execute("UPDATE invoices SET status='paid', paid_at=%s WHERE id=%s RETURNING *", (now, inv["id"]))).fetchone(), "invoice")
+        await enqueue(c, inv["business_id"], "payment_confirmed",       # in this same transaction: the mail can neither be lost nor hold the payment up (ADR 0054)
+                      {"number": inv["number"], "total_paise": inv["total_paise"], "plan": inv["plan"], "period_start": inv["period_start"],
+                       "period_end": inv["period_end"], "paid_at": now}, f"payment_confirmed:{inv['id']}")
         sub = await self._sub(c, inv["business_id"])
         # the invoice that buys the newest period decides the subscription state
         if sub["current_period_end"] is None or inv["period_end"] >= sub["current_period_end"]:
@@ -231,7 +264,7 @@ class BillingService:
         if b and b["ai_enabled"]:
             ob["billing_paused"] = True
             await c.execute("UPDATE businesses SET ai_enabled=false, onboarding=%s WHERE id=%s", (jsonb(ob), business_id))
-        await c.execute("INSERT INTO operator_alerts (business_id, severity, kind, message) VALUES (%s,'info','subscription_lapsed',%s)", (business_id, f"Subscription lapsed: {why}"))
+        await raise_alert(c, "low", "subscription_lapsed", f"Subscription lapsed: {why}", business_id=business_id)
 
     # ------------------------------------------------------------------ cancel / resume
     async def cancel(self, business_id: uuid.UUID) -> dict[str, Any]:
@@ -284,8 +317,14 @@ class BillingService:
     # ------------------------------------------------------------------ the periodic cycle (scheduler)
     async def run_cycle(self) -> dict[str, int]:
         now = self.now()
-        done = {"trial_ended": 0, "renewed": 0, "ended": 0, "past_due": 0, "lapsed": 0}
+        done = {"trial_ended": 0, "renewed": 0, "ended": 0, "past_due": 0, "lapsed": 0, "usage_notices": 0}
         async with self.db.system_tx() as c:
+            for r in await (await c.execute(            # a heads-up three days before the free trial ends; one mail per trial (the key carries the end date)
+                    "SELECT business_id, trial_ends_at FROM subscriptions WHERE status='trialing' AND trial_ends_at > %s AND trial_ends_at <= %s",
+                    (now, now + timedelta(days=3)))).fetchall():
+                left = max(0, (r["trial_ends_at"] - now).days)
+                await enqueue(c, r["business_id"], "trial_ending", {"days_left": left, "ends_on": r["trial_ends_at"]},
+                              f"trial_ending:{r['business_id']}:{r['trial_ends_at']:%Y-%m-%d}")
             for r in await (await c.execute("SELECT business_id FROM subscriptions WHERE status='trialing' AND trial_ends_at <= %s FOR UPDATE", (now,))).fetchall():
                 await c.execute("UPDATE subscriptions SET status='canceled' WHERE business_id=%s", (r["business_id"],))
                 await self._lapse(c, r["business_id"], "free trial ended")
@@ -302,8 +341,8 @@ class BillingService:
             for inv in await (await c.execute("SELECT i.*, s.status AS sub_status FROM invoices i JOIN subscriptions s ON s.business_id=i.business_id WHERE i.status='open' AND i.due_at <= %s", (now,))).fetchall():
                 if inv["sub_status"] == "active":
                     await c.execute("UPDATE subscriptions SET status='past_due' WHERE business_id=%s", (inv["business_id"],))
-                    await c.execute("INSERT INTO operator_alerts (business_id, severity, kind, message) VALUES (%s,'warning','payment_overdue',%s)",
-                                    (inv["business_id"], f"Invoice {inv['number']} is overdue"))
+                    await raise_alert(c, "medium", "payment_overdue", f"Invoice {inv['number']} is overdue", business_id=inv["business_id"],
+                                      dedup_key=str(inv["number"]))
                     done["past_due"] += 1
                 if inv["due_at"] + timedelta(days=GRACE_DAYS) <= now:
                     sub = await self._sub(c, inv["business_id"])
@@ -311,7 +350,46 @@ class BillingService:
                     if not (b and (b["onboarding"] or {}).get("billing_paused")):
                         await self._lapse(c, inv["business_id"], f"invoice {inv['number']} unpaid")
                         done["lapsed"] += 1
+        done["usage_notices"] = await self._usage_notices(now)
         return done
+
+    # ADR 0032: tell the owner once at 80% and once at 100% of the plan's conversation count. Nothing stops the assistant: a cap is a prompt to upgrade.
+    NOTICE_AT = (80, 100)
+
+    async def _usage_notices(self, now: datetime) -> int:
+        sent = 0
+        async with self.db.system_tx() as c:
+            subs = await (await c.execute(
+                """SELECT s.business_id, s.plan, s.status, s.created_at, s.current_period_start FROM subscriptions s
+                   WHERE s.status IN ('trialing','active','past_due')
+                     AND NOT EXISTS (SELECT 1 FROM usage_notices n WHERE n.business_id = s.business_id AND n.threshold = 100
+                                       AND n.period_start = COALESCE(CASE WHEN s.status = 'trialing' THEN s.created_at ELSE s.current_period_start END, s.created_at))""")).fetchall()
+        for sub in subs:
+            plan = PLANS.get(sub["plan"])
+            cap = plan.included_conversations if plan else None
+            if not cap:
+                continue
+            start = sub["created_at"] if sub["status"] == "trialing" else (sub["current_period_start"] or sub["created_at"])
+            async with self.db.tenant(sub["business_id"]) as t:
+                used = (await (await t.execute(
+                    "SELECT count(DISTINCT conversation_id) AS n FROM turns WHERE created_at >= %s AND created_at < %s AND status IN ('planned','sent')",
+                    (start, now + timedelta(seconds=1)))).fetchone())["n"]
+            crossed = [pct for pct in self.NOTICE_AT if used * 100 >= cap * pct]
+            if not crossed:
+                continue
+            async with self.db.system_tx() as c:
+                fresh = []
+                for pct in crossed:
+                    row = await (await c.execute(
+                        """INSERT INTO usage_notices (business_id, period_start, threshold, used, cap) VALUES (%s,%s,%s,%s,%s)
+                           ON CONFLICT DO NOTHING RETURNING 1""", (sub["business_id"], start, pct, used, cap))).fetchone()
+                    if row:
+                        fresh.append(pct)
+                if fresh:                    # one message for the highest threshold newly crossed: a shop that jumps past the cap is not told twice
+                    await emit(c, "owner.notification_requested", {"purpose": "usage_warning", "data": {"used": used, "cap": cap, "threshold": max(fresh)}},
+                               business_id=sub["business_id"], ordering_key=f"biz:{sub['business_id']}")
+                    sent += 1
+        return sent
 
     async def _renew(self, c: Any, sub: dict[str, Any], now: datetime) -> None:
         bid = sub["business_id"]
@@ -320,16 +398,8 @@ class BillingService:
         plan = PLANS[plan_code]
         start = sub["current_period_end"]
         end = period_end(start, interval)
-        old = PLANS[sub["plan"]]
+        # ADR 0032: a package is a cap on conversations, never a per-conversation charge; a renewal bills the plan and nothing else
         lines = [{"description": f"{plan.name} plan, {'yearly' if interval == 'year' else 'monthly'}", "quantity": 1, "unit_paise": price_for(plan, interval), "amount_paise": price_for(plan, interval)}]
-        if old.included_conversations is not None:
-            used = (await (await c.execute(
-                "SELECT count(DISTINCT conversation_id) AS n FROM turns WHERE business_id=%s AND created_at >= %s AND created_at < %s AND status IN ('planned','sent')",
-                (bid, sub["current_period_start"], sub["current_period_end"]))).fetchone())["n"]
-            extra = max(0, used - old.included_conversations)
-            if extra and old.overage_paise:
-                lines.append({"description": f"{extra} extra AI conversations beyond {old.included_conversations} included", "quantity": extra,
-                              "unit_paise": old.overage_paise, "amount_paise": extra * old.overage_paise})
         dup = await (await c.execute("SELECT 1 FROM invoices WHERE business_id=%s AND period_start=%s AND status <> 'void'", (bid, start))).fetchone()
         if not dup:
             await self._create_invoice(c, bid, plan_code, interval, start, end, lines)

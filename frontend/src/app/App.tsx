@@ -1,13 +1,15 @@
 import { lazy, Suspense, useEffect } from 'react'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { I18nProvider } from '@/i18n'
 import { AuthProvider, useAuth } from '@/auth/AuthProvider'
-import { ToastProvider, Spinner } from '@/ui'
+import { ToastProvider } from '@/ui'
 import { appBase, currentSlug, shopUrl } from '@/lib/slug'
 import { api, ok } from '@/api/client'
 import { useQuery } from '@tanstack/react-query'
 import Shell from './Shell'
+import ChatsLayout from './ChatsLayout'
+import { LoginSkeleton, ShellSkeleton } from '@/ui/skeletons'
 
 const Login = lazy(() => import('@/auth/LoginPage'))
 const Home = lazy(() => import('@/features/dashboard/Home'))
@@ -19,7 +21,6 @@ const Inbox = lazy(() => import('@/features/inbox/Inbox'))
 const Customers = lazy(() => import('@/features/customers/Customers'))
 const Settings = lazy(() => import('@/features/settings/Settings'))
 const Playground = lazy(() => import('@/features/playground/Playground'))
-const Operator = lazy(() => import('@/features/operator/Operator'))
 const Onboarding = lazy(() => import('@/features/onboarding/Onboarding'))
 const Billing = lazy(() => import('@/features/billing/Billing'))
 const Analytics = lazy(() => import('@/features/analytics/Analytics'))
@@ -27,9 +28,14 @@ const Reports = lazy(() => import('@/features/analytics/Reports'))
 
 const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, retry: 1, refetchOnWindowFocus: true } } })
 
-const Fallback = () => <div className="grid min-h-[50dvh] place-items-center text-muted"><Spinner className="h-6 w-6" /></div>
-
-const Splash = () => <div className="grid min-h-dvh place-items-center text-muted"><Spinner className="h-6 w-6" /></div>
+/** Shown while we find out who is signed in. The real frame is drawn at once; only the page area waits. */
+const Splash = () => {
+  const p = useLocation().pathname
+  if (p.startsWith('/login')) return <LoginSkeleton />
+  if (p.startsWith('/onboarding')) return <ShellSkeleton />
+  return <Shell booting />
+}
+const Fallback = Splash
 
 /** Moves the browser to the address of the signed-in shop (a full navigation, because the router's basename is fixed per page load). */
 function GoToShop({ slug, rest }: { slug: string; rest?: string }) {
@@ -75,14 +81,12 @@ function WizardGate() {
   if (status === 'loading') return <Splash />
   if (status === 'anon') return <Navigate to="/login" replace />
   if (role === 'owner' && me?.business?.slug && !slug) return <GoToShop slug={me.business.slug} rest="/onboarding" />
-  if (role === 'operator') return <Navigate to="/operator" replace />
   return <Onboarding />
 }
 
 function Index() {
   const { role } = useAuth()
   const ob = useQuery({ queryKey: ['onboarding'], enabled: role === 'owner', queryFn: () => ok(api.GET('/api/v1/onboarding')) })
-  if (role === 'operator') return <Navigate to="/operator" replace />
   if (role === 'owner' && ob.isLoading) return <Splash />
   if (role === 'owner' && ob.data && !ob.data.complete) return <Navigate to="/onboarding" replace />
   return <Navigate to="/home" replace />
@@ -103,9 +107,11 @@ export default function App() {
                   <Route element={<Gate />}>
                     <Route index element={<Index />} />
                     <Route path="home" element={<Home />} />
-                    <Route path="chats" element={<Chats />} />
-                    <Route path="chats/:id" element={<Chats />} />
-                    <Route path="pipeline" element={<Pipeline />} />
+                    <Route element={<ChatsLayout />}>
+                      <Route path="chats" element={<Chats />} />
+                      <Route path="chats/:id" element={<Chats />} />
+                      <Route path="pipeline" element={<Pipeline />} />
+                    </Route>
                     <Route path="products" element={<Products />} />
                     <Route path="catalog" element={<Navigate to="/products" replace />} />
                     <Route path="offers" element={<Offers />} />
@@ -118,7 +124,6 @@ export default function App() {
                     <Route path="reports" element={<Reports />} />
                     <Route path="try" element={<Playground />} />
                     <Route path="playground" element={<Navigate to="/try" replace />} />
-                    <Route path="operator/*" element={<Operator />} />
                   </Route>
                   <Route path="*" element={<Navigate to="/" replace />} />
                 </Routes>

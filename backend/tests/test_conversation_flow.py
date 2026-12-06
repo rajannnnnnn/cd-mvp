@@ -106,20 +106,23 @@ async def test_new_message_after_planning_discards_the_stale_reply(world):
     """INV-7: the first reply was planned and scheduled; a new customer message arrives before it is sent."""
     shop, _ = await shop_with_catalog(world)
     await configure_fast(world, shop, timing={"read_delay": {"mu": 7.0, "sigma": 0.01, "min_ms": 900, "max_ms": 1000},
+                                              "typing_ms_per_char": {"mu": 3.9, "sigma": 0.01, "min_ms": 40, "max_ms": 60},   # the first send stays seconds away (the model's time counts as typing time)
                                               "max_total_delay_ms": 5000})
     phone = "+919700000006"
     await world.customer_says(shop, phone, "silk saree price?")
     for _ in range(40):                                            # run until the turn is committed (sends are ~1s away)
-        await world.drain_for(0.1, ["inbound.events", "conversation.turns"])
+        await world.drain_for(0.1, ["inbound.events", "conversation.events", "conversation.turns"])
         if await world.q(shop, "SELECT 1 FROM turns"):
             break
     assert await sim_texts(world, shop, phone) == []
     await world.customer_says(shop, phone, "actually do you open on sunday?")
     texts = await settle(world, shop, phone, timeout=10)
     joined = " ".join(texts)
-    assert "₹" not in joined                                      # the answer to the OLD question was never sent
     cancelled = await world.q(shop, "SELECT 1 FROM messages WHERE direction='out' AND status='cancelled'")
-    assert cancelled
+    assert cancelled                                              # the reply planned for the first message alone was never sent...
+    sent_turns = {r["turn_id"] for r in await world.q(shop, "SELECT turn_id FROM messages WHERE direction='out' AND status IN ('sent','delivered','read')")}
+    assert len(sent_turns) == 1                                   # ...everything that was sent came from ONE turn, the one that saw both messages
+    assert "₹" in joined                                          # and that turn did not drop the first question: it is answered together with the new one (ADR 0057)
 
 
 async def test_ai_reply_is_never_sent_after_the_24h_window_closes(world):
@@ -127,11 +130,12 @@ async def test_ai_reply_is_never_sent_after_the_24h_window_closes(world):
     end, is not sent; it becomes a handoff plus an operator alert instead of silence (INV-12)."""
     shop, _ = await shop_with_catalog(world)
     await configure_fast(world, shop, timing={"read_delay": {"mu": 7.0, "sigma": 0.01, "min_ms": 900, "max_ms": 1000},
+                                              "typing_ms_per_char": {"mu": 3.9, "sigma": 0.01, "min_ms": 40, "max_ms": 60},   # the first send stays seconds away (the model's time counts as typing time)
                                               "max_total_delay_ms": 5000})
     phone = "+919700000031"
     await world.customer_says(shop, phone, "silk saree price?")
     for _ in range(40):
-        await world.drain_for(0.1, ["inbound.events", "conversation.turns"])
+        await world.drain_for(0.1, ["inbound.events", "conversation.events", "conversation.turns"])
         if await world.q(shop, "SELECT 1 FROM turns"):
             break
     assert await world.q(shop, "SELECT 1 FROM messages WHERE direction='out' AND status='queued'")      # planned, not yet sent
@@ -153,7 +157,7 @@ async def test_owner_manual_reply_pauses_the_ai(world):
     await settle(world, shop, phone)
     n0 = len(await sim_texts(world, shop, phone))
     await world.owner_replies_from_app(shop, phone, "Hi, owner here — one moment")
-    await world.drain(["inbound.events"])
+    await world.drain(["inbound.events", "conversation.events"])
     await world.customer_says(shop, phone, "silk saree price?")
     await world.drain_for(1.5)
     assert len(await sim_texts(world, shop, phone)) == n0           # INV-10: paused, recorded but not answered

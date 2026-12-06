@@ -28,14 +28,9 @@ def hdr(tokens: dict) -> dict:
     return {"Authorization": f"Bearer {tokens['access_token']}"}
 
 
-async def set_ai(client, tokens: dict, phone: str, enabled: bool, code: str | None = None):
-    """Switch the assistant the way the app does: ask for a code on your own number, then send it with the change."""
-    r = await client.post(f"{V1}/business/ai/code", headers=hdr(tokens))
-    assert r.status_code == 200, r.text
-    if code is None:
-        inbox = (await client.get(f"{V1}/sim/inbox", params={"phone": phone})).json()
-        code = re.search(r"\b(\d{6})\b", [m for m in inbox if m["template_name"] == "otp_login"][-1]["body"]).group(1)
-    return await client.post(f"{V1}/business/ai", headers=hdr(tokens), json={"enabled": enabled, "code": code})
+async def set_ai(client, op: dict, business_id, enabled: bool):
+    """Switch the assistant the only way there is: the platform team's operator console (the shop owner has no switch)."""
+    return await client.patch(f"{V1}/operator/businesses/{business_id}", headers=hdr(op), json={"ai_enabled": enabled})
 
 
 async def owner(world, client, name="Sharma Sarees", **kw):
@@ -151,7 +146,7 @@ async def test_staff_can_work_conversations_but_not_pricing_or_team(world, clien
     assert (await client.post(f"{V1}/team", headers=hdr(staff), json={"phone": "+919876500002", "name": "x"})).status_code == 403
     assert (await client.patch(f"{V1}/business", headers=hdr(staff), json={"name": "x"})).status_code == 403
     assert (await client.patch(f"{V1}/variants/{prod['variants'][0]['id']}", headers=hdr(staff), json={"stock_qty": 1})).status_code == 204   # stock updates are staff work
-    assert (await set_ai(client, staff, "+919876500001", False)).status_code == 200
+    assert (await client.post(f"{V1}/business/ai", headers=hdr(staff), json={"enabled": False, "code": "123456"})).status_code in (404, 405)   # nobody in the shop has an AI switch
 
 
 async def test_team_rules(world, client):
@@ -252,7 +247,7 @@ async def test_filters_pagination_and_search(world, client):
     shop, tok = await owner(world, client)
     for i in range(5):
         await world.customer_says(shop, f"+91981110{i:04d}", f"hello {i}", name=f"Cust{i}")
-    await world.drain(["inbound.events"])
+    await world.drain(["inbound.events", "conversation.events"])
     page1 = (await client.get(f"{V1}/conversations", headers=hdr(tok), params={"limit": 2})).json()
     assert len(page1["items"]) == 2 and page1["next_cursor"]
     page2 = (await client.get(f"{V1}/conversations", headers=hdr(tok), params={"limit": 2, "cursor": page1["next_cursor"]})).json()
@@ -311,7 +306,9 @@ async def test_metrics_overview(world, client):
 
 async def test_pause_and_resume_whole_business(world, client):
     shop, tok = await owner(world, client)
-    assert (await set_ai(client, tok, shop.owner_phone, False)).json()["ai_enabled"] is False
+    op = await operator_token(world, client)
+    assert (await set_ai(client, op, shop.business_id, False)).status_code == 204
+    assert (await client.get(f"{V1}/business", headers=hdr(tok))).json()["ai_enabled"] is False
     await world.customer_says(shop, "+919811100006", "hi")
     await world.drain_for(1.0)
     assert not [m for m in await world.sim_thread("+919811100006", shop.business_phone) if m["direction"] == "to_user"]
@@ -346,16 +343,16 @@ async def test_simulator_only_touches_your_own_numbers_and_can_be_disabled(world
 
 # ------------------------------------------------------------------ operator
 async def operator_token(world, client):
-    async with world.rt.db.system_tx() as c:
-        phone = f"+9193{uuid.uuid4().int % 10**8:08d}"
-        await c.execute("INSERT INTO accounts (phone, name, platform_role) VALUES (%s,'Ops','operator')", (phone,))
-    return await login(client, phone)
+    """A platform operator signed in to the admin console the real way: a WhatsApp code, then an authenticator code."""
+    from tests.admin_helpers import admin_login, make_admin
+    phone, secret = await make_admin(world)
+    return await admin_login(client, world.rt, phone, secret)
 
 
 async def test_operator_console_onboarding_support_and_guards(world, client):
     op = await operator_token(world, client)
     shop, tok = await owner(world, client)
-    assert (await client.get(f"{V1}/operator/businesses", headers=hdr(tok))).status_code == 403          # owners are not operators
+    assert (await client.get(f"{V1}/operator/businesses", headers=hdr(tok))).status_code == 401          # a shop token does not even verify on the console
     assert (await client.get(f"{V1}/operator/businesses")).status_code == 401
     phone = f"+9192{uuid.uuid4().int % 10**8:08d}"
     r = await client.post(f"{V1}/operator/businesses", headers=hdr(op), json={"name": "New Kirana", "owner_name": "Ramesh", "owner_phone": phone, "simulated_number": f"+9190{uuid.uuid4().int % 10**8:08d}"})
@@ -364,13 +361,13 @@ async def test_operator_console_onboarding_support_and_guards(world, client):
     assert owner_login["role"] == "owner"
     rows = (await client.get(f"{V1}/operator/businesses", headers=hdr(op))).json()
     assert {x["name"] for x in rows} >= {"New Kirana", "Sharma Sarees"}
-    imp = (await client.post(f"{V1}/operator/businesses/{r.json()['id']}/impersonate", headers=hdr(op))).json()
+    imp = (await client.post(f"{V1}/operator/businesses/{r.json()['id']}/impersonate", headers=hdr(op), json={"reason": "Onboarding call with the new owner"})).json()
     assert (await client.get(f"{V1}/business", headers=hdr(imp))).json()["name"] == "New Kirana"
     me = (await client.get(f"{V1}/auth/me", headers=hdr(imp))).json()
     assert me["impersonated"] is True
     assert (await client.patch(f"{V1}/operator/businesses/{r.json()['id']}", headers=hdr(op), json={"plan": "growth", "limits": {"llm_tokens_per_day": 1000}})).status_code == 204
     qs = (await client.get(f"{V1}/operator/queues", headers=hdr(op))).json()
-    assert {q["queue"] for q in qs} >= {"inbound.events", "conversation.turns", "outbound.actions"}
+    assert {q["queue"] for q in qs} >= {"inbound.events", "conversation.events", "conversation.turns", "outbound.actions"}
     assert (await client.get(f"{V1}/operator/costs", headers=hdr(op))).status_code == 200
     assert (await client.get(f"{V1}/operator/turns", headers=hdr(op))).status_code == 200
 
@@ -436,7 +433,11 @@ async def test_owner_can_export_and_delete_their_own_data(world, client, pg_urls
     r = await client.delete(f"{V1}/business", headers=hdr(tok), params={"confirm_name": "wrong name"})
     assert r.status_code == 422
     r = await client.delete(f"{V1}/business", headers=hdr(tok), params={"confirm_name": "Self Service Shop"})
-    assert r.status_code == 200 and r.json()["deleted"]["businesses"] == 1
+    assert r.status_code == 200 and r.json()["grace_days"] == 60                    # scheduled, not erased: the grace period runs first
+    from datetime import datetime, timedelta
+
+    from salesai.modules.tenants import purge_due
+    assert await purge_due(world.rt.db, world.rt.queue, now=datetime.fromisoformat(r.json()["scheduled_for"]) + timedelta(minutes=1)) >= 1
     async with await psycopg.AsyncConnection.connect(pg_urls["super"], autocommit=True, row_factory=psycopg.rows.dict_row) as c:
         for t in ("conversations", "messages", "customers", "products"):
             n = (await (await c.execute(f"SELECT count(*) AS n FROM {t} WHERE business_id=%s", (shop.business_id,))).fetchone())["n"]  # noqa: S608
@@ -447,25 +448,54 @@ async def test_owner_can_export_and_delete_their_own_data(world, client, pg_urls
 async def test_support_sessions_cannot_delete_a_business(world, client):
     op = await operator_token(world, client)
     shop, _ = await owner(world, client, "Protected Shop")
-    imp = (await client.post(f"{V1}/operator/businesses/{shop.business_id}/impersonate", headers=hdr(op))).json()
+    imp = (await client.post(f"{V1}/operator/businesses/{shop.business_id}/impersonate", headers=hdr(op), json={"reason": "Checking delete protection for support"})).json()
     r = await client.delete(f"{V1}/business", headers=hdr(imp), params={"confirm_name": "Protected Shop"})
     assert r.status_code == 403
     assert (await client.get(f"{V1}/business/export", headers=hdr(imp))).status_code == 200      # support may view; it cannot erase
 
 
-async def test_switching_the_assistant_needs_a_code_sent_to_your_own_number(world, client):
+async def test_the_assistant_switch_belongs_to_the_platform_team_not_the_shop(world, client):
     shop, tok = await owner(world, client)
-    r = await client.post(f"{V1}/business/ai", headers=hdr(tok), json={"enabled": False})
-    assert r.status_code == 422                                                                  # no code at all
-    await client.post(f"{V1}/business/ai/code", headers=hdr(tok))
-    r = await client.post(f"{V1}/business/ai", headers=hdr(tok), json={"enabled": False, "code": "000000"})
-    assert r.status_code == 401 and r.json()["error"]["code"] == "invalid_code", r.text
-    assert (await client.get(f"{V1}/business", headers=hdr(tok))).json()["ai_enabled"] is True   # wrong code changed nothing
-    ok = await set_ai(client, tok, shop.owner_phone, False)
-    assert ok.status_code == 200 and ok.json()["ai_enabled"] is False
-    inbox = (await client.get(f"{V1}/sim/inbox", params={"phone": shop.owner_phone})).json()
-    code = re.search(r"\b(\d{6})\b", [m for m in inbox if m["template_name"] == "otp_login"][-1]["body"]).group(1)
-    again = await client.post(f"{V1}/business/ai", headers=hdr(tok), json={"enabled": True, "code": code})
-    assert again.status_code == 401                                                              # a code works once
+    for path in ("/business/ai", "/business/ai/code"):                                           # there is no such door for the owner
+        assert (await client.post(f"{V1}{path}", headers=hdr(tok), json={"enabled": False, "code": "123456"})).status_code in (404, 405)
+    r = await client.patch(f"{V1}/business", headers=hdr(tok), json={"ai_enabled": False})
+    assert r.status_code == 422                                                                  # the business settings do not accept it either
+    assert (await client.patch(f"{V1}/operator/businesses/{shop.business_id}", headers=hdr(tok), json={"ai_enabled": False})).status_code == 401
+    assert (await client.get(f"{V1}/business", headers=hdr(tok))).json()["ai_enabled"] is True   # nothing the owner can do changed it
+    op = await operator_token(world, client)
+    assert (await set_ai(client, op, shop.business_id, False)).status_code == 204
     assert (await client.get(f"{V1}/business", headers=hdr(tok))).json()["ai_enabled"] is False
-    assert (await client.post(f"{V1}/business/ai/code")).status_code == 401                      # and only for a signed-in person
+    assert (await set_ai(client, op, shop.business_id, True)).status_code == 204
+    assert (await client.get(f"{V1}/business", headers=hdr(tok))).json()["ai_enabled"] is True
+
+
+async def test_only_the_owner_signs_other_devices_out(world, client):
+    shop, tok = await owner(world, client)
+    assert (await client.post(f"{V1}/team", headers=hdr(tok), json={"phone": "+919876500003", "name": "Raju", "role": "staff"})).status_code == 201
+    staff = await login(client, "+919876500003")
+    await login(client, "+919876500003")                                              # a second device of the same team member
+    mine = (await client.get(f"{V1}/auth/sessions", headers=hdr(staff))).json()
+    assert {d["phone"] for d in mine} == {"+919876500003"}                            # staff see their own devices only, each with its number
+    other = next(d for d in mine if not d["current"])
+    assert (await client.delete(f"{V1}/auth/sessions/{other['id']}", headers=hdr(staff))).status_code == 403   # staff cannot sign devices out
+    owner2 = await login(client, shop.owner_phone)                                    # the owner has two devices now
+    ours = (await client.get(f"{V1}/auth/sessions", headers=hdr(owner2))).json()
+    assert {"+919876500003", shop.owner_phone} <= {d["phone"] for d in ours}          # the owner sees everyone's devices, with whose number it is
+    assert next(d for d in ours if d["phone"] == "+919876500003")["name"] == "Raju"
+    assert (await client.delete(f"{V1}/auth/sessions/{other['id']}", headers=hdr(owner2))).status_code == 204  # and can sign a team member's device out
+
+
+async def test_owner_can_teach_the_assistant_when_to_hand_over(world, client):
+    shop, tok = await owner(world, client)
+    r = await client.patch(f"{V1}/business", headers=hdr(tok), json={"sales_settings": {"handover_instructions": "Hand over anything about wedding orders or custom sizes."}})
+    assert r.status_code == 200, r.text
+    assert r.json()["sales_settings"]["handover_instructions"].startswith("Hand over anything")
+    assert (await client.patch(f"{V1}/business", headers=hdr(tok), json={"sales_settings": {"handover_instructions": "x" * 1001}})).status_code == 422
+
+
+async def test_the_shop_default_for_discounts_is_no_or_a_little_and_nothing_else(world, client):
+    """ADR 0033: asked once at onboarding; a shop-wide default cannot be 'down to a number', that is a per-product price."""
+    shop, tok = await owner(world, client)
+    ok = await client.patch(f"{V1}/business", headers=hdr(tok), json={"sales_settings": {"discount_default": "little"}})
+    assert ok.status_code == 200 and ok.json()["sales_settings"]["discount_default"] == "little"
+    assert (await client.patch(f"{V1}/business", headers=hdr(tok), json={"sales_settings": {"discount_default": "down_to"}})).status_code == 422

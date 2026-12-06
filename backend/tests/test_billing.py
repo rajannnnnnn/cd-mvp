@@ -1,4 +1,4 @@
-"""Billing: trial, plans, GST invoices, payment, proration, renewal with overage, lapse and recovery, limits, tenant isolation."""
+"""Billing: trial, plans, GST invoices, payment, proration, renewal (no overage: ADR 0032), lapse and recovery, limits, tenant isolation."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ from pathlib import Path
 import anyio
 import pytest
 
-from salesai.modules.billing import PLANS, ManualProvider, catalogue
+from salesai.modules.billing import PLANS, ManualProvider, MockGateway, catalogue
 from tests.test_api import PRODUCT, V1, hdr, login, operator_token, set_ai
 from tests.test_onboarding import signup
 
@@ -28,8 +28,10 @@ def clock(world, when):
 
 @pytest.fixture(autouse=True)
 def _real_clock(world):
+    provider = world.rt.billing.provider
     yield
     world.rt.billing.now = lambda: datetime.now(UTC)
+    world.rt.billing.provider = provider            # a test that switched to bank transfer must not leave the next test on it
 
 
 async def test_plan_catalogue_is_public_and_the_frontend_copy_is_current(client):
@@ -58,7 +60,7 @@ async def test_subscribe_creates_a_gst_invoice_and_paying_activates_the_plan(wor
     again = (await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "growth", "interval": "month"})).json()["invoice"]
     assert again["id"] == inv["id"]                                                         # no duplicate invoices for the same choice
     paid = await client.post(f"{V1}/billing/invoices/{inv['id']}/pay", headers=hdr(owner))
-    assert paid.status_code == 200 and paid.json()["status"] == "paid" and paid.json()["payment"] == {"status": "succeeded", "mode": "test", "instructions": None}
+    assert paid.status_code == 200 and paid.json()["status"] == "paid" and paid.json()["payment"] == {"status": "succeeded", "mode": "test", "instructions": None, "checkout_url": None}
     b = (await client.get(f"{V1}/billing", headers=hdr(owner))).json()
     assert b["status"] == "active" and b["plan"] == "growth" and b["trial_ends_at"] is None and b["open_invoice"] is None
     assert (await client.post(f"{V1}/billing/invoices/{inv['id']}/pay", headers=hdr(owner))).json()["status"] == "paid"     # idempotent
@@ -86,7 +88,7 @@ async def test_upgrade_credits_unused_time_and_downgrade_waits_for_the_period_en
     assert b["plan"] == "scale" and b["pending_plan"] == "starter"
 
 
-async def test_renewal_bills_the_next_period_plus_overage_and_applies_a_scheduled_downgrade(world, client):
+async def test_renewal_bills_only_the_plan_even_past_the_cap_and_applies_a_scheduled_downgrade(world, client):
     owner = await new_shop(world, client)
     bid = uuid.UUID(owner["business_id"])
     inv = (await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "starter", "interval": "month"})).json()["invoice"]
@@ -98,7 +100,8 @@ async def test_renewal_bills_the_next_period_plus_overage_and_applies_a_schedule
             cv = (await (await c.execute("INSERT INTO conversations (business_id, customer_id, whatsapp_number_id) VALUES (%s,%s,%s) RETURNING id", (bid, cust, num))).fetchone())["id"]
             await c.execute("INSERT INTO turns (business_id, conversation_id, conversation_version, status) VALUES (%s,%s,1,'sent')", (bid, cv))
     b = (await client.get(f"{V1}/billing", headers=hdr(owner))).json()
-    assert b["usage"]["conversations"] == 520 and b["usage"]["extra_conversations"] == 20 and b["usage"]["overage_estimate_paise"] == 20 * 300
+    assert b["usage"]["conversations"] == 520 and b["usage"]["included_conversations"] == 500
+    assert not ({"extra_conversations", "overage_estimate_paise"} & set(b["usage"]))          # ADR 0032: caps, never a per-conversation charge
     await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "starter", "interval": "year"})      # same plan, other interval: scheduled
     end = datetime.fromisoformat(b["current_period_end"])
     clock(world, end + timedelta(hours=1))
@@ -108,8 +111,8 @@ async def test_renewal_bills_the_next_period_plus_overage_and_applies_a_schedule
     renewal = invs[0]
     assert renewal["status"] == "open" and renewal["billing_interval"] == "year"
     descs = [x["description"] for x in renewal["lines"]]
-    assert any("Starter plan, yearly" in d for d in descs) and any("20 extra AI conversations" in d for d in descs)
-    assert renewal["subtotal_paise"] == 999_000 + 20 * 300
+    assert descs == ["Starter plan, yearly"]                                                  # 20 conversations past the cap add nothing to the bill
+    assert renewal["subtotal_paise"] == 999_000
     await world.rt.billing.run_cycle()
     assert len((await client.get(f"{V1}/billing/invoices", headers=hdr(owner))).json()) == len(invs)                      # running again issues nothing new
 
@@ -126,8 +129,8 @@ async def test_trial_end_pauses_the_assistant_and_paying_brings_it_back(world, c
     assert (await client.get(f"{V1}/business", headers=hdr(owner))).json()["ai_enabled"] is False
     b = (await client.get(f"{V1}/billing", headers=hdr(owner))).json()
     assert b["state"] == "trial_ended" and b["assistant_paused_by_billing"] is True
-    phone = (await client.get(f"{V1}/auth/me", headers=hdr(owner))).json()["phone"]
-    r = await set_ai(client, owner, phone, True)
+    bid = (await client.get(f"{V1}/business", headers=hdr(owner))).json()["id"]
+    r = await set_ai(client, await operator_token(world, client), bid, True)                 # even the platform team cannot switch it on for an ended subscription
     assert r.status_code == 402 and r.json()["error"]["code"] == "subscription_inactive"
 
     inv = (await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "growth", "interval": "month"})).json()["invoice"]
@@ -188,6 +191,39 @@ async def test_plan_limits_are_enforced_and_pilot_shops_have_none(world, client)
     assert b["status"] == "pilot" and b["limits"] == {"numbers": None, "products": None, "team": None}
 
 
+async def test_the_mock_gateway_sends_the_owner_to_a_page_that_only_marks_the_invoice_paid(world, client):
+    world.rt.billing.provider = MockGateway()
+    owner = await new_shop(world, client)
+    inv = (await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "growth", "interval": "month"})).json()["invoice"]
+    r = (await client.post(f"{V1}/billing/invoices/{inv['id']}/pay", headers=hdr(owner))).json()
+    assert r["status"] == "open" and r["payment"]["status"] == "pending" and r["payment"]["mode"] == "mock"
+    url = r["payment"]["checkout_url"]
+    assert url.startswith(f"{V1}/mock-pay/mock_")
+    back = "/app/shop/billing"
+    page = await client.get(url, params={"return": back})                                     # the page needs no sign-in: it is the gateway's, reached by its own reference
+    assert page.status_code == 200 and "Mark as paid" in page.text and inv["number"] in page.text and "₹2,948.82" in page.text
+    assert (await client.get(f"{V1}/billing", headers=hdr(owner))).json()["status"] == "trialing"      # looking at the page pays nothing
+    done = await client.post(f"{url}/paid", params={"return": back}, follow_redirects=False)
+    assert done.status_code == 303 and done.headers["location"] == f"{back}?paid=1"
+    assert (await client.get(f"{V1}/billing", headers=hdr(owner))).json()["status"] == "active"
+    assert (await client.post(f"{url}/paid", params={"return": back}, follow_redirects=False)).status_code == 303          # a second click changes nothing
+    async with world.rt.db.system_tx() as c:
+        assert [p["status"] for p in await (await c.execute("SELECT status FROM payments WHERE provider='mock'")).fetchall()] == ["succeeded"]
+    evil = await client.post(f"{url}/paid", params={"return": "//evil.example/x"}, follow_redirects=False)
+    assert evil.headers["location"].startswith("/?")                                           # never sent to another site
+    assert (await client.get(f"{V1}/mock-pay/mock_nothing")).status_code == 404
+    world.rt.billing.provider = ManualProvider("Pay by UPI.")
+    assert (await client.get(url)).status_code == 404                                          # only while the mock gateway is the one in use
+
+
+async def test_asking_for_payment_details_twice_is_not_an_error(world, client):
+    world.rt.billing.provider = ManualProvider("Pay by UPI to pay@example and quote the number.")
+    owner = await new_shop(world, client)
+    inv = (await client.post(f"{V1}/billing/subscribe", headers=hdr(owner), json={"plan": "growth", "interval": "month"})).json()["invoice"]
+    for _ in range(3):
+        assert (await client.post(f"{V1}/billing/invoices/{inv['id']}/pay", headers=hdr(owner))).status_code == 200
+
+
 async def test_manual_payments_stay_open_until_the_platform_team_confirms(world, client):
     world.rt.billing.provider = ManualProvider("Pay by UPI to pay@example and quote the number.")
     owner = await new_shop(world, client)
@@ -197,7 +233,7 @@ async def test_manual_payments_stay_open_until_the_platform_team_confirms(world,
     assert (await client.get(f"{V1}/billing", headers=hdr(owner))).json()["status"] == "trialing"
     op = await operator_token(world, client)
     assert inv["id"] in [i["id"] for i in (await client.get(f"{V1}/operator/invoices", headers=hdr(op))).json()]
-    assert (await client.post(f"{V1}/operator/invoices/{inv['id']}/mark-paid", headers=hdr(owner))).status_code == 403
+    assert (await client.post(f"{V1}/operator/invoices/{inv['id']}/mark-paid", headers=hdr(owner))).status_code == 401
     done = await client.post(f"{V1}/operator/invoices/{inv['id']}/mark-paid", headers=hdr(op), params={"reference": "UTR123"})
     assert done.status_code == 200 and done.json()["status"] == "paid"
     assert (await client.get(f"{V1}/billing", headers=hdr(owner))).json()["status"] == "active"
@@ -214,3 +250,9 @@ async def test_one_shop_cannot_see_or_pay_another_shops_invoices(world, client, 
     assert (await client.get(f"{V1}/billing/invoices", headers=hdr(b))).json() == []
     async with db.tenant(uuid.UUID(b["business_id"])) as c:                                   # and the database agrees (RLS), even for a direct query
         assert await (await c.execute("SELECT * FROM invoices")).fetchall() == []
+
+
+def test_no_plan_carries_a_per_conversation_price():
+    from salesai.modules.billing.plans import PLANS, catalogue
+    assert not any("overage" in k for p in catalogue()["plans"] for k in p)
+    assert not any(hasattr(p, "overage_paise") for p in PLANS.values())

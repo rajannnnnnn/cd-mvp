@@ -1,0 +1,29 @@
+# 0057 Mid-turn handling at every stage, history by token budget, no human pacing, and a small model for the end of the customer's turn
+
+**Status:** accepted · 2026-11-26 · founder: "mid-turn handling is the most important thing, not only at the model stage but almost any stage, until the message is sent to Meta"; "history should always go to the model, not up to 20 messages but further, by tokens"; "drop the human pacing, we only have a deliberate delay when we give multiple replies"; "we need an ultra fast cheap model to detect end of turn" (Jev)
+
+## Context
+A customer who writes again while the system is working on an answer must not get a stale reply, must not make the system pay for one, and must not be held up by it. Before this change the system checked the conversation version only between steps, so a model call in flight was waited out, and because the turns of one conversation run one after another, the answer to the NEW message waited behind it. A reply that had been planned but cancelled also left the customer's earlier message marked answered (nobody answered it) and showed up in the next turn's history as if it had been said. The model saw only the last 20 messages. Replies were delayed on purpose (reading time, typing time) on top of the end-of-turn wait and the model time.
+
+## Decisions
+1. **Every stage until Meta drops stale work at once.**
+   - *Model calls* (planner, writer, check) run under a watcher (`AgentService._abortable`) that looks every 250 ms whether a newer message arrived; if so the call is cancelled and the turn ends as superseded (the cancelled call frees the conversation's turn slot, so the next turn, which takes both messages together, starts immediately).
+   - *Between steps* the existing version checks stay, and the commit still re-checks under a row lock (INV-7).
+   - *Queued parts* are cancelled when a message arrives; and when NO part of a reply had left, the customer's earlier messages that it was answering become unanswered again, so the next turn answers them together with the new one (a customer is never left with an unanswered question). If some part was already sent, what was said stands and only the rest is dropped.
+   - *Send time*: the sender re-checks the version, the AI pause, the window and the rate limit, and now looks once more immediately before the call to Meta, after the token and the rate limit were read.
+   - *History* never contains a reply that was cancelled or failed (the customer never saw it).
+2. **History is a token budget, not a message count.** Every model call gets as many of the newest messages as fit `conversation_settings.history_tokens` (default 6000, 1000 to 60000), always at least the newest four, estimated language-neutrally (about a quarter of a token per Latin-range character and two thirds per character of any other script). The planner and the writer both get the whole window (the writer used to get 12 messages cut at 400 characters). `history_messages` is gone.
+3. **No human-like pacing** (migration 0040, all shops): no reading wait, no typing wait, and the first message of a reply leaves as soon as it is ready (no extra beat). Only the messages of ONE reply are spaced, one to two seconds apart (`part_gap`), with a total cap of 8 s. The knobs stay in `timing_params` per shop.
+4. **A small decision model judges the end of the customer's turn** (`EOT_PROVIDER=jev`, default; the model is `typesafe/jev-1.14`, pinned, on OpenRouter via the Decisions API, the same key as the other model calls). It is asked one yes/no ("noul") question, "has the customer finished writing so that the shop should reply now?", and answers with a probability. It can only release a turn EARLY, when it is at least `EOT_RELEASE_P` (0.85) sure, after `EOT_AFTER_MS` (600 ms) of quiet; otherwise the rules decide exactly as before, so nobody waits longer than the rules would. Any failure, a timeout (800 ms) or a bad answer falls back to the rules, five failures in a row pause the model for a minute, and the same words are asked only once. Audio, pictures and empty messages keep the rules' own timing. The request carries only the customer's words in this burst and one flag: no name, number, shop or price. What the model said (probability, time, cost) is recorded with the run. Without a key the rules decide alone.
+
+## Consequences
+- A customer's first question is now answered together with the second one when they write again before the first reply left (it used to be dropped). The existing test of that case was changed to say so.
+- The model's request carries the customer's words to a third party (OpenRouter and TypeSafe). Customer words already go to the model host; **check the Jev model page's data policy before using it with real customers** (I could not read it from here).
+- Jev's probabilities are tuned per version: keep `EOT_MODEL` pinned and re-tune `EOT_RELEASE_P` when changing it. `python scripts/eval_eot_model.py` replays the 61 labelled bursts through the rules and the rules plus the model and prints the premature rate, the waits, the calls and the cost; the result belongs in this ADR once run (not run: no network from the build machine).
+- Cost: one small call per check that is not already decided by the rules, cached per burst. The watcher adds one cheap version read per 250 ms per model call in flight.
+
+## Not done
+The model can only release early; it cannot hold a turn that the rules would start (a possible second step if the corpus shows premature starts the rules make). Speculative planning (start the planner while waiting) is not built. A model call that has already been paid for by the provider when it is cancelled is still billed by the provider.
+
+## How to revisit
+`EOT_PROVIDER=rules` switches the model off. `history_tokens` is per shop. `timing_params` per shop can bring pacing back. The watcher interval is `AgentService(watch_s=...)`.

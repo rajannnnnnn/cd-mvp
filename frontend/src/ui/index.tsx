@@ -1,6 +1,6 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, CheckCheck, Loader2, X, AlertTriangle, Info, CheckCircle2 } from 'lucide-react'
+import { Check, CheckCheck, Loader2, MoreVertical, X, AlertTriangle, Info, CheckCircle2 } from 'lucide-react'
 import { cx, initials } from '@/lib/format'
 import { tr } from '@/i18n/tr'
 
@@ -14,7 +14,7 @@ export function Logo({ size = 32, wordmark = true, light = false }: { size?: num
         <path d="M11 13.5A3.5 3.5 0 0 1 14.5 10h11A3.5 3.5 0 0 1 29 13.5v7a3.5 3.5 0 0 1-3.5 3.5H18l-5 4.2V24a3.5 3.5 0 0 1-2-3.1v-7.4Z" fill="#fff" />
         <path d="m15.2 17.4 2.6 2.6 5.2-5.4" fill="none" stroke="#067647" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
       </svg>
-      {wordmark && <span className={cx('font-display text-[19px] font-extrabold tracking-tight', light ? 'text-white' : 'text-ink')}>{tr('Saathi')}</span>}
+      {wordmark && <span className={cx('font-display text-[19px] font-extrabold tracking-tight', light ? 'text-white' : 'text-ink')}>{tr('ChatDeal')}</span>}
     </span>
   )
 }
@@ -46,25 +46,70 @@ export function Switch({ checked, onChange, label, disabled, size = 'md' }: { ch
   )
 }
 
-export function Field({ label, hint, error, children, className }: { label?: string; hint?: string; error?: string | null; children: ReactNode; className?: string }) {
+interface FieldCtx { id: string; described?: string; invalid: boolean; required: boolean }
+const FieldContext = createContext<FieldCtx | null>(null)
+/** For input components placed inside a <Field>: the id, description, invalid and required attributes the field wants on its control. */
+export function useFieldProps(): Record<string, unknown> {
+  const c = useContext(FieldContext)
+  return c ? { id: c.id, 'aria-describedby': c.described, 'aria-invalid': c.invalid || undefined, 'aria-required': c.required || undefined } : {}
+}
+
+/** A labelled form field. `required` adds the red asterisk and marks the control for screen readers; `error` shows the message under the control and outlines it.
+ *  Children: a plain input, select or textarea, or a component marked `fieldControl` (it reads useFieldProps). */
+/** An (i) button: the explanation opens in a small popup instead of sitting under the field. Closes on outside tap, Escape or a second tap. */
+export function InfoTip({ text, label }: { text: string; label?: string }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: Event) => { if (!root.current?.contains(e.target as Node)) setOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    document.addEventListener('pointerdown', away); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc) }
+  }, [open])
+  return (
+    <span ref={root} className="relative inline-flex align-middle">
+      <button type="button" aria-label={label ?? tr('More information')} aria-expanded={open} onClick={() => setOpen((o) => !o)}
+        className="grid h-6 w-6 place-items-center rounded-full text-muted transition hover:bg-surface2 hover:text-ink"><Info className="h-4 w-4" /></button>
+      {open && <span role="note" className="absolute left-0 top-full z-30 mt-1.5 w-[min(280px,80vw)] rounded-xl border border-line bg-surface p-3 text-left text-[13px] font-normal normal-case leading-relaxed text-ink shadow-pop">{text}</span>}
+    </span>
+  )
+}
+
+/** Short tags such as "Optional" or "Private" stay next to the field; longer explanations go behind the (i) button. */
+const SHORT_HINT = 20
+
+export function Field({ label, hint, error, required, children, className }: { label?: string; hint?: string; error?: string | null; required?: boolean; children: ReactNode; className?: string }) {
   const id = useId()
   // A single form control gets the label as its accessible name; composite content is a labelled group.
-  const control = isValidElement(children) && typeof children.type === 'string' && ['input', 'select', 'textarea'].includes(children.type)
+  const host = isValidElement(children) && typeof children.type === 'string' && ['input', 'select', 'textarea'].includes(children.type)
+  const custom = isValidElement(children) && typeof children.type !== 'string' && (children.type as { fieldControl?: boolean }).fieldControl === true
+  const control = host || custom
   const described = error ? `${id}-err` : hint ? `${id}-hint` : undefined
+  const tip = !!hint && !!label && hint.length > SHORT_HINT       // the explanation sits behind (i); the text stays in the page for screen readers
+  const ctx: FieldCtx = { id, described, invalid: !!error, required: !!required }
   return (
     <div className={className}>
-      {label && <label className="field-label" id={`${id}-label`} htmlFor={control ? id : undefined}>{label}</label>}
-      {control ? cloneElement(children as ReactElement<any>, { id, 'aria-describedby': described, 'aria-invalid': error ? true : undefined }) : <div role="group" aria-labelledby={label ? `${id}-label` : undefined}>{children}</div>}
-      {error ? <p id={`${id}-err`} className="mt-1 text-xs font-medium text-danger">{error}</p> : hint ? <p id={`${id}-hint`} className="field-hint">{hint}</p> : null}
+      {label && <div className="mb-1.5 flex items-center gap-1"><label className="field-label !mb-0" id={`${id}-label`} htmlFor={control ? id : undefined}>{label}{required && <span aria-hidden="true" className="ml-0.5 font-bold text-danger"> *</span>}</label>{tip && <InfoTip text={hint!} label={tr('More about {name}', { name: label })} />}</div>}
+      {host ? cloneElement(children as ReactElement<any>, { id, 'aria-describedby': described, 'aria-invalid': error ? true : undefined, 'aria-required': required || undefined })
+        : custom ? <FieldContext.Provider value={ctx}>{children}</FieldContext.Provider>
+        : <div role="group" aria-labelledby={label ? `${id}-label` : undefined} aria-required={required || undefined}>{children}</div>}
+      {error ? <p id={`${id}-err`} role="alert" className="mt-1 text-xs font-medium text-danger">{error}</p> : hint ? <p id={`${id}-hint`} className={tip ? 'sr-only' : 'field-hint'}>{hint}</p> : null}
     </div>
   )
+}
+
+/** Moves the keyboard focus to the first field marked invalid inside `root` and scrolls it into view. */
+export function focusFirstInvalid(root: ParentNode | null | undefined) {
+  const el = root?.querySelector<HTMLElement>('[aria-invalid="true"]')
+  if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus({ preventScroll: true }) }
 }
 
 export function Segmented<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; className?: string }) {
   return (
     <div role="tablist" className={cx('inline-flex rounded-xl bg-surface2 p-1', className)}>
       {options.map((o) => (
-        <button key={o.value} role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
+        <button type="button" key={o.value} role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
           className={cx('rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition', value === o.value ? 'bg-surface text-ink shadow-card' : 'text-muted hover:text-ink')}>{o.label}</button>
       ))}
     </div>
@@ -87,7 +132,7 @@ export function ErrorNote({ error, retry }: { error: unknown; retry?: () => void
     <div className="flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
       <div className="flex-1"><p className="font-semibold">{tr('Something went wrong')}</p><p className="opacity-90">{(error as Error)?.message}</p></div>
-      {retry && <button className="btn btn-sm btn-outline" onClick={retry}>{tr('Retry')}</button>}
+      {retry && <button type="button" className="btn btn-sm btn-outline" onClick={retry}>{tr('Retry')}</button>}
     </div>
   )
 }
@@ -96,13 +141,13 @@ export function Stat({ label, value, sub, icon, tone = 'green', onClick }: { lab
   const tones = { green: 'bg-brand-soft text-brand-ink', amber: 'bg-accent-soft text-[rgb(150_92_0)]', blue: 'bg-info-soft text-info', red: 'bg-danger-soft text-danger' }
   const Tag: any = onClick ? 'button' : 'div'
   return (
-    <Tag onClick={onClick} className={cx('card card-pad text-left', onClick && 'transition hover:-translate-y-0.5 hover:shadow-pop')}>
-      <div className="flex items-center justify-between">
-        <span className="text-[13px] font-medium text-muted">{label}</span>
-        {icon && <span className={cx('grid h-8 w-8 place-items-center rounded-lg', tones[tone])}>{icon}</span>}
+    <Tag onClick={onClick} className={cx('card relative flex flex-col justify-between overflow-hidden p-4 text-left sm:p-5', onClick && 'transition hover:-translate-y-0.5 hover:shadow-pop')}>
+      {icon && <span className={cx('absolute right-3.5 top-3.5 grid h-8 w-8 place-items-center rounded-full opacity-90', tones[tone])}>{icon}</span>}
+      <div className="tnum pr-10 font-display text-[34px] font-extrabold leading-none tracking-tight">{value}</div>
+      <div className="mt-2.5">
+        <div className="text-[13px] font-semibold leading-snug text-muted">{label}</div>
+        {sub && <div className="mt-0.5 text-xs text-muted/80">{sub}</div>}
       </div>
-      <div className="tnum mt-2 font-display text-[30px] font-extrabold leading-none tracking-tight">{value}</div>
-      {sub && <div className="mt-2 text-xs text-muted">{sub}</div>}
     </Tag>
   )
 }
@@ -116,6 +161,30 @@ export function MessageTicks({ status }: { status: string }) {
 }
 
 /* ---------------------------------------------------------------- overlays */
+/** The three-dot menu on a card: every action other than opening it. Closes on outside click, Escape or choosing an item. */
+export function KebabMenu({ items, label }: { items: { label: string; icon?: ReactNode; danger?: boolean; onClick: () => void }[]; label: string }) {
+  const [open, setOpen] = useState(false)
+  const root = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const away = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false) }
+    const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', away); document.addEventListener('keydown', key)
+    return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key) }
+  }, [open])
+  return (
+    <span ref={root} className="relative shrink-0" onClick={(e) => e.stopPropagation()}>
+      <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((v) => !v)}><MoreVertical className="h-4 w-4" /></button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-full z-40 mt-1 min-w-[170px] rounded-xl border border-line bg-surface p-1 shadow-pop">
+          {items.map((it) => (
+            <button key={it.label} type="button" role="menuitem" onClick={() => { setOpen(false); it.onClick() }}
+              className={cx('flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm font-semibold transition hover:bg-surface2', it.danger && 'text-danger')}>{it.icon}{it.label}</button>))}
+        </div>)}
+    </span>
+  )
+}
+
 export function Modal({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title?: ReactNode; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
   useEffect(() => {
     if (!open) return
@@ -130,7 +199,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
       <div className={cx('relative z-10 flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-surface shadow-pop animate-fadeUp sm:rounded-3xl', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
         <div className="flex items-center justify-between gap-4 border-b border-line/70 px-5 py-4">
           <h2 className="font-display text-lg font-bold">{title}</h2>
-          <button className="btn btn-ghost btn-icon" onClick={onClose} aria-label={tr('Close')}><X className="h-5 w-5" /></button>
+          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label={tr('Close')}><X className="h-5 w-5" /></button>
         </div>
         <div className="overflow-y-auto px-5 py-5">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 border-t border-line/70 px-5 py-3.5">{footer}</div>}
@@ -138,10 +207,15 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
     </div>, document.body)
 }
 
+/** "Sign out?": asked before anyone is signed out, so a stray tap does nothing. */
+export function SignOutConfirm({ open, onClose, onConfirm, busy }: { open: boolean; onClose: () => void; onConfirm: () => void; busy?: boolean }) {
+  return <Confirm open={open} onClose={onClose} onConfirm={onConfirm} busy={busy} title={tr('Sign out?')} body={tr('You will need a code sent to your WhatsApp to sign in again.')} confirmLabel={tr('Yes, sign out')} danger />
+}
+
 export function Confirm({ open, title, body, confirmLabel, danger, onConfirm, onClose, busy }: { open: boolean; title: string; body?: ReactNode; confirmLabel?: string; danger?: boolean; onConfirm: () => void; onClose: () => void; busy?: boolean }) {
   return (
     <Modal open={open} onClose={onClose} title={title}
-      footer={<><button className="btn btn-outline" onClick={onClose}>{tr('Cancel')}</button><button className={cx('btn', danger ? 'btn-danger' : 'btn-primary')} onClick={onConfirm} disabled={busy}>{busy && <Spinner />}{confirmLabel ?? tr('Confirm')}</button></>}>
+      footer={<><button type="button" className="btn btn-outline" onClick={onClose}>{tr('Cancel')}</button><button type="button" className={cx('btn', danger ? 'btn-danger' : 'btn-primary')} onClick={onConfirm} disabled={busy}>{busy && <Spinner />}{confirmLabel ?? tr('Confirm')}</button></>}>
       <div className="text-sm text-muted">{body}</div>
     </Modal>
   )
@@ -256,7 +330,7 @@ export function Sheet({ open, onClose, title, children, footer }: { open: boolea
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-ink/50 backdrop-blur-[2px]" onClick={onClose} />
       <div className="relative z-10 ml-auto flex h-full w-full max-w-[560px] flex-col bg-surface shadow-pop animate-[fadeUp_.2s_ease_both]">
-        <div className="flex items-center justify-between border-b border-line/70 px-5 py-4"><h2 className="font-display text-lg font-bold">{title}</h2><button className="btn btn-ghost btn-icon" onClick={onClose} aria-label={tr('Close')}><X className="h-5 w-5" /></button></div>
+        <div className="flex items-center justify-between border-b border-line/70 px-5 py-4"><h2 className="font-display text-lg font-bold">{title}</h2><button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label={tr('Close')}><X className="h-5 w-5" /></button></div>
         <div className="flex-1 overflow-y-auto px-5 py-5">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 border-t border-line/70 bg-surface px-5 py-3.5">{footer}</div>}
       </div>

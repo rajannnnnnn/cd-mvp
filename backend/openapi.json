@@ -1,27 +1,6 @@
 {
   "components": {
     "schemas": {
-      "AiToggle": {
-        "properties": {
-          "code": {
-            "description": "The code sent to the signed-in number by POST /business/ai/code.",
-            "maxLength": 12,
-            "minLength": 1,
-            "title": "Code",
-            "type": "string"
-          },
-          "enabled": {
-            "title": "Enabled",
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "enabled",
-          "code"
-        ],
-        "title": "AiToggle",
-        "type": "object"
-      },
       "AlertOut": {
         "properties": {
           "business_id": {
@@ -60,9 +39,26 @@
             "title": "Kind",
             "type": "string"
           },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
           "message": {
             "title": "Message",
             "type": "string"
+          },
+          "occurrences": {
+            "default": 1,
+            "title": "Occurrences",
+            "type": "integer"
           },
           "resolved_at": {
             "anyOf": [
@@ -200,6 +196,30 @@
           "confirm"
         ],
         "title": "AnswerIn",
+        "type": "object"
+      },
+      "AttachmentOut": {
+        "properties": {
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "content_type",
+          "size_bytes"
+        ],
+        "title": "AttachmentOut",
         "type": "object"
       },
       "BillingOut": {
@@ -355,6 +375,20 @@
         "title": "BillingOut",
         "type": "object"
       },
+      "Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post",
+        "type": "object"
+      },
       "BusinessBrief": {
         "properties": {
           "id": {
@@ -496,10 +530,33 @@
             "title": "Ai Enabled",
             "type": "boolean"
           },
+          "billing_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Billing Email"
+          },
           "conversation_settings": {
             "additionalProperties": true,
             "title": "Conversation Settings",
             "type": "object"
+          },
+          "deletion_scheduled_for": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deletion Scheduled For"
           },
           "id": {
             "format": "uuid",
@@ -575,6 +632,19 @@
       "BusinessPatch": {
         "additionalProperties": false,
         "properties": {
+          "billing_email": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The one address for billing and support mail. Empty clears it.",
+            "title": "Billing Email"
+          },
           "conversation_settings": {
             "anyOf": [
               {
@@ -1079,19 +1149,6 @@
             ],
             "title": "Business Hours Behavior"
           },
-          "daily_summary_hour": {
-            "anyOf": [
-              {
-                "maximum": 23.0,
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Daily Summary Hour"
-          },
           "default_gap_ms": {
             "anyOf": [
               {
@@ -1118,18 +1175,19 @@
             ],
             "title": "First Check Ms"
           },
-          "history_messages": {
+          "history_tokens": {
             "anyOf": [
               {
-                "maximum": 50.0,
-                "minimum": 5.0,
+                "maximum": 60000.0,
+                "minimum": 1000.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "History Messages"
+            "description": "how much of the conversation every model call is given, in estimated tokens",
+            "title": "History Tokens"
           },
           "max_wait_ms": {
             "anyOf": [
@@ -1801,6 +1859,84 @@
         "title": "DealOut",
         "type": "object"
       },
+      "DeliveryOut": {
+        "properties": {
+          "alert_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Alert Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "items": {
+            "default": 1,
+            "title": "Items",
+            "type": "integer"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Ref"
+          },
+          "severity": {
+            "title": "Severity",
+            "type": "string"
+          },
+          "sink": {
+            "title": "Sink",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "alert_id",
+          "kind",
+          "severity",
+          "sink",
+          "ok",
+          "created_at"
+        ],
+        "title": "DeliveryOut",
+        "type": "object"
+      },
       "DeviceOut": {
         "properties": {
           "current": {
@@ -1834,6 +1970,21 @@
             ],
             "title": "Ip"
           },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "phone": {
+            "title": "Phone",
+            "type": "string"
+          },
           "signed_in_at": {
             "title": "Signed In At"
           }
@@ -1843,7 +1994,8 @@
           "device",
           "ip",
           "signed_in_at",
-          "current"
+          "current",
+          "phone"
         ],
         "title": "DeviceOut",
         "type": "object"
@@ -1883,6 +2035,51 @@
           "max_ms"
         ],
         "title": "Dist",
+        "type": "object"
+      },
+      "EventOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "at",
+          "detail"
+        ],
+        "title": "EventOut",
+        "type": "object"
+      },
+      "ExtendIn": {
+        "properties": {
+          "code": {
+            "maxLength": 12,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "ExtendIn",
         "type": "object"
       },
       "GapOut": {
@@ -1943,6 +2140,29 @@
           "created_at"
         ],
         "title": "GapOut",
+        "type": "object"
+      },
+      "GrantIn": {
+        "properties": {
+          "minutes": {
+            "default": 15,
+            "maximum": 60.0,
+            "minimum": 1.0,
+            "title": "Minutes",
+            "type": "integer"
+          },
+          "reason": {
+            "description": "Why you need this. The shop's owner can read it; do not put a customer's name here.",
+            "maxLength": 300,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "GrantIn",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -2340,11 +2560,10 @@
           "floor_price": {
             "anyOf": [
               {
-                "minimum": 0.0,
+                "exclusiveMinimum": 0.0,
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
@@ -2357,7 +2576,6 @@
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
@@ -2370,7 +2588,6 @@
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
@@ -2389,7 +2606,6 @@
       "LadderOut": {
         "properties": {
           "list_price": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "List Price",
             "type": "string"
           },
@@ -2398,7 +2614,6 @@
             "items": {
               "anyOf": [
                 {
-                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                   "type": "string"
                 },
                 {
@@ -3020,12 +3235,17 @@
           "value": {
             "anyOf": [
               {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "decimal_places": 2,
+                "gt": 0,
+                "max_digits": 12
               },
               {
                 "type": "null"
@@ -3150,7 +3370,9 @@
           "value": {
             "anyOf": [
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
+                "decimal_places": 2,
+                "gt": 0,
+                "max_digits": 12,
                 "type": "string"
               },
               {
@@ -3684,6 +3906,17 @@
       },
       "PaymentOutcome": {
         "properties": {
+          "checkout_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkout Url"
+          },
           "instructions": {
             "anyOf": [
               {
@@ -3741,6 +3974,46 @@
           "phone"
         ],
         "title": "PersonalIn",
+        "type": "object"
+      },
+      "PlatformAccessOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "created_at": {
+            "title": "Created At"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "created_at",
+          "reason",
+          "detail"
+        ],
+        "title": "PlatformAccessOut",
         "type": "object"
       },
       "Point": {
@@ -3819,12 +4092,17 @@
           "floor_price": {
             "anyOf": [
               {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "decimal_places": 2,
+                "gt": 0,
+                "max_digits": 12
               },
               {
                 "type": "null"
@@ -3835,12 +4113,17 @@
           "list_price": {
             "anyOf": [
               {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "decimal_places": 2,
+                "gt": 0,
+                "max_digits": 12
               },
               {
                 "type": "null"
@@ -3856,12 +4139,17 @@
           "range_max": {
             "anyOf": [
               {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "decimal_places": 2,
+                "gt": 0,
+                "max_digits": 12
               },
               {
                 "type": "null"
@@ -3872,12 +4160,17 @@
           "range_min": {
             "anyOf": [
               {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string"
+                  }
+                ],
+                "decimal_places": 2,
+                "gt": 0,
+                "max_digits": 12
               },
               {
                 "type": "null"
@@ -3892,7 +4185,6 @@
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
@@ -3946,7 +4238,6 @@
           "list_price": {
             "anyOf": [
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -3962,7 +4253,6 @@
           "range_max": {
             "anyOf": [
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -3974,7 +4264,6 @@
           "range_min": {
             "anyOf": [
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -3984,7 +4273,6 @@
             "title": "Range Min"
           },
           "round_to": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Round To",
             "type": "string"
           }
@@ -4406,6 +4694,22 @@
         "title": "QueueOut",
         "type": "object"
       },
+      "Reason": {
+        "properties": {
+          "reason": {
+            "description": "Why you need this. The shop's owner can read it; do not put a customer's name here.",
+            "maxLength": 300,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "Reason",
+        "type": "object"
+      },
       "RefreshIn": {
         "properties": {
           "refresh_token": {
@@ -4466,9 +4770,67 @@
         "title": "RequirementIn",
         "type": "object"
       },
+      "RevokeAllIn": {
+        "properties": {
+          "code": {
+            "maxLength": 12,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "include_this_session": {
+            "default": false,
+            "description": "sign out everywhere, this browser too, and forget every trusted browser",
+            "title": "Include This Session",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "RevokeAllIn",
+        "type": "object"
+      },
+      "RevokeIn": {
+        "properties": {
+          "code": {
+            "description": "a fresh authenticator code: ending a session is as protected as signing in",
+            "maxLength": 12,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "forget_browser": {
+            "default": true,
+            "description": "also stop trusting that browser, so it needs the WhatsApp code again",
+            "title": "Forget Browser",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "RevokeIn",
+        "type": "object"
+      },
       "SalesSettingsIn": {
         "additionalProperties": false,
         "properties": {
+          "discount_default": {
+            "anyOf": [
+              {
+                "enum": [
+                  "no",
+                  "little"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Default"
+          },
           "handoff_value_threshold": {
             "anyOf": [
               {
@@ -4477,7 +4839,6 @@
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -4485,6 +4846,18 @@
               }
             ],
             "title": "Handoff Value Threshold"
+          },
+          "handover_instructions": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handover Instructions"
           },
           "honorific": {
             "anyOf": [
@@ -4524,6 +4897,21 @@
               }
             ],
             "title": "May Mention Offers"
+          },
+          "owner_title": {
+            "anyOf": [
+              {
+                "enum": [
+                  "sir",
+                  "madam"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Title"
           },
           "proactiveness": {
             "anyOf": [
@@ -4577,6 +4965,349 @@
           "text"
         ],
         "title": "SendIn",
+        "type": "object"
+      },
+      "SessionOut": {
+        "properties": {
+          "browser_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the same value means the same browser",
+            "title": "Browser Id"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "only when the front proxy sends it",
+            "title": "City"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "device": {
+            "description": "for example 'Chrome 142 on Windows'",
+            "title": "Device",
+            "type": "string"
+          },
+          "duration_s": {
+            "title": "Duration S",
+            "type": "integer"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "ended_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended Reason"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "ip": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ip"
+          },
+          "is_current": {
+            "title": "Is Current",
+            "type": "boolean"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the browser's preferred language",
+            "title": "Language"
+          },
+          "last_seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Seen At"
+          },
+          "method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "every proof used, e.g. authenticator+whatsapp+email, or extended",
+            "title": "Method"
+          },
+          "network": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Network"
+          },
+          "proofs": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the proofs used, in order",
+            "title": "Proofs"
+          },
+          "region": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "only when the front proxy sends it",
+            "title": "Region"
+          },
+          "risk": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "routine | elevated | high: how much proof this login had to give",
+            "title": "Risk"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "description": "active | ended | expired",
+            "title": "Status",
+            "type": "string"
+          },
+          "step_up_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step Up Reason"
+          },
+          "user_agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "User Agent"
+          },
+          "usual_network": {
+            "description": "the network the founder's last good sign-in came from",
+            "title": "Usual Network",
+            "type": "boolean"
+          },
+          "where": {
+            "title": "Where",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "is_current",
+          "device",
+          "user_agent",
+          "browser_id",
+          "ip",
+          "network",
+          "country",
+          "where",
+          "usual_network",
+          "method",
+          "step_up_reason",
+          "started_at",
+          "last_seen_at",
+          "ended_at",
+          "ended_reason",
+          "expires_at",
+          "duration_s"
+        ],
+        "title": "SessionOut",
+        "type": "object"
+      },
+      "ShopMailOut": {
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "business_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Name"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "provider_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Ref"
+          },
+          "purpose": {
+            "title": "Purpose",
+            "type": "string"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "template": {
+            "title": "Template",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "business_name",
+          "purpose",
+          "template",
+          "status",
+          "attempts",
+          "created_at"
+        ],
+        "title": "ShopMailOut",
+        "type": "object"
+      },
+      "SignInIn": {
+        "properties": {
+          "code": {
+            "maxLength": 12,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "SignInIn",
         "type": "object"
       },
       "SimAccount": {
@@ -4966,6 +5697,57 @@
           "action"
         ],
         "title": "StepAction",
+        "type": "object"
+      },
+      "StepUpSend": {
+        "properties": {
+          "channel": {
+            "description": "where to send the code",
+            "pattern": "^(whatsapp|email)$",
+            "title": "Channel",
+            "type": "string"
+          },
+          "ticket": {
+            "maxLength": 2000,
+            "minLength": 10,
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "channel"
+        ],
+        "title": "StepUpSend",
+        "type": "object"
+      },
+      "StepUpVerify": {
+        "properties": {
+          "channel": {
+            "description": "the channel the code came from",
+            "pattern": "^(whatsapp|email)$",
+            "title": "Channel",
+            "type": "string"
+          },
+          "code": {
+            "maxLength": 12,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "ticket": {
+            "maxLength": 2000,
+            "minLength": 10,
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket",
+          "code",
+          "channel"
+        ],
+        "title": "StepUpVerify",
         "type": "object"
       },
       "StyleIn": {
@@ -5458,43 +6240,16 @@
         "title": "TicketDetail",
         "type": "object"
       },
-      "TicketIn": {
-        "additionalProperties": false,
-        "properties": {
-          "category": {
-            "default": "question",
-            "enum": [
-              "question",
-              "problem",
-              "billing",
-              "whatsapp",
-              "other"
-            ],
-            "title": "Category",
-            "type": "string"
-          },
-          "message": {
-            "maxLength": 4000,
-            "minLength": 1,
-            "title": "Message",
-            "type": "string"
-          },
-          "subject": {
-            "maxLength": 160,
-            "minLength": 1,
-            "title": "Subject",
-            "type": "string"
-          }
-        },
-        "required": [
-          "subject",
-          "message"
-        ],
-        "title": "TicketIn",
-        "type": "object"
-      },
       "TicketMessageOut": {
         "properties": {
+          "attachments": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/AttachmentOut"
+            },
+            "title": "Attachments",
+            "type": "array"
+          },
           "author": {
             "enum": [
               "shop",
@@ -5783,6 +6538,17 @@
             ],
             "title": "Latency Ms"
           },
+          "llm_calls": {
+            "title": "Llm Calls",
+            "type": "integer"
+          },
+          "llm_calls_by_stage": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Llm Calls By Stage",
+            "type": "object"
+          },
           "model": {
             "anyOf": [
               {
@@ -5816,7 +6582,9 @@
           "output_tokens",
           "cost_inr",
           "latency_ms",
-          "checks_failed"
+          "checks_failed",
+          "llm_calls",
+          "llm_calls_by_stage"
         ],
         "title": "TurnRow",
         "type": "object"
@@ -5825,10 +6593,6 @@
         "properties": {
           "conversations": {
             "title": "Conversations",
-            "type": "integer"
-          },
-          "extra_conversations": {
-            "title": "Extra Conversations",
             "type": "integer"
           },
           "included_conversations": {
@@ -5844,10 +6608,6 @@
           },
           "numbers": {
             "title": "Numbers",
-            "type": "integer"
-          },
-          "overage_estimate_paise": {
-            "title": "Overage Estimate Paise",
             "type": "integer"
           },
           "period_end": {
@@ -5889,8 +6649,6 @@
           "numbers",
           "team",
           "included_conversations",
-          "extra_conversations",
-          "overage_estimate_paise",
           "period_start",
           "period_end"
         ],
@@ -6221,6 +6979,56 @@
         ],
         "title": "Who",
         "type": "object"
+      },
+      "salesai__api__routes__admin_auth__TicketIn": {
+        "properties": {
+          "ticket": {
+            "maxLength": 2000,
+            "minLength": 10,
+            "title": "Ticket",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket"
+        ],
+        "title": "TicketIn",
+        "type": "object"
+      },
+      "salesai__api__routes__support__TicketIn": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "default": "question",
+            "enum": [
+              "question",
+              "problem",
+              "billing",
+              "whatsapp",
+              "other"
+            ],
+            "title": "Category",
+            "type": "string"
+          },
+          "message": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Message",
+            "type": "string"
+          },
+          "subject": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Subject",
+            "type": "string"
+          }
+        },
+        "required": [
+          "subject",
+          "message"
+        ],
+        "title": "TicketIn",
+        "type": "object"
       }
     }
   },
@@ -6231,6 +7039,583 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/v1/auth/events": {
+      "get": {
+        "operationId": "events_admin_v1_auth_events_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/EventOut"
+                  },
+                  "title": "Response Events Admin V1 Auth Events Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Console sign-in activity, newest first: sign-ins, refused attempts, locks, ended sessions",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/extend": {
+      "post": {
+        "operationId": "extend_admin_v1_auth_extend_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExtendIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Extend Admin V1 Auth Extend Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Extend the session with a fresh authenticator code",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/logout": {
+      "post": {
+        "operationId": "logout_admin_v1_auth_logout_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End this session now (only this one; it needs no code)",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/me": {
+      "get": {
+        "operationId": "me_admin_v1_auth_me_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Me Admin V1 Auth Me Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Who is signed in and until when",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/sessions": {
+      "get": {
+        "operationId": "sessions_admin_v1_auth_sessions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionOut"
+                  },
+                  "title": "Response Sessions Admin V1 Auth Sessions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every console session: where from, on what, how it was proven, for how long",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/sessions/revoke-others": {
+      "post": {
+        "operationId": "revoke_others_admin_v1_auth_sessions_revoke_others_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeAllIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "title": "Response Revoke Others Admin V1 Auth Sessions Revoke Others Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End every other session (or all, with include_this_session). Needs a fresh authenticator code",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/sessions/{session_id}/revoke": {
+      "post": {
+        "operationId": "revoke_session_admin_v1_auth_sessions__session_id__revoke_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End one session. Needs a fresh authenticator code",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/sign-in": {
+      "post": {
+        "operationId": "sign_in_admin_v1_auth_sign_in_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignInIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sign In Admin V1 Auth Sign In Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The authenticator code. Returns a session, or a ticket when more codes (WhatsApp, email) are needed as well",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/step-up/send": {
+      "post": {
+        "operationId": "step_up_send_admin_v1_auth_step_up_send_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpSend"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Step Up Send Admin V1 Auth Step Up Send Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send one code, by WhatsApp or email, to the founder (needs a ticket)",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/step-up/status": {
+      "post": {
+        "operationId": "step_up_status_admin_v1_auth_step_up_status_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/salesai__api__routes__admin_auth__TicketIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Step Up Status Admin V1 Auth Step Up Status Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Where a sign-in stands (so a page refresh loses nothing). Sends nothing",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
+    "/admin/v1/auth/step-up/verify": {
+      "post": {
+        "operationId": "step_up_verify_admin_v1_auth_step_up_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpVerify"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Step Up Verify Admin V1 Auth Step Up Verify Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One code. Returns the console session, or the ticket's progress when more is needed",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
     "/api/v1/analytics": {
       "get": {
         "operationId": "analytics_api_v1_analytics_get",
@@ -7151,7 +8536,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Permanently delete your shop and every trace of its data",
+        "summary": "Delete your shop and every trace of its data after a grace period (60 days by default); you can cancel until then",
         "tags": [
           "business"
         ]
@@ -7261,68 +8646,9 @@
         ]
       }
     },
-    "/api/v1/business/ai": {
+    "/api/v1/business/deletion/cancel": {
       "post": {
-        "operationId": "toggle_ai_api_v1_business_ai_post",
-        "parameters": [
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AiToggle"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BusinessOut"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Pause or resume the AI for the whole business (needs the confirmation code)",
-        "tags": [
-          "business"
-        ]
-      }
-    },
-    "/api/v1/business/ai/code": {
-      "post": {
-        "operationId": "ai_code_api_v1_business_ai_code_post",
+        "operationId": "cancel_my_deletion_api_v1_business_deletion_cancel_post",
         "parameters": [
           {
             "in": "header",
@@ -7346,7 +8672,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/OtpSent"
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Cancel My Deletion Api V1 Business Deletion Cancel Post",
+                  "type": "object"
                 }
               }
             },
@@ -7363,7 +8693,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Send a confirmation code to your own number before switching the AI",
+        "summary": "Cancel a scheduled deletion; the assistant and renewals go back as they were",
         "tags": [
           "business"
         ]
@@ -7411,6 +8741,59 @@
           }
         },
         "summary": "Download all of your shop's data as JSON (never includes lowest prices, tokens or secrets)",
+        "tags": [
+          "business"
+        ]
+      }
+    },
+    "/api/v1/business/platform-access": {
+      "get": {
+        "operationId": "platform_access_api_v1_business_platform_access_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlatformAccessOut"
+                  },
+                  "title": "Response Platform Access Api V1 Business Platform Access Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Who from the platform team looked at your shop's data, when, and why (ADR 0028)",
         "tags": [
           "business"
         ]
@@ -8850,6 +10233,180 @@
         ]
       }
     },
+    "/api/v1/mock-pay/{ref}": {
+      "get": {
+        "operationId": "mock_page_api_v1_mock_pay__ref__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "return",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Return"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The stand-in payment page (test gateway only)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/mock-pay/{ref}/cancel": {
+      "post": {
+        "operationId": "mock_cancel_api_v1_mock_pay__ref__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "return",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Return"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Mock Cancel Api V1 Mock Pay  Ref  Cancel Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Leave the stand-in payment page without paying",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
+    "/api/v1/mock-pay/{ref}/paid": {
+      "post": {
+        "operationId": "mock_paid_api_v1_mock_pay__ref__paid_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ref",
+            "required": true,
+            "schema": {
+              "title": "Ref",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "return",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Return"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Mock Paid Api V1 Mock Pay  Ref  Paid Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The stand-in for the gateway's callback: mark the payment as paid, then return to the app",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/numbers": {
       "get": {
         "operationId": "numbers_api_v1_numbers_get",
@@ -9616,6 +11173,71 @@
         ]
       }
     },
+    "/api/v1/operator/alerts/deliveries": {
+      "get": {
+        "operationId": "alert_deliveries_api_v1_operator_alerts_deliveries_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeliveryOut"
+                  },
+                  "title": "Response Alert Deliveries Api V1 Operator Alerts Deliveries Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Every attempt to tell the founder: when, which way, accepted or not (ADR 0053)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/alerts/{alert_id}/resolve": {
       "post": {
         "operationId": "resolve_alert_api_v1_operator_alerts__alert_id__resolve_post",
@@ -9667,6 +11289,259 @@
         ]
       }
     },
+    "/api/v1/operator/audit/agent/runs": {
+      "get": {
+        "operationId": "runs_api_v1_operator_audit_agent_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "outcome",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(replied|reaction_only|no_reply|blocked|superseded|failed)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Outcome"
+            }
+          },
+          {
+            "in": "query",
+            "name": "trigger",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^(turn_detection|follow_back|takeover)$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trigger"
+            }
+          },
+          {
+            "in": "query",
+            "name": "business_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Business Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Runs Api V1 Operator Audit Agent Runs Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agent runs, newest first, filterable",
+        "tags": [
+          "admin-audit"
+        ]
+      }
+    },
+    "/api/v1/operator/audit/agent/runs/{run_id}": {
+      "get": {
+        "operationId": "run_api_v1_operator_audit_agent_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Api V1 Operator Audit Agent Runs  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One run: what woke it, each model call, the decision, the replies, and the time at each step",
+        "tags": [
+          "admin-audit"
+        ]
+      }
+    },
+    "/api/v1/operator/audit/agent/summary": {
+      "get": {
+        "operationId": "summary_api_v1_operator_audit_agent_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 7,
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Summary Api V1 Operator Audit Agent Summary Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Agent audit: runs by outcome and trigger, total model cost, latency, how well turn detection waited",
+        "tags": [
+          "admin-audit"
+        ]
+      }
+    },
     "/api/v1/operator/billing": {
       "get": {
         "operationId": "billing_summary_api_v1_operator_billing_get",
@@ -9713,6 +11588,318 @@
           }
         },
         "summary": "Platform billing summary: subscriptions by status, MRR, collections, outstanding",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/boards/growth": {
+      "get": {
+        "operationId": "growth_api_v1_operator_boards_growth_get",
+        "parameters": [
+          {
+            "description": "Look back this many days",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Look back this many days",
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Growth Api V1 Operator Boards Growth Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Growth: signed up, number connected, first AI reply, first commitment, paid; trials, churn, support load",
+        "tags": [
+          "admin-boards"
+        ]
+      }
+    },
+    "/api/v1/operator/boards/health": {
+      "get": {
+        "operationId": "health_api_v1_operator_boards_health_get",
+        "parameters": [
+          {
+            "description": "Look back this many days",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "Look back this many days",
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Health Api V1 Operator Boards Health Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Health: queues, dead letters, alerts, numbers needing attention, model and send failure rates",
+        "tags": [
+          "admin-boards"
+        ]
+      }
+    },
+    "/api/v1/operator/boards/money": {
+      "get": {
+        "operationId": "money_api_v1_operator_boards_money_get",
+        "parameters": [
+          {
+            "description": "Look back this many days",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Look back this many days",
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Money Api V1 Operator Boards Money Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Money: MRR, ARPU, variable cost per shop split model and channel, margin per shop",
+        "tags": [
+          "admin-boards"
+        ]
+      }
+    },
+    "/api/v1/operator/boards/sales": {
+      "get": {
+        "operationId": "sales_api_v1_operator_boards_sales_get",
+        "parameters": [
+          {
+            "description": "Look back this many days",
+            "in": "query",
+            "name": "days",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "description": "Look back this many days",
+              "maximum": 90,
+              "minimum": 1,
+              "title": "Days",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Sales Api V1 Operator Boards Sales Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Sales outcome: autonomy, lead to commitment, owner-confirmed wins, what the reply checks stopped",
+        "tags": [
+          "admin-boards"
+        ]
+      }
+    },
+    "/api/v1/operator/break-glass/{grant_id}": {
+      "delete": {
+        "operationId": "end_break_glass_api_v1_operator_break_glass__grant_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "grant_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Grant Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End a grant now",
         "tags": [
           "operator"
         ]
@@ -9959,6 +12146,249 @@
         ]
       }
     },
+    "/api/v1/operator/businesses/{business_id}/break-glass": {
+      "post": {
+        "operationId": "open_break_glass_api_v1_operator_businesses__business_id__break_glass_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GrantIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Open Break Glass Api V1 Operator Businesses  Business Id  Break Glass Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open a time-boxed grant to read this shop's conversations (needs a reason; audited; the shop can see it)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/businesses/{business_id}/conversations": {
+      "get": {
+        "operationId": "break_glass_conversations_api_v1_operator_businesses__business_id__conversations_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "grant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Grant"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Break Glass Conversations Api V1 Operator Businesses  Business Id  Conversations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A shop's conversations (break-glass: needs ?grant=)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/businesses/{business_id}/conversations/{conversation_id}/messages": {
+      "get": {
+        "operationId": "break_glass_messages_api_v1_operator_businesses__business_id__conversations__conversation_id__messages_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "grant",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Grant"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response Break Glass Messages Api V1 Operator Businesses  Business Id  Conversations  Conversation Id  Messages Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "One conversation's messages (break-glass: needs ?grant=)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/businesses/{business_id}/export": {
       "get": {
         "operationId": "export_api_v1_operator_businesses__business_id__export_get",
@@ -10051,6 +12481,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Reason"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -10075,7 +12515,81 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Short-lived owner access for support (audited)",
+        "summary": "Short-lived owner access for support: needs a stated reason, which the shop can see (audited)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/businesses/{business_id}/meta-usage": {
+      "get": {
+        "description": "Delivered messages per number, the free allowance, who pays (the shop's own WhatsApp account or ours) and an\nestimated cost. Platform-only: a shop never sees this view. Meta's invoice is the source of truth.",
+        "operationId": "meta_usage_api_v1_operator_businesses__business_id__meta_usage_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "YYYY-MM, UTC",
+            "in": "query",
+            "name": "month",
+            "required": true,
+            "schema": {
+              "description": "YYYY-MM, UTC",
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$",
+              "title": "Month",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Meta Usage Api V1 Operator Businesses  Business Id  Meta Usage Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Estimated Meta message charges for a shop's month (ADR 0026)",
         "tags": [
           "operator"
         ]
@@ -10351,6 +12865,71 @@
         ]
       }
     },
+    "/api/v1/operator/mail": {
+      "get": {
+        "operationId": "shop_mail_api_v1_operator_mail_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ShopMailOut"
+                  },
+                  "title": "Response Shop Mail Api V1 Operator Mail Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mail sent to shop owners: what, to which shop, and whether it went (ADR 0054)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
     "/api/v1/operator/queues": {
       "get": {
         "operationId": "queues_api_v1_operator_queues_get",
@@ -10595,6 +13174,61 @@
           }
         },
         "summary": "All tickets, waiting-for-support first",
+        "tags": [
+          "support"
+        ]
+      }
+    },
+    "/api/v1/operator/support/attachments/{attachment_id}": {
+      "get": {
+        "operationId": "picture_for_support_api_v1_operator_support_attachments__attachment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A picture on any ticket",
         "tags": [
           "support"
         ]
@@ -12263,6 +14897,61 @@
         ]
       }
     },
+    "/api/v1/support/attachments/{attachment_id}": {
+      "get": {
+        "operationId": "my_picture_api_v1_support_attachments__attachment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/*": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A picture on one of your tickets",
+        "tags": [
+          "support"
+        ]
+      }
+    },
     "/api/v1/support/tickets": {
       "get": {
         "operationId": "my_tickets_api_v1_support_tickets_get",
@@ -12339,7 +15028,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TicketIn"
+                "$ref": "#/components/schemas/salesai__api__routes__support__TicketIn"
               }
             }
           },
@@ -12496,6 +15185,84 @@
           }
         },
         "summary": "Add to a ticket (reopens it if it was resolved)",
+        "tags": [
+          "support"
+        ]
+      }
+    },
+    "/api/v1/support/tickets/{ticket_id}/messages/{message_id}/attachments": {
+      "post": {
+        "operationId": "add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "ticket_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Ticket Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "title": "Message Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachmentOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attach a picture (PNG, JPEG or WebP, up to 3 MB, up to 3 per message) to one of your own messages",
         "tags": [
           "support"
         ]

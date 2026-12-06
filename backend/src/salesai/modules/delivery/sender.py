@@ -9,8 +9,9 @@ import uuid
 from typing import Any
 
 from salesai import ratelimit
+from salesai.alerts import raise_alert
 from salesai.db import Database, required
-from salesai.events.outbox import emit
+from salesai.events.outbox import announce_change, emit
 from salesai.modules.channels import ChannelRegistry, SendResult
 from salesai.modules.handoffs import create_handoff
 from salesai.obs import SEND_RESULTS, bind
@@ -47,6 +48,9 @@ class OutboundSender:
                 if p.get("message_id"):
                     msg = await (await c.execute("SELECT * FROM messages WHERE id=%s", (p["message_id"],))).fetchone()
 
+            if msg is not None and action in ("send_text", "send_reaction") and msg["status"] != "queued":
+                return                                                                # already sent or cancelled: a repeated request does nothing
+
             # --- send-time checks
             human = bool(p.get("human"))
             if not human and conv["version"] != p["version"]:                        # INV-7 (an owner's own message is never stale)
@@ -66,13 +70,17 @@ class OutboundSender:
                 raise Defer(wait, "per-number rate limit")
 
             ref, channel = await self.channels.number(bid, num["id"])
+            if not human and await self._moved(bid, cid, p["version"]):          # the last look before Meta: a customer message that landed while the rate limit and token were being read
+                await self._cancel(bid, msg, "superseded")
+                return
             if action in ("mark_read", "typing"):
                 if p.get("inbound_wa_id"):
-                    res = await channel.mark_read(ref, p["inbound_wa_id"], typing=True)
+                    res = await channel.mark_read(ref, p["inbound_wa_id"], typing=action == "typing")      # reading alone shows ticks; only 'typing' shows the indicator
                     if not res.ok and res.permanent == "token_invalid":
                         await self._number_problem(bid, num["id"], "disconnected", res)
-                async with self.db.tenant(bid) as c:
-                    await c.execute("UPDATE conversations SET state='typing' WHERE id=%s AND version=%s", (cid, p["version"]))
+                if action == "typing":
+                    async with self.db.tenant(bid) as c:
+                        await c.execute("UPDATE conversations SET state='typing' WHERE id=%s AND version=%s", (cid, p["version"]))
                 return
             if action == "send_reaction":
                 res = await channel.send_reaction(ref, cust["wa_id"], p["inbound_wa_id"], p["emoji"])
@@ -85,12 +93,15 @@ class OutboundSender:
                       last: bool, version: int) -> None:
         if res.ok:
             SEND_RESULTS.labels("ok").inc()
+            log.info("sent %s", "a reaction" if msg and msg.get("kind") == "reaction" else "a reply part")
             async with self.db.tenant(bid) as c:
                 if msg:
                     await c.execute("UPDATE messages SET status='sent', wa_message_id=%s, sent_at=now() WHERE id=%s", (res.message_id, msg["id"]))
                 await c.execute(
                     "UPDATE conversations SET last_outbound_at=now(), state = CASE WHEN %s AND version=%s THEN 'idle' ELSE state END WHERE id=%s",
                     (last, version, cid))
+                if last:
+                    await announce_change(c, bid, cid)                            # the reply is out: the clock plans the follow-back from the real send time
             return
         if res.retryable:
             SEND_RESULTS.labels("retry").inc()
@@ -102,6 +113,11 @@ class OutboundSender:
             await self._number_problem(bid, number_id, "disconnected" if res.permanent == "token_invalid" else "restricted", res)
         await self._fail(bid, cid, msg, res.permanent or "other", f"{res.error_code}: {res.error}")
         raise NonRetryable(f"send failed permanently: {res.permanent}")
+
+    async def _moved(self, bid: uuid.UUID, cid: uuid.UUID, version: int) -> bool:
+        async with self.db.tenant(bid) as c:
+            row = await (await c.execute("SELECT version FROM conversations WHERE id=%s", (cid,))).fetchone()
+        return row is None or row["version"] != version
 
     async def _cancel(self, bid: uuid.UUID, msg: dict[str, Any] | None, why: str) -> None:
         if msg and msg["status"] == "queued":
@@ -115,10 +131,9 @@ class OutboundSender:
             if msg:
                 await c.execute("UPDATE messages SET status='failed', error=%s WHERE id=%s", (f"{kind}: {detail}"[:500], msg["id"]))
             await create_handoff(c, bid, cid, "system_failure", f"Reply could not be delivered ({kind}): {detail}", pause_minutes=None)
-        import json
         async with self.db.system_tx() as s:
-            await s.execute("INSERT INTO operator_alerts (business_id, severity, kind, message, detail) VALUES (%s,'warning','send_failed',%s,%s::jsonb)",
-                            (bid, f"Outbound message failed: {kind}", json.dumps({"detail": detail[:300], "conversation_id": str(cid)})))
+            await raise_alert(s, "medium", "send_failed", f"Outbound message failed: {kind}", business_id=bid, dedup_key=kind,
+                              detail={"detail": detail[:300], "conversation_id": str(cid)})
 
     async def _number_problem(self, bid: uuid.UUID, number_id: uuid.UUID, status: str, res: SendResult) -> None:
         async with self.db.tenant(bid) as c:

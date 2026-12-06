@@ -132,7 +132,7 @@ from salesai.modules.catalog import PolicyIn, ProductIn, VariantIn, repo  # noqa
 
 FAST_CONV = {"first_check_ms": 20, "max_wait_ms": 1500, "min_quiet_complete_ms": 60, "min_quiet_incomplete_ms": 250,
              "default_gap_ms": 100, "owner_pause_minutes": 120, "business_hours_behavior": "reply_normally",
-             "nudge_after_minutes": 240, "history_messages": 20}
+             "nudge_after_minutes": 240, "history_tokens": 6000}
 FAST_TIMING = {"read_delay": {"mu": 3.0, "sigma": 0.2, "min_ms": 10, "max_ms": 40},
                "typing_ms_per_char": {"mu": 0.5, "sigma": 0.1, "min_ms": 0, "max_ms": 2},
                "part_gap": {"mu": 3.0, "sigma": 0.2, "min_ms": 10, "max_ms": 40}, "max_total_delay_ms": 900, "slower_multiplier": 2.5}

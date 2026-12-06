@@ -17,13 +17,13 @@ TEMPLATES: dict[str, dict[str, str]] = {
         "en": "🛍️ {{1}}: new {{2}} captured.\nCustomer: {{3}}\nDetails: {{4}}\nPlease confirm it in the dashboard or reply 'won {{5}}'.",
         "hi": "🛍️ {{1}}: नया {{2}} मिला।\nग्राहक: {{3}}\nविवरण: {{4}}\nकृपया डैशबोर्ड में पुष्टि करें या 'won {{5}}' भेजें।",
     },
-    "daily_summary": {
-        "en": "📊 {{1}} — daily summary\n{{2}}",
-        "hi": "📊 {{1}} — दैनिक सारांश\n{{2}}",
-    },
     "operator_alert": {          # platform team only (alert routing); the parameter is one line of text
         "en": "Sales AI platform alert: {{1}}",
         "hi": "Sales AI प्लेटफ़ॉर्म अलर्ट: {{1}}",
+    },
+    "usage_warning": {           # ADR 0032: a plan is a cap with no charge per conversation; this tells the owner how close they are
+        "en": "📊 {{1}}: {{2}} of the {{3}} conversations in your plan are used this month. {{4}}",
+        "hi": "📊 {{1}}: इस महीने आपके प्लान की {{3}} बातचीत में से {{2}} इस्तेमाल हो चुकी हैं। {{4}}",
     },
     "disconnect_alert": {
         "en": "⚠️ {{1}}: your WhatsApp number {{2}} is disconnected. The AI assistant has been paused. Reason: {{3}}",

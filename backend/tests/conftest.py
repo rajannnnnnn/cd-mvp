@@ -3,11 +3,13 @@ roles are bootstrapped from db/bootstrap_roles.sql and migrations are applied ex
 production. Set TEST_PG_SUPERUSER_URL to point at another server."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 import uuid
@@ -18,9 +20,12 @@ import psycopg
 import pytest
 import pytest_asyncio
 
+if sys.platform == "win32":   # psycopg's async mode cannot use Windows' default (Proactor) event loop
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+
 ROOT = Path(__file__).resolve().parents[2]
 SUPER = os.environ.get("TEST_PG_SUPERUSER_URL", "postgresql://postgres@127.0.0.1:5432/postgres")
-PW = {"owner": "owner_pw", "user": "user_pw", "pricing": "pricing_pw", "system": "system_pw"}
+PW = {"owner": "owner_pw", "user": "user_pw", "pricing": "pricing_pw", "system": "system_pw", "console": "console_pw"}
 
 
 def _with_db(url: str, db: str, user: str | None = None, pw: str | None = None) -> str:
@@ -38,10 +43,12 @@ def pg_urls() -> dict[str, str]:
     with psycopg.connect(SUPER, autocommit=True) as c:
         c.execute(f'CREATE DATABASE "{name}"')
     subprocess.run(  # noqa: S603
-        ["psql", _with_db(SUPER, name), "-v", "ON_ERROR_STOP=1", "-q",  # noqa: S607
+        [shutil.which("psql") or "psql", "-v", "ON_ERROR_STOP=1", "-q",  # which(): finds psql.cmd on Windows
          "-v", f"owner_pw={PW['owner']}", "-v", f"user_pw={PW['user']}",
-         "-v", f"pricing_pw={PW['pricing']}", "-v", f"system_pw={PW['system']}",
-         "-f", str(ROOT / "db" / "bootstrap_roles.sql")],
+         "-v", f"pricing_pw={PW['pricing']}", "-v", f"system_pw={PW['system']}", "-v", f"console_pw={PW['console']}",
+         "-f", str(ROOT / "db" / "bootstrap_roles.sql"),
+         _with_db(SUPER, name)],       # connection string LAST: Windows psql ignores options placed after it
+
         check=True, capture_output=True,
     )
     urls = {
@@ -49,6 +56,7 @@ def pg_urls() -> dict[str, str]:
         "owner": _with_db(SUPER, name, "app_owner", PW["owner"]),
         "user": _with_db(SUPER, name, "app_user", PW["user"]),
         "pricing": _with_db(SUPER, name, "app_pricing", PW["pricing"]),
+        "console": _with_db(SUPER, name, "app_console", PW["console"]),
         "system": _with_db(SUPER, name, "app_system", PW["system"]),
     }
     from salesai.migrate import run_migrations
@@ -65,10 +73,20 @@ def env(pg_urls: dict[str, str]) -> dict[str, str]:
         "DATABASE_URL": pg_urls["user"],
         "PRICING_DATABASE_URL": pg_urls["pricing"],
         "SYSTEM_DATABASE_URL": pg_urls["system"],
+        "CONSOLE_DATABASE_URL": pg_urls["console"],
         "MIGRATION_DATABASE_URL": pg_urls["owner"],
+        "SIMULATOR_ENABLED": "true",       # the test world plays customers through the product's in-process stand-in network; the product itself defaults to the real thing
+        "OTP_CHANNEL": "simulator",
+        "OWNER_WA_ALERTS": "true",           # the product defaults to off; the test world keeps the alert code under test, one test pins the default
+        "LLM_PROVIDER": "local",             # the tests run the deterministic stand-in; the product itself defaults to OpenRouter
         "MASTER_KEY": base64.b64encode(b"k" * 32).decode(),
         "JWT_SECRET": "test-jwt-secret-0123456789abcdefghij",
         "OTP_SECRET": "test-otp-secret-0123456789abcdefghij",
+        "ADMIN_JWT_SECRET": "test-admin-secret-0123456789abcdefgh",
+        "FOUNDER_EMAIL": "founder@chatdeal.example",         # the founder is three settings: number, email, authenticator secret (ADR 0056)
+        "FOUNDER_TOTP_SECRET": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+        "ADMIN_EMAIL_FROM": "ChatDeal Access <access@chatdeal.example>",
+        "FOUNDER_PHONE": "+919999900000",    # the one founder (ADR 0047); the console admits no other number
         "META_APP_SECRET": "test-app-secret",
         "META_VERIFY_TOKEN": "test-verify-token",
         "OTP_MIN_INTERVAL_S": "0",
@@ -90,7 +108,7 @@ async def db(env: dict[str, str]):  # noqa: ARG001
     from salesai.db import Database
 
     s = get_settings()
-    database = Database(s.database_url, s.pricing_database_url, s.system_database_url, 10)
+    database = Database(s.database_url, s.pricing_database_url, s.system_database_url, 10, s.console_database_url)
     await database.open()
     yield database
     await database.close()
@@ -109,6 +127,13 @@ async def rt(env: dict[str, str], request: pytest.FixtureRequest):  # noqa: ARG0
         prefix = f"{{salesai:e2e{uuid.uuid4().hex[:6]}}}:"
         factory = lambda _db, _s: RedisQueue(url, prefix=prefix, backoff_base=0.05)  # noqa: E731
     runtime = await Runtime.create(get_settings(), queue_factory=factory)
+    gateway_send = runtime.worker(["outbound.actions"], tenant_cap=None)
+
+    async def pump_gateway() -> None:
+        """While the web side waits for a sign-in code, run the gateway's real send queue inline (as World.drain does)."""
+        await runtime.relay.publish_batch()
+        await gateway_send.run_once()
+    runtime.pump = pump_gateway
     yield runtime
     await runtime.close()
 
@@ -157,7 +182,7 @@ def redis_url():
 async def app(rt):
     from salesai.api.app import create_app
 
-    return create_app(rt, "web")
+    return create_app(rt, "all")        # the shop app and the founder's console together; tests/test_admin_auth.py checks each role on its own
 
 
 @pytest_asyncio.fixture
@@ -167,3 +192,21 @@ async def client(app):
         yield c
 
 
+# ---- a fake Meta Graph server, shared by every test that connects a number (Embedded Signup completion)
+@pytest.fixture(scope="module")
+def graph():
+    from tests.fake_graph import FakeGraph
+    g = FakeGraph()
+    g.start()
+    yield g
+    g.stop()
+
+
+@pytest.fixture
+def signup_on(rt, graph):
+    s = rt.settings
+    saved = (s.meta_app_id, s.meta_config_id, s.meta_graph_base)
+    s.meta_app_id, s.meta_config_id, s.meta_graph_base = "123456789", "cfg-1", graph.base
+    graph.reset()
+    yield graph
+    s.meta_app_id, s.meta_config_id, s.meta_graph_base = saved

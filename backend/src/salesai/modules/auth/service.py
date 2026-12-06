@@ -10,9 +10,11 @@
 Tenant context is derived from the session's business, never from anything the client sends (HLD Security)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -22,8 +24,9 @@ import jwt
 from salesai import crypto
 from salesai.config import Settings
 from salesai.db import Conn, Database, required
-from salesai.modules.channels import ChannelRegistry
-from salesai.phone import normalize_phone, wa_id
+from salesai.events.outbox import emit
+from salesai.gateway_wait import wait_for_gateway
+from salesai.phone import normalize_phone
 
 log = logging.getLogger("salesai.auth")
 
@@ -39,7 +42,7 @@ class Principal:
     account_id: uuid.UUID
     session_id: uuid.UUID
     business_id: uuid.UUID | None
-    role: str                      # owner | staff | operator
+    role: str                      # owner | staff (shop app) | operator (admin app only)
     phone: str
     impersonated_by: uuid.UUID | None = None
 
@@ -61,9 +64,16 @@ class TokenPair:
     role: str
 
 
+async def _wait_a_moment() -> None:
+    await asyncio.sleep(0.1)
+
+
 class AuthService:
-    def __init__(self, db: Database, channels: ChannelRegistry, settings: Settings):
-        self.db, self.channels, self.s = db, channels, settings
+    def __init__(self, db: Database, settings: Settings, *, pump: Callable[[], Awaitable[None]] = _wait_a_moment):
+        # The web component never sends a WhatsApp message (ADR 0025): it asks the gateway and waits for the answer.
+        # `pump` is what happens between looks at the answer: in production the gateway is another process and we simply
+        # wait; tests run the real send queue inline there, as World.drain does everywhere.
+        self.db, self.s, self.pump = db, settings, pump
         self._revoked_cache: dict[uuid.UUID, tuple[float, bool]] = {}
 
     # ------------------------------------------------------------------ one-time codes
@@ -93,33 +103,67 @@ class AuthService:
                 (phone, self._hash(phone, code), self.s.otp_ttl_s, ip))
         # Sign-up is open: any valid mobile number gets a code (a number's existence is not a secret). Blocked accounts get none.
         if acct is None or acct["status"] == "active":
-            ref, channel = self.channels.platform_sender()
-            res = await channel.send_template(ref, wa_id(phone), "otp_login", acct["language"] if acct else "en", [code])
-            if not res.ok:
-                log.error("otp delivery failed: %s", res.error)
+            ok, error = await self._deliver(phone, code, acct["language"] if acct else "en")
+            if not ok:
+                log.error("otp delivery failed: %s", error)
                 if not self.s.otp_accept_any:
                     raise AuthError("delivery_failed", "We couldn't send the code to WhatsApp. Please try again.", 502)
         return {"status": "sent", "expires_in": self.s.otp_ttl_s}
 
-    async def confirm_code(self, phone: str, code: str) -> None:
-        """Step-up check for a signed-in person: the code just sent to their own number (see request_otp) must match. It is used once.
-        OTP_ACCEPT_ANY (never in production) accepts any non-empty code, as at sign-in."""
-        if not code.strip():
-            raise AuthError("invalid_code", "Enter the code.")
-        wrong = False
+    async def _deliver(self, phone: str, code: str, language: str) -> tuple[bool, str | None]:
+        """Ask the gateway to send the code and wait (briefly) for its answer, so a failure still reaches the person who is
+        waiting for the code. If the gateway does not answer in time the request is marked failed, so that a gateway coming
+        back later never sends a code nobody is waiting for."""
         async with self.db.system_tx() as c:
-            if not self.s.otp_accept_any:
-                ch = await (await c.execute(
-                    """SELECT id, code_hash, attempts FROM otp_challenges
-                       WHERE phone=%s AND consumed_at IS NULL AND expires_at > now() ORDER BY created_at DESC LIMIT 1 FOR UPDATE""", (phone,))).fetchone()
-                if ch is None:
-                    raise AuthError("invalid_code", "That code is wrong or has expired.")
-                if ch["attempts"] >= self.s.otp_max_attempts:
-                    raise AuthError("locked", "Too many wrong attempts. Request a new code.", 429)
-                wrong = not crypto.constant_time_equal(ch["code_hash"], self._hash(phone, code.strip()))
-                await c.execute("UPDATE otp_challenges SET attempts = attempts + 1 WHERE id=%s" if wrong else "UPDATE otp_challenges SET consumed_at = now() WHERE id=%s", (ch["id"],))
-        if wrong:
+            row = await (await c.execute(
+                "INSERT INTO otp_deliveries (phone, language, code, expires_at) VALUES (%s,%s,%s, now() + make_interval(secs => %s)) RETURNING id",
+                (phone, language, code, self.s.otp_ttl_s))).fetchone()
+            delivery_id = required(row, "otp delivery")["id"]
+            await emit(c, "platform.otp_requested", {"delivery_id": delivery_id}, business_id=None)
+        async def look() -> tuple[bool, str | None] | None:
+            status, error = await self._delivery_state(delivery_id)
+            return None if status == "pending" else (status == "sent", error)
+
+        async def give_up() -> tuple[bool, str | None] | None:
+            async with self.db.system_tx() as c:
+                gave_up = await (await c.execute(
+                    "UPDATE otp_deliveries SET status='failed', error='the gateway did not answer in time', code=NULL "
+                    "WHERE id=%s AND status='pending' RETURNING 1", (delivery_id,))).fetchone()
+            return (False, "the gateway did not answer in time") if gave_up else None
+
+        return await wait_for_gateway(look, give_up, self.pump, self.s.otp_delivery_wait_s)
+
+    async def _delivery_state(self, delivery_id: uuid.UUID) -> tuple[str, str | None]:
+        async with self.db.system_tx() as c:
+            r = required(await (await c.execute("SELECT status, error FROM otp_deliveries WHERE id=%s", (delivery_id,))).fetchone(), "otp delivery")
+        return r["status"], r["error"]
+
+    async def _check_challenge(self, c: Conn, phone: str, code: str) -> tuple[dict[str, Any], bool]:
+        """The newest open challenge for the number and whether `code` is wrong for it. Raises when there is none or it is locked."""
+        ch = await (await c.execute(
+            """SELECT id, code_hash, attempts FROM otp_challenges
+               WHERE phone=%s AND consumed_at IS NULL AND expires_at > now() ORDER BY created_at DESC LIMIT 1 FOR UPDATE""", (phone,))).fetchone()
+        if ch is None:
             raise AuthError("invalid_code", "That code is wrong or has expired.")
+        if ch["attempts"] >= self.s.otp_max_attempts:
+            raise AuthError("locked", "Too many wrong attempts. Request a new code.", 429)
+        return ch, not crypto.constant_time_equal(ch["code_hash"], self._hash(phone, code.strip()))
+
+    async def consume_code(self, raw_phone: str, code: str) -> bool:
+        """Check a one-time code and use it up, and do nothing else: no account is created and no session issued. The admin
+        sign-in's first step. It never honours OTP_ACCEPT_ANY: the demo setting cannot apply to the founder's console."""
+        try:
+            phone = normalize_phone(raw_phone)
+        except ValueError:
+            return False
+        async with self.db.system_tx() as c:
+            try:
+                ch, wrong = await self._check_challenge(c, phone, code)
+            except AuthError:
+                return False
+            await c.execute("UPDATE otp_challenges SET attempts = attempts + 1 WHERE id=%s" if wrong else
+                            "UPDATE otp_challenges SET consumed_at = now() WHERE id=%s", (ch["id"],))
+        return not wrong
 
     async def verify_otp(self, raw_phone: str, code: str, ip: str | None, device: str | None, source: str | None = None) -> TokenPair | dict[str, Any]:
         """Exchange a code for a session. A number that has no account yet is signed up on the spot; one with no business gets a
@@ -136,14 +180,7 @@ class AuthService:
         async with self.db.system_tx() as c:
             ch = None
             if not self.s.otp_accept_any:
-                ch = await (await c.execute(
-                    """SELECT id, code_hash, attempts FROM otp_challenges
-                       WHERE phone=%s AND consumed_at IS NULL AND expires_at > now() ORDER BY created_at DESC LIMIT 1 FOR UPDATE""", (phone,))).fetchone()
-                if ch is None:
-                    raise AuthError("invalid_code", "That code is wrong or has expired.")
-                if ch["attempts"] >= self.s.otp_max_attempts:
-                    raise AuthError("locked", "Too many wrong attempts. Request a new code.", 429)
-                wrong = not crypto.constant_time_equal(ch["code_hash"], self._hash(phone, code.strip()))
+                ch, wrong = await self._check_challenge(c, phone, code)
             if wrong:        # count the failure and COMMIT it before raising (a raise inside the tx would roll it back)
                 assert ch is not None
                 await c.execute("UPDATE otp_challenges SET attempts = attempts + 1 WHERE id=%s", (ch["id"],))
@@ -163,8 +200,8 @@ class AuthService:
                            WHERE bu.account_id=%s AND b.status <> 'churned' ORDER BY b.name""", (acct["id"],))).fetchall()
         if wrong or acct is None:
             raise AuthError("invalid_code", "That code is wrong or has expired.")
-        if acct["platform_role"] == "operator":
-            return await self._issue(acct, None, "operator", device, ip)
+        # A platform operator gets no operator session here: the founder's console has its own sign-in with a second factor
+        # (ADR 0028), and nothing the public application issues can open it. An operator's own shop, if any, still works.
         if not memberships:
             return await self._issue(acct, None, "setup", device, ip)       # new here: the only thing they can do is set up a business
         if len(memberships) == 1:
@@ -225,7 +262,7 @@ class AuthService:
 
     async def _role(self, c: Conn, acct: dict[str, Any], bid: uuid.UUID | None) -> str | None:
         if bid is None:
-            return "operator" if acct["platform_role"] == "operator" else "setup"
+            return "setup"
         r = await (await c.execute("SELECT role FROM business_users WHERE account_id=%s AND business_id=%s", (acct["id"], bid))).fetchone()
         return r["role"] if r else None
 
@@ -317,19 +354,30 @@ class AuthService:
         self._revoked_cache.pop(principal.session_id, None)
 
     async def sessions(self, principal: Principal) -> list[dict[str, Any]]:
+        """The shop owner sees every device signed in to the shop, with whose number it is; everyone else sees their own."""
+        owner_view = principal.role == "owner" and principal.business_id is not None
+        cond, args = ("s.business_id=%s", (principal.business_id,)) if owner_view else ("s.account_id=%s", (principal.account_id,))
         async with self.db.system_tx() as c:
             rows = await (await c.execute(
-                """SELECT DISTINCT ON (family_id) id, family_id, device_label, ip, created_at, last_used_at FROM auth_sessions
-                   WHERE account_id=%s AND revoked_at IS NULL AND expires_at > now() ORDER BY family_id, created_at DESC""", (principal.account_id,))).fetchall()
+                f"""SELECT DISTINCT ON (s.family_id) s.id, s.family_id, s.device_label, s.ip, s.created_at, s.last_used_at, a.phone,
+                           COALESCE(bu.name, a.name) AS name
+                    FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
+                    LEFT JOIN business_users bu ON bu.account_id = s.account_id AND bu.business_id = s.business_id
+                    WHERE {cond} AND s.revoked_at IS NULL AND s.expires_at > now() ORDER BY s.family_id, s.created_at DESC""", args)).fetchall()  # noqa: S608 (cond is one of two fixed strings)
+        rows = sorted(rows, key=lambda x: x["created_at"], reverse=True)
         cur = None
         async with self.db.system_tx() as c:
             r = await (await c.execute("SELECT family_id FROM auth_sessions WHERE id=%s", (principal.session_id,))).fetchone()
             cur = r["family_id"] if r else None
-        return [{"id": str(x["family_id"]), "device": x["device_label"], "ip": x["ip"], "signed_in_at": x["created_at"], "current": x["family_id"] == cur} for x in rows]
+        return [{"id": str(x["family_id"]), "device": x["device_label"], "ip": x["ip"], "signed_in_at": x["created_at"], "current": x["family_id"] == cur,
+                 "phone": x["phone"], "name": x["name"]} for x in rows]
 
     async def revoke_family(self, principal: Principal, family_id: uuid.UUID) -> bool:
         async with self.db.system_tx() as c:
-            r = await c.execute("UPDATE auth_sessions SET revoked_at = now() WHERE family_id=%s AND account_id=%s AND revoked_at IS NULL", (family_id, principal.account_id))
+            if principal.role == "owner" and principal.business_id is not None:       # the owner signs out any device of the shop
+                r = await c.execute("UPDATE auth_sessions SET revoked_at = now() WHERE family_id=%s AND business_id=%s AND revoked_at IS NULL", (family_id, principal.business_id))
+            else:
+                r = await c.execute("UPDATE auth_sessions SET revoked_at = now() WHERE family_id=%s AND account_id=%s AND revoked_at IS NULL", (family_id, principal.account_id))
         self._revoked_cache.clear()
         return r.rowcount > 0
 

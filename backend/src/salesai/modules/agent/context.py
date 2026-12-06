@@ -45,6 +45,14 @@ class TurnContext:
     def qualification(self) -> dict[str, Any]:
         return self.conv.get("qualification") or {}
 
+    @property
+    def customer_style(self) -> dict[str, Any]:
+        """How this customer writes, from their own messages in this chat (ADR 0041): rules, no model, this customer only."""
+        from salesai.modules.agent.style import style_of
+        said = [m["body"] for m in self.history if m["sender"] == "customer" and m.get("body")]
+        said += [m["body"] for m in self.unanswered if m.get("body") and m["id"] not in {h.get("id") for h in self.history}]
+        return style_of(said)
+
     def candidate(self, variant_id: uuid.UUID | str) -> dict[str, Any] | None:
         return next((c for c in self.candidates if str(c["variant_id"]) == str(variant_id)), None)
 
@@ -64,7 +72,7 @@ class TurnContext:
                              "body": m["body"] if m["sender"] == "customer" else redact_amounts(m["body"])} for m in self.history],
             },
             "unanswered": [{"id": str(m["id"]), "kind": m["kind"], "text": m["body"]} for m in self.unanswered],
-            "customer": {"name": self.customer.get("name"), "style": self.customer.get("profile") or {}},
+            "customer": {"name": self.customer.get("name"), "style": self.customer_style},
         }
 
 
@@ -80,19 +88,48 @@ def _public_qualification(q: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+DEFAULT_HISTORY_TOKENS = 6000   # how much of the conversation the model is given when a shop has not set its own (conversation_settings.history_tokens)
+HISTORY_ROWS_MAX = 600         # a ceiling on rows read, so a very long chat costs one bounded query
+MIN_HISTORY = 4                # the newest few messages are always kept, however long they are
+
+
+def estimate_tokens(text: str | None) -> int:
+    """A language-neutral estimate of what a message costs the model in tokens (no tokenizer to install, and the same rule for every language): about a
+    quarter of a token per Latin-range character, and about two thirds per character of any other script (Indian scripts take many more tokens per letter)."""
+    s = text or ""
+    basic = sum(1 for ch in s if ord(ch) < 128)
+    return 4 + basic // 4 + ((len(s) - basic) * 2 + 2) // 3
+
+
+def within_budget(rows_newest_first: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:
+    """The newest messages that fit the token budget, oldest first. The newest MIN_HISTORY are kept even if they alone are over it."""
+    kept: list[dict[str, Any]] = []
+    used = 0
+    for m in rows_newest_first:
+        cost = estimate_tokens(m.get("body"))
+        if len(kept) >= MIN_HISTORY and used + cost > budget:
+            break
+        kept.append(m)
+        used += cost
+    return list(reversed(kept))
+
+
 async def load(db: Database, business_id: uuid.UUID, conversation_id: uuid.UUID, now: datetime) -> TurnContext:
     async with db.tenant(business_id) as c:
         business = required(await (await c.execute("SELECT * FROM businesses WHERE id=%s", (business_id,))).fetchone(), "business")
         conv = required(await (await c.execute("SELECT * FROM conversations WHERE id=%s", (conversation_id,))).fetchone(), "conv")
         customer = required(await (await c.execute("SELECT * FROM customers WHERE id=%s", (conv["customer_id"],))).fetchone(), "customer")
-        number = required(await (await c.execute("SELECT * FROM whatsapp_numbers WHERE id=%s", (conv["whatsapp_number_id"],))).fetchone(), "number")
+        number = required(await (await c.execute(                 # no access token here: only the send part reads it (INV-11, ADR 0020)
+            "SELECT id, business_id, channel, phone_number_id, display_phone, verified_name, status, quality_rating, coexistence "
+            "FROM whatsapp_numbers WHERE id=%s", (conv["whatsapp_number_id"],))).fetchone(), "number")
         unanswered = await (await c.execute(
             """SELECT id, kind, body, wa_message_id, created_at FROM messages
                WHERE conversation_id=%s AND direction='in' AND NOT answered ORDER BY created_at, id""", (conversation_id,))).fetchall()
-        n = int((business["conversation_settings"] or {}).get("history_messages", 20))
-        history = list(reversed(await (await c.execute(
-            """SELECT id, sender, body, kind, created_at FROM messages WHERE conversation_id=%s AND (answered OR direction='out')
-               ORDER BY created_at DESC, id DESC LIMIT %s""", (conversation_id, n))).fetchall()))
+        budget = int((business["conversation_settings"] or {}).get("history_tokens", DEFAULT_HISTORY_TOKENS))
+        history = within_budget(await (await c.execute(       # a reply that was cancelled before it was sent (a newer message arrived) was never seen by the customer
+            """SELECT id, sender, body, kind, created_at FROM messages
+               WHERE conversation_id=%s AND (answered OR direction='out') AND NOT (direction='out' AND status IN ('cancelled', 'failed'))
+               ORDER BY created_at DESC, id DESC LIMIT %s""", (conversation_id, HISTORY_ROWS_MAX))).fetchall(), budget)
         recent_customer = " ".join([m["body"] or "" for m in unanswered] + [m["body"] or "" for m in history if m["sender"] == "customer"][-2:])
         candidates = await catalog.retrieve(c, recent_customer, limit=8)
         focus = (conv["qualification"] or {}).get("focus_variant_id")
@@ -100,14 +137,16 @@ async def load(db: Database, business_id: uuid.UUID, conversation_id: uuid.UUID,
             extra = await (await c.execute("SELECT * FROM catalog_public WHERE variant_id=%s", (focus,))).fetchone()
             if extra:
                 candidates.append(extra)
-        style = await (await c.execute("SELECT situation, customer_text, owner_reply FROM style_examples ORDER BY created_at DESC LIMIT 8")).fetchall()
+        style = await (await c.execute("SELECT situation, customer_text, owner_reply FROM style_examples ORDER BY created_at DESC, id DESC LIMIT 8")).fetchall()
         repeat = await (await c.execute(
             """SELECT 1 FROM deals d JOIN conversations cv ON cv.id = d.conversation_id
                WHERE cv.customer_id=%s AND d.status='won' LIMIT 1""", (customer["id"],))).fetchone()
         prior_ai = await (await c.execute(
             "SELECT 1 FROM messages WHERE conversation_id=%s AND direction='out' AND sender='ai' LIMIT 1", (conversation_id,))).fetchone()
+        owner = await (await c.execute("SELECT name FROM business_users WHERE role='owner' ORDER BY created_at LIMIT 1")).fetchone()
     return TurnContext(business=business, conv=conv, customer=customer, number=number, unanswered=unanswered, history=history,
-                       candidates=candidates, style_examples=style, is_repeat=repeat is not None, has_prior_ai_message=prior_ai is not None, now=now)
+                       candidates=candidates, style_examples=style, is_repeat=repeat is not None, has_prior_ai_message=prior_ai is not None, now=now,
+                       extra={"owner_name": owner["name"] if owner else None})
 
 
 # ---------------------------------------------------------------- business profile -> text for directives

@@ -13,11 +13,19 @@ from salesai.config import ALL_QUEUES
 from salesai.db import jsonb
 from salesai.events.outbox import emit
 from salesai.modules.tenants import (
+    MIN_REASON,
+    active_grant,
     add_cloud_number,
     add_simulated_number,
     create_business,
     delete_tenant,
+    end_grant,
     export_tenant,
+    list_conversations,
+    open_grant,
+    platform_audit,
+    read_messages,
+    shop_audit,
 )
 from salesai.phone import normalize_phone
 
@@ -83,6 +91,8 @@ class AlertOut(BaseModel):
     message: str
     created_at: datetime
     resolved_at: datetime | None
+    occurrences: int = 1                     # how many times this same cause has happened while open (ADR 0029)
+    last_seen_at: datetime | None = None
 
 
 @router.get("/businesses", response_model=list[TenantRow], summary="Tenants with connection status, quality, AI status, volume and error rates (FR-OP-1)")
@@ -109,7 +119,7 @@ async def create(body: NewBusiness, rt: RT, p: Operator) -> Any:
         owner = normalize_phone(body.owner_phone)
     except ValueError as e:
         raise ApiError(422, "invalid_phone", "Enter a valid mobile number with country code.") from e
-    cb = await create_business(rt.db, rt.settings.master_key_bytes, name=body.name, owner_phone=owner, owner_name=body.owner_name, timezone=body.timezone,
+    cb = await create_business(rt.db, rt.settings.master_key_or_none, name=body.name, owner_phone=owner, owner_name=body.owner_name, timezone=body.timezone,
                                plan=body.plan, language=body.language, ai_enabled=body.ai_enabled)
     if body.simulated_number:
         if not rt.settings.simulator_enabled:
@@ -129,6 +139,8 @@ async def add_number(business_id: uuid.UUID, body: CloudNumberIn, rt: RT, p: Ope
 @router.patch("/businesses/{business_id}", status_code=204)
 async def patch_business(business_id: uuid.UUID, body: TenantPatch, rt: RT, p: Operator) -> None:
     d = body.model_dump(exclude_unset=True)
+    if d.get("ai_enabled"):
+        await rt.billing.assert_can_run(business_id)     # the assistant is the platform team's switch; an ended subscription still blocks it
     async with rt.db.tenant(business_id) as c:
         for k, v in d.items():
             if v is None:
@@ -136,17 +148,74 @@ async def patch_business(business_id: uuid.UUID, body: TenantPatch, rt: RT, p: O
             await c.execute(f"UPDATE businesses SET {k}=%s WHERE id=%s", (jsonb(v) if k == "limits" else v, business_id))  # noqa: S608
         await c.execute("INSERT INTO audit_log (business_id, actor_account_id, actor_label, action, entity, detail) VALUES (%s,%s,'operator','operator.updated','business',%s)",
                         (business_id, p.account_id, jsonb({"fields": sorted(d)})))
+    async with rt.db.system_tx() as s:                  # the platform's own trail outlives the shop (ADR 0030)
+        await platform_audit(s, actor_account_id=p.account_id, actor_label="operator", action="operator.updated",
+                             business_id=business_id, detail={"fields": sorted(d), **({"ai_enabled": d["ai_enabled"]} if "ai_enabled" in d else {})})
 
 
-@router.post("/businesses/{business_id}/impersonate", summary="Short-lived owner access for support (audited)")
-async def impersonate(business_id: uuid.UUID, rt: RT, p: Operator) -> dict[str, Any]:
+class Reason(BaseModel):
+    reason: str = Field(min_length=MIN_REASON, max_length=300, description="Why you need this. The shop's owner can read it; do not put a customer's name here.")
+
+
+class GrantIn(Reason):
+    minutes: int = Field(15, ge=1, le=60)
+
+
+@router.post("/businesses/{business_id}/impersonate", summary="Short-lived owner access for support: needs a stated reason, which the shop can see (audited)")
+async def impersonate(business_id: uuid.UUID, body: Reason, rt: RT, p: Operator) -> dict[str, Any]:
     pair = await rt.auth.impersonate(p, business_id, None)
+    reason = body.reason.strip()
+    async with rt.db.system_tx() as s:
+        await platform_audit(s, actor_account_id=p.account_id, actor_label="operator", action="operator.impersonation",
+                             business_id=business_id, detail={"expires_in": pair.expires_in, "reason": reason})
+    await shop_audit(rt.db, business_id, p.account_id, "platform.impersonated", {"reason": reason, "minutes": pair.expires_in // 60})
     return {"access_token": pair.access_token, "refresh_token": pair.refresh_token, "expires_in": pair.expires_in, "business_id": str(business_id), "role": "owner"}
+
+
+# ---------------------------------------------------------------- break-glass: reading a shop's conversations (ADR 0028)
+@router.post("/businesses/{business_id}/break-glass", status_code=201, summary="Open a time-boxed grant to read this shop's conversations (needs a reason; audited; the shop can see it)")
+async def open_break_glass(business_id: uuid.UUID, body: GrantIn, rt: RT, p: Operator) -> dict[str, Any]:
+    return await open_grant(rt.db, p.account_id, business_id, body.reason, body.minutes)
+
+
+async def _grant(rt: Any, p: Any, business_id: uuid.UUID, grant: uuid.UUID | None) -> dict[str, Any]:
+    g = await active_grant(rt.db, p.account_id, business_id, grant)
+    if g is None:
+        raise ApiError(403, "break_glass_required", "Reading a shop's conversations needs an open break-glass grant for that shop. Open one with a reason first.")
+    return g
+
+
+@router.get("/businesses/{business_id}/conversations", summary="A shop's conversations (break-glass: needs ?grant=)")
+async def break_glass_conversations(business_id: uuid.UUID, rt: RT, p: Operator, grant: uuid.UUID | None = None) -> list[dict[str, Any]]:
+    return await list_conversations(rt.db, await _grant(rt, p, business_id, grant))
+
+
+@router.get("/businesses/{business_id}/conversations/{conversation_id}/messages", summary="One conversation's messages (break-glass: needs ?grant=)")
+async def break_glass_messages(business_id: uuid.UUID, conversation_id: uuid.UUID, rt: RT, p: Operator, grant: uuid.UUID | None = None) -> list[dict[str, Any]]:
+    return await read_messages(rt.db, await _grant(rt, p, business_id, grant), conversation_id)
+
+
+@router.delete("/break-glass/{grant_id}", status_code=204, summary="End a grant now")
+async def end_break_glass(grant_id: uuid.UUID, rt: RT, p: Operator) -> None:
+    if not await end_grant(rt.db, p.account_id, grant_id):
+        raise ApiError(404, "not_found", "That grant is not open.")
+
+
+@router.get("/businesses/{business_id}/meta-usage", summary="Estimated Meta message charges for a shop's month (ADR 0026)")
+async def meta_usage(business_id: uuid.UUID, rt: RT, p: Operator,
+                     month: Annotated[str, Query(pattern=r"^\d{4}-(0[1-9]|1[0-2])$", description="YYYY-MM, UTC")]) -> dict[str, Any]:
+    """Delivered messages per number, the free allowance, who pays (the shop's own WhatsApp account or ours) and an
+    estimated cost. Platform-only: a shop never sees this view. Meta's invoice is the source of truth."""
+    year, mon = (int(x) for x in month.split("-"))
+    return await rt.meta_usage.month(business_id, year, mon)
 
 
 @router.get("/businesses/{business_id}/export", summary="Per-tenant data export (no floors, tokens or secrets)")
 async def export(business_id: uuid.UUID, rt: RT, p: Operator) -> dict[str, Any]:
-    return await export_tenant(rt.db, business_id)
+    out = await export_tenant(rt.db, business_id)
+    async with rt.db.system_tx() as s:
+        await platform_audit(s, actor_account_id=p.account_id, actor_label="operator", action="tenant.exported", business_id=business_id)
+    return out
 
 
 @router.delete("/businesses/{business_id}", summary="Hard-delete a tenant and every trace of its data (DPDP)")
@@ -157,7 +226,11 @@ async def delete(business_id: uuid.UUID, rt: RT, p: Operator, confirm_name: Anno
         raise ApiError(404, "not_found", "Business not found.")
     if b["name"] != confirm_name:
         raise ApiError(422, "confirmation_mismatch", "Type the business name exactly to confirm deletion.")
-    return {"deleted": await delete_tenant(rt.db, business_id, rt.queue)}
+    counts = await delete_tenant(rt.db, business_id, rt.queue)
+    async with rt.db.system_tx() as s:                  # recorded after the shop is gone, so it survives the deletion (DPDP)
+        await platform_audit(s, actor_account_id=p.account_id, actor_label="operator", action="tenant.deleted",
+                             business_id=business_id, detail={"rows_deleted": counts})
+    return {"deleted": counts}
 
 
 @router.get("/alerts", response_model=list[AlertOut])
@@ -165,7 +238,47 @@ async def alerts(rt: RT, p: Operator, resolved: bool = False, limit: Annotated[i
     async with rt.db.system_tx() as c:
         return await (await c.execute(
             """SELECT a.*, b.name AS business_name FROM operator_alerts a LEFT JOIN businesses b ON b.id=a.business_id
-               WHERE (a.resolved_at IS NOT NULL) = %s ORDER BY a.created_at DESC LIMIT %s""", (resolved, limit))).fetchall()
+               WHERE (a.resolved_at IS NOT NULL) = %s ORDER BY a.last_seen_at DESC LIMIT %s""", (resolved, limit))).fetchall()
+
+
+class DeliveryOut(BaseModel):
+    id: int
+    alert_id: int | None
+    kind: str                                # alert | digest | recovery
+    severity: str
+    sink: str                                # email | webhook | whatsapp
+    ok: bool
+    provider_ref: str | None = None          # for email through SES: the message id to look up in the SES console
+    error: str | None = None
+    items: int = 1
+    created_at: datetime
+
+
+@router.get("/alerts/deliveries", response_model=list[DeliveryOut], summary="Every attempt to tell the founder: when, which way, accepted or not (ADR 0053)")
+async def alert_deliveries(rt: RT, p: Operator, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> Any:
+    async with rt.db.system_tx() as c:
+        return await (await c.execute("SELECT * FROM alert_deliveries ORDER BY id DESC LIMIT %s", (limit,))).fetchall()
+
+
+class ShopMailOut(BaseModel):
+    id: int
+    business_name: str | None
+    purpose: str                             # billing | support | account | updates
+    template: str
+    status: str                              # pending | sent | failed | skipped
+    attempts: int
+    provider_ref: str | None = None
+    error: str | None = None                 # why it failed or was skipped; never an address
+    created_at: datetime
+    sent_at: datetime | None = None
+
+
+@router.get("/mail", response_model=list[ShopMailOut], summary="Mail sent to shop owners: what, to which shop, and whether it went (ADR 0054)")
+async def shop_mail(rt: RT, p: Operator, limit: Annotated[int, Query(ge=1, le=200)] = 50) -> Any:
+    async with rt.db.system_tx() as c:
+        return await (await c.execute(
+            """SELECT o.id, b.name AS business_name, o.purpose, o.template, o.status, o.attempts, o.provider_ref, o.error, o.created_at, o.sent_at
+               FROM mail_outbox o LEFT JOIN businesses b ON b.id = o.business_id ORDER BY o.id DESC LIMIT %s""", (limit,))).fetchall()
 
 
 @router.post("/alerts/{alert_id}/resolve", status_code=204)
@@ -221,9 +334,13 @@ class WebhookOut(BaseModel):
 @router.get("/webhooks", response_model=list[WebhookOut], summary="Raw webhook log (FR-OP-3)")
 async def webhooks(rt: RT, p: Operator, limit: Annotated[int, Query(ge=1, le=100)] = 50) -> Any:
     async with rt.db.system_tx() as c:
-        rows = await (await c.execute("SELECT id, received_at, processed_at, error, payload FROM webhook_events ORDER BY id DESC LIMIT %s", (limit,))).fetchall()
+        rows = await (await c.execute("SELECT id, received_at, processed_at, error, payload, signature_valid FROM webhook_events ORDER BY id DESC LIMIT %s", (limit,))).fetchall()
     out = []
     for r in rows:
+        if r["payload"] is None:
+            out.append({"id": r["id"], "received_at": r["received_at"], "processed_at": r["processed_at"], "error": r["error"],
+                        "summary": "unreadable body" if r["signature_valid"] else "rejected: bad signature"})
+            continue
         ch = (r["payload"].get("entry") or [{}])[0].get("changes") or [{}]
         v = ch[0].get("value", {})
         kinds = [k for k in ("messages", "statuses", "message_echoes") if v.get(k)] or [ch[0].get("field", "?")]
@@ -250,6 +367,8 @@ class TurnRow(BaseModel):
     cost_inr: float
     latency_ms: int | None
     checks_failed: int
+    llm_calls: int                      # model calls this turn made (planner + writer attempts + checker), failures included
+    llm_calls_by_stage: dict[str, int]
 
 
 @router.get("/turns", response_model=list[TurnRow], summary="Recent AI turns: decision metadata, model, tokens, cost, latency (FR-OP-2) — no customer content")
@@ -257,10 +376,12 @@ async def turns(rt: RT, p: Operator, limit: Annotated[int, Query(ge=1, le=200)] 
     async with rt.db.system_tx() as c:
         rows = await (await c.execute(
             """SELECT t.id, b.name AS business_name, t.created_at, t.decision->>'intent' AS intent, t.model, t.input_tokens, t.output_tokens, t.cost_micros, t.latency_ms,
-                      CASE WHEN jsonb_typeof(t.decision->'checks'->'attempts') = 'array' THEN jsonb_array_length(t.decision->'checks'->'attempts') ELSE 0 END AS attempts
+                      CASE WHEN jsonb_typeof(t.decision->'checks'->'attempts') = 'array' THEN jsonb_array_length(t.decision->'checks'->'attempts') ELSE 0 END AS attempts,
+                      COALESCE((t.decision->'llm'->>'calls')::int, 0) AS llm_calls, COALESCE(t.decision->'llm'->'by_stage', '{}'::jsonb) AS llm_by_stage
                FROM turns t JOIN businesses b ON b.id=t.business_id ORDER BY t.created_at DESC LIMIT %s""", (limit,))).fetchall()
     return [TurnRow(id=r["id"], business_name=r["business_name"], created_at=r["created_at"], intent=r["intent"], model=r["model"], input_tokens=r["input_tokens"],
-                    output_tokens=r["output_tokens"], cost_inr=round((r["cost_micros"] or 0) / 1_000_000, 4), latency_ms=r["latency_ms"], checks_failed=max(0, int(r["attempts"]) - 1)) for r in rows]
+                    output_tokens=r["output_tokens"], cost_inr=round((r["cost_micros"] or 0) / 1_000_000, 4), latency_ms=r["latency_ms"], checks_failed=max(0, int(r["attempts"]) - 1),
+                    llm_calls=int(r["llm_calls"]), llm_calls_by_stage=dict(r["llm_by_stage"] or {})) for r in rows]
 
 
 class CostRow(BaseModel):

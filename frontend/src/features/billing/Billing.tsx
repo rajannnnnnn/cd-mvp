@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ArrowRight, CheckCircle2, CreditCard, Download, FileText, Gauge, Sparkles } from 'lucide-react'
 import { api, ok, type Schemas } from '@/api/client'
@@ -56,7 +56,10 @@ function Checkout({ invoice, mode, onClose }: { invoice: Invoice; mode: string; 
   const [result, setResult] = useState<Schemas['PaidInvoice'] | null>(null)
   const pay = useMutation({
     mutationFn: () => ok(api.POST('/api/v1/billing/invoices/{invoice_id}/pay', { params: { path: { invoice_id: invoice.id } } })),
-    onSuccess: (r) => { setResult(r); qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['business'] }); qc.invalidateQueries({ queryKey: ['invoices'] }); if (r.status === 'paid') toast(tr('Payment received. Thank you!')) },
+    onSuccess: (r) => {
+      // a hosted payment page (the stand-in gateway in test setups): go there, and come back to this page when it is done
+      if (r.payment.checkout_url) { window.location.assign(`${r.payment.checkout_url}?return=${encodeURIComponent(window.location.pathname)}`); return }
+      setResult(r); qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['business'] }); qc.invalidateQueries({ queryKey: ['invoices'] }); if (r.status === 'paid') toast(tr('Payment received. Thank you!')) },
     onError: (e) => toast((e as Error).message, 'error'),
   })
   const paid = result?.status === 'paid'
@@ -65,6 +68,7 @@ function Checkout({ invoice, mode, onClose }: { invoice: Invoice; mode: string; 
       footer={paid ? <button className="btn btn-primary" onClick={onClose}>{tr('Done')}</button> : result ? <button className="btn btn-primary" onClick={onClose}>{tr('Close')}</button> :
         <><button className="btn btn-outline" onClick={onClose}>{tr('Cancel')}</button><button className="btn btn-primary" disabled={pay.isPending} onClick={() => pay.mutate()}>{pay.isPending ? <Spinner /> : <CreditCard className="h-4 w-4" />} {mode === 'manual' ? tr('Get payment details') : tr('Pay {amount}', { amount: rupees(invoice.total_paise) })}</button></>}>
       {mode === 'test' && <p className="mb-3 rounded-xl bg-accent-soft px-3 py-2 text-xs font-semibold text-[rgb(150_92_0)]">{tr('TEST MODE: no real money moves. Payments are settled instantly so you can try the whole flow.')}</p>}
+      {mode === 'mock' && <p className="mb-3 rounded-xl bg-accent-soft px-3 py-2 text-xs font-semibold text-[rgb(150_92_0)]">{tr('TEST MODE: you will be taken to a stand-in payment page. No real money moves.')}</p>}
       <div className="text-sm text-muted">{tr('Invoice')} {invoice.number} · {day(invoice.period_start)} → {day(invoice.period_end)}</div>
       <table className="mt-3 w-full text-sm"><tbody>
         {invoice.lines.map((l, i) => <tr key={i} className="border-b border-line/60"><td className="py-2 pr-3">{l.description}</td><td className="tnum py-2 text-right">{rupees(l.amount_paise)}</td></tr>)}
@@ -93,6 +97,13 @@ export default function BillingPage() {
   })
   const stop = useMutation({ mutationFn: () => ok(api.POST('/api/v1/billing/cancel')), onSuccess: () => { qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['business'] }); setCancel(false) } })
   const resume = useMutation({ mutationFn: () => ok(api.POST('/api/v1/billing/resume')), onSuccess: () => qc.invalidateQueries({ queryKey: ['billing'] }) })
+  useEffect(() => {          // back from a hosted payment page: it adds ?paid=1 or ?canceled=1
+    const q = new URLSearchParams(window.location.search)
+    if (q.get('paid')) { qc.invalidateQueries({ queryKey: ['billing'] }); qc.invalidateQueries({ queryKey: ['business'] }); qc.invalidateQueries({ queryKey: ['invoices'] }); toast(tr('Payment received. Thank you!')) }
+    else if (q.get('canceled')) toast(tr('Payment cancelled. You can pay any time from this page.'))
+    if (q.get('paid') || q.get('canceled')) window.history.replaceState(null, '', window.location.pathname)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   const openDoc = async (i: Invoice) => {
     try {
       const r = await api.GET('/api/v1/billing/invoices/{invoice_id}/document', { params: { path: { invoice_id: i.id } }, parseAs: 'text' })
@@ -128,7 +139,7 @@ export default function BillingPage() {
               <Meter label={tr('WhatsApp numbers')} used={d.usage.numbers} cap={d.limits.numbers ?? null} />
               <Meter label={tr('Team members')} used={d.usage.team} cap={d.limits.team ?? null} />
             </div>
-            {d.usage.extra_conversations > 0 && <p className="mt-4 rounded-xl bg-accent-soft px-3 py-2 text-[13px] text-[rgb(150_92_0)]">{tr('{n} conversations beyond your plan so far: about {amount} extra on your next invoice.', { n: d.usage.extra_conversations, amount: rupees(d.usage.overage_estimate_paise) })}</p>}
+            {d.usage.included_conversations != null && d.usage.conversations >= 0.8 * d.usage.included_conversations && <p className="mt-4 rounded-xl bg-accent-soft px-3 py-2 text-[13px] text-[rgb(150_92_0)]">{d.usage.conversations >= d.usage.included_conversations ? tr('You have reached the {cap} conversations in your plan this month. Your assistant keeps answering, and there is no extra charge. Upgrade to make room for next month.', { cap: d.usage.included_conversations }) : tr('{n} of your {cap} conversations are used this month. There is no extra charge; upgrade any time for more room.', { n: d.usage.conversations, cap: d.usage.included_conversations })}</p>}
             <div className="mt-5 flex flex-wrap gap-2">
               {(d.status === 'active' || d.status === 'past_due' || d.status === 'trialing') && !d.cancel_at_period_end && <button className="btn btn-ghost text-danger" onClick={() => setCancel(true)}>{d.status === 'trialing' ? tr('End my trial') : tr('Cancel plan')}</button>}
               {d.cancel_at_period_end && <button className="btn btn-outline" onClick={() => resume.mutate()}>{tr('Keep my plan')}</button>}
@@ -137,7 +148,7 @@ export default function BillingPage() {
           <section className="card card-pad">
             <div className="text-xs font-bold uppercase tracking-wide text-muted">{tr('What’s included')}</div>
             <ul className="mt-3 space-y-2 text-sm">{plans.find((p) => p.code === d.plan)?.features.map((f) => <li key={f} className="flex gap-2"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-brand" />{f}</li>) ?? <li>{tr('Everything, during the pilot.')}</li>}</ul>
-            <p className="mt-4 text-xs text-muted">{tr('Prices exclude 18% GST. Extra conversations beyond your plan are billed on the next invoice.')}</p>
+            <p className="mt-4 text-xs text-muted">{tr('Prices exclude 18% GST. There is no charge per conversation: your plan has a monthly count, and we will tell you well before you reach it.')}</p>
           </section>
         </div>)}
 

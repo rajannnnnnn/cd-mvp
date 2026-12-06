@@ -3,7 +3,7 @@
 **Read this first in every session** (see `CLAUDE.md`). It is the project's memory: where things stand, what is verified,
 what is open, and what to do next. Keep it current; update it at the end of every session.
 
-_Last updated: 2026-10-04._
+_Last updated: 2026-11-02._
 
 ## 1. The product in two paragraphs
 
@@ -29,7 +29,7 @@ Everything else about the product is real code, not mock-ups.
 - **Client-side-rendered app; static hosting is fine.** A marketing site comes first, then login.
 - **Voice notes are out of scope for now** (ADR 0015; the seam is kept).
 - **The frontend must be impressive and honest** for the co-founders, in English and Hindi, mobile first.
-- "Saathi" is a **placeholder brand** (`VITE_BRAND`); the founder has not chosen a name or legal entity.
+- The product is named **ChatDeal** (`VITE_BRAND`, renamed from the working name "Saathi" on the founder's instruction); the legal entity and domain are not chosen yet. Browser storage keys moved from `saathi.*` to `chatdeal.*` (everyone signs in once more). Infra identifiers (compose project `saathi`, image tags, Terraform names, `/opt/saathi`) are left as they are on purpose: renaming the compose project would orphan existing local database volumes.
 - No pull requests unless the founder asks.
 - **Full self-serve SaaS** (added 2026-10-04): marketing home, pricing and ad pages; sign-up and sign-in by mobile number with **any one-time code
   accepted for now** (the real OTP comes once the company exists); onboarding (business, products, WhatsApp, assistant preferences); shop
@@ -124,15 +124,19 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
 | Decision | Why it matters | Default if none |
 |---|---|---|
 | Confirm ADR 0006 (floor can surface as the final quoted price) or choose "stop above the floor" | Product behaviour and INV-1 interpretation | Keep as built |
-| Product name, domain, legal entity, contact address | Branding, legal pages, Meta account ownership | "Saathi", placeholder address |
+| Product name, domain, legal entity, contact address | Branding, legal pages, Meta account ownership | "ChatDeal"; domain and address still placeholders |
 | LLM vendor/model approval and an API key (paid) | Real evaluations, cost per conversation, pricing | Local stand-in only |
 | Meta developer account / test number / Tech Provider path | Real-world verification of the adapter | Simulated network only |
 | Pilot shops and categories (CR-5 excludes prohibited categories) | Seed data, evaluation scenarios | Demo shops |
-| Real plan prices, included conversations and overage rates | Placeholders are live on the pricing page and in invoices | ₹999 / ₹2,499 / ₹5,999 per month + 18% GST |
+| Real plan prices and included conversations (no overage rate: ADR 0032) | Placeholders are live on the pricing page and in invoices | ₹999 / ₹2,499 / ₹5,999 per month + 18% GST |
 | Company name, address and GSTIN for invoices and legal pages; a payment gateway account (Razorpay is the natural fit) | Invoices show bracketed placeholders; payments can only be collected by transfer | Placeholders; manual payments |
 | Default AI negotiation per item (recommended: off, owner opts in) | Product default | Off unless the owner enables |
 
 ## 7. Next steps, in priority order
+
+> **Superseded by `docs/PLAN_V1_LOCK.md` (2026-11-02).** That document is the locked v1 plan: the Meta
+> constraints as they stand now, unit economics, the four-phase build sequence, and ADRs 0025–0031. The
+> list below is kept because its items survive inside that plan, but read the plan first.
 
 **P0 – make the demo stack boringly reliable**
 1. Run `scripts/up.sh --demo` where a Docker daemon exists; fix whatever breaks (images, Caddy routes, CSP, `config.json`,
@@ -196,5 +200,241 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
   Settings → Support (ADR 0020, migration `0008_support.sql`): an owner or staff member opens a ticket in one step, support (operator console →
   Support) answers in the same thread, the owner can mark it sorted or reopen it by replying. Tests: `test_support.py`, `e2e/support.spec.ts`.
   Products and Offers hide their tick boxes until the owner presses **Select**; **Done** (or finishing a bulk action) hides them again.
-  Settings tabs are now Shop, Assistant (on/off, try it, selling style, when you step in, reply speed, optional My voice), Team, Numbers, Security, Support; old `?tab=voice` and `?tab=pacing` links land on Assistant.
+  Settings tabs are now Shop, Assistant (on/off, try it, selling style, when you step in, optional My voice), Team, Numbers, Security, Support; old `?tab=voice` and `?tab=pacing` links land on Assistant.
   Performance (docs/PERFORMANCE.md): per-action load test on 3M messages / 50 shops; found and fixed slow dashboard/analytics reads, 12 unindexed foreign keys (migrations 0009, 0010; guarded by a test) and an offer save that re-read every offer. ADR 0021 proposes grouping the tables into domains.
+  QA round (Jira DEAL-113 to DEAL-119; validation and plan in the session notes). Push A: DEAL-118 prices are plain numbers at every layer (input
+  filtering in `lib/money.ts` and `ui/inputs.tsx`, strict API money type with field-named messages, `CHECK > 0` in migration 0011 added NOT VALID so an
+  existing zero price cannot block the upgrade; find and fix such rows, then VALIDATE). DEAL-113 mandatory fields carry a red `*` (`Field required`) in
+  the product, offer, sign-up, support, shop-settings and team forms, with inline errors and focus on the first missing field. Tests: `test_money_input.py`
+  (including a property test), `lib/money.test.ts`, `e2e/forms.spec.ts`.
+
+- **Reply speed removed from Settings** (founder's instruction). Owners no longer choose Quick/Natural/Relaxed; the assistant keeps the stored `timing_params` (default natural pacing). The API field and the pacing engine (M8) are unchanged, so the control can return later without a rewrite.
+
+- **The assistant on/off switch is no longer the shop's** (founder's instruction). Owners and staff have no toggle in the app: Settings → Assistant lost the switch and its code step, `POST /business/ai` and `POST /business/ai/code` are gone (404), and `confirm_code` was removed with them. The platform team switches it in the operator console (`PATCH /operator/businesses/{id}` with `ai_enabled`; switching on is still refused for an ended subscription). When it is off, the menu says "AI assistant paused" and Home points to Support ("Contact support"); while it is on nothing is shown. Billing still pauses it automatically (trial end, cancellation). **Open question for the founder:** the owner's WhatsApp `stop` / `start` commands (PRD FR-CV-10) still work, because they are PRD behaviour; say if they should go too. Tests: `test_the_assistant_switch_belongs_to_the_platform_team_not_the_shop` (backend) and the owner browser spec; `test_api.py` and `test_billing.py` were re-run after the change, the full backend suite was not.
+
+
+- **Channel gateway, step 1 (2026-10-31).** Gateway part `forward` renamed `inbound` to match the agreed component design (receive / inbound / send):
+  `deploy/gateway/docker-compose.yml` (service, `INBOUND_CONCURRENCY`), `.env.example`, `scripts/stack.ps1` comment, ADR 0020. No code change; the queue
+  name `inbound.events` is unchanged. Checked with `docker compose config` only: **no Docker daemon, Postgres or uv on this machine, so the backend suite
+  was not run.** Still open from ADR 0020: (1) raw webhook log fidelity (exact bytes, signature header, keep bad-signature requests, `RAW_WEBHOOK_RETENTION_DAYS`),
+  (2) per-role secrets (only `send` needs `MASTER_KEY`), (3) agent context loader must not read `access_token_enc`, (4) `/metrics` ports for the monitor.
+  Next: do (1) and (2) test-first on a machine where the Postgres suite can run.
+
+- **Session 5 (planning only, 2026-11-02).** No product code changed. The founder asked for v1 to be finalised and locked, with Meta
+  treated as the primary constraint, and said to raise only feature-level questions. Output: **`docs/PLAN_V1_LOCK.md`** plus **ADRs
+  0025–0031** (component contract; channel cost as a budget; AI priorities, caching and evals; admin plane and founder dashboard;
+  platform alerting by email to the founder; auditing, retention and DPDP; per-tenant learning loop).
+  **Findings that change the plan, all from research this session:**
+  (a) Meta's AI Providers clause has been in force since 15 Jan 2026 — it permits a business to retain an AI provider as its service
+  provider, and **forbids using WhatsApp data to train or improve any model, even aggregated, except exclusively for that one business**;
+  this rules out the documented v2 cross-tenant learned models and bandit tuning, and is proposed to the founder as INV-13.
+  (b) Since **1 Oct 2026 service messages are billed** — 1,000 free per business number per month, then ~₹0.115 in India — and billing has
+  been per delivered message since Jul 2025, so **every part of a multi-part reply is now money**; nothing in the code counts Meta messages.
+  (c) **Prompt caching is not implemented** (no `cache_control` in the agent) and the cheap model slot still points at `claude-haiku-4-5`
+  ($1/$5) instead of `claude-haiku-5-5` ($0.10/$0.50) — together the largest cost item, removable at zero quality cost.
+  (d) Illustrative variable cost is **~₹2.6 per conversation**, which implies plan inclusions in the low hundreds, not thousands.
+  (e) The eval suite proves invariants but **not selling ability**, so it can pass while the assistant is safely useless.
+  (f) Embedded Signup v2 was deprecated 15 Oct 2026; our coexistence parameters are already correct, but the Apr 2026 `account_offboarded`
+  and `account_reconnected` webhooks are missing from the fixtures.
+  **Caveat:** Meta's own domains are blocked by this environment's network policy, so every Meta figure above comes from secondary 2026
+  sources and must be re-read against Meta's pages before pilot. The branch was also fast-forwarded from the Oct 12 commit to `b8445a9`.
+  **Still only on the founder's machine:** commit `ef05e4f` (client-rendered marketing pages, standalone web stack, `scripts/stack.sh`,
+  ADR 0024). ADR number 0024 is reserved for it; do not reuse.
+
+- **Session 5, build (2026-11-02).** Founder: build until the product is complete and only real keys (plus the
+  checks that need them) remain. Done and pushed so far:
+  - **LLM choice is configuration (ADR 0034), founder's default `openai/gpt-oss-20b` on every stage.** New
+    OpenAI-compatible adapter (Groq, Together, Fireworks, OpenRouter or self-hosted vLLM by `OPENAI_COMPAT_BASE_URL`);
+    per-stage vendor/model/effort; fallback with its own model; prices as data (`LLM_PRICES`); startup refuses an
+    unpriced model (it used to record turns as free), a vendor without its key, a non-claude model on anthropic, and
+    the local stand-in anywhere in production.
+  - **Prompt caching (ADR 0027):** stable context rendered first and byte-stable (the planner input used to start with
+    a timestamp, so nothing could ever cache); cache reads/writes priced per model and logged per call.
+  - **Benchmark harness** `backend/scripts/benchmark_models.py`: `cost` (free) and `run --yes` (spends money; ranks by
+    invariant failures, then quality, then latency, then cost). Candidates in `backend/benchmark/candidates.json`.
+  - Fixed two production-config tests broken by the new default model and strengthened them to assert each rule's own
+    reason (one case had been passing for an unrelated reason). Fixed two pre-existing CI failures (an import order,
+    an Optional row in `support.py`).
+  - Verified: the 46 LLM tests pass; ruff, mypy and the boundary check are clean. **A clean full-suite count is still
+    owed** — one run died with Postgres when the worker restarted, and the next run's summary line was lost; its only
+    failures were the two fixed tests and the known order-dependent flake.
+  - **Keys and budget:** founder can allot ₹500–600 for AI during testing. Plan: Groq free tier first, top up only if
+    rate limits break runs; no Claude comparison unless gpt-oss fails the evals. Needed from the founder:
+    `OPENAI_COMPAT_API_KEY` as an environment secret, and `api.groq.com` allowed under Network access (blocked here).
+  - **Local Postgres in this container:** server binaries at `/usr/lib/postgresql/16/bin`, data in
+    `/var/lib/postgresql/cdmvp`, run as user `postgres` on 127.0.0.1:5432 with trust auth;
+    `TEST_PG_SUPERUSER_URL=postgresql://postgres@127.0.0.1:5432/postgres`. It stops when the session worker restarts.
+  - **Languages:** the planner schema lists only `en/hi/hinglish` and scripts `latin/devanagari`; Tamil, Tanglish and
+    other Indian languages need those widened plus eval scenarios. Deferred by the founder.
+  - **Known issue (pre-existing, found 2026-11-02):** running `tests/test_conversation_flow.py` *before* `tests/evals` in one
+    pytest process makes two eval scenarios (`bargain-below-floor`, `order-flow`) get no reply at their fourth step. Proven
+    pre-existing: the same two fail identically with the reply-shape change stashed. The normal full-suite order runs
+    `tests/evals` first, so CI does not see it; evals alone pass 32/32. Likely leftover state from the conversation-flow
+    tests starving a later step. Reproduce: `pytest tests/test_conversation_flow.py tests/evals`.
+  - **RESOLVED same day (see the commit 'Prove shop isolation on every table'):** in `tests/test_tenant_isolation.py`, 11 of the
+    tables in `TENANT_TABLES` get no rows from `make_tenant` (style_examples, price_floors, offers, turns, negotiations,
+    deals, handoffs, knowledge_gaps, owner_messages, config_proposals, audit_log), so the cross-tenant read test passes
+    without proving anything for them, and newer shop tables (support, billing) are not listed at all. Row-level security
+    is very likely in place, but INV-5 requires it proven per table.
+  - **Fixed (2026-11-02):** the long-standing "flaky" raw-log tests (`test_gateway_raw_log.py`) were order-dependent test
+    bugs, not product bugs: one scanned every stored webhook and crashed on rows other tests had inserted without a raw
+    body; the other counted every rejected webhook in the session. Each now reads only its own rows.
+  - **The component split (ADR 0025), 2026-11-02.** Web, gateway and agent no longer import each other (boundary rule B9, baseline
+    now empty): sign-in codes, number connect, owner alerts and the reading of Meta's webhook each go through a request or event the
+    other side answers (migrations 0017-0020; `gateway_wait.py`; `channel_events` mailbox; new queue `conversation.events`). One
+    scheduler per component (`SCHEDULER_COMPONENT`). The agent's workers no longer need the Meta master key (`SENDING_QUEUES` is
+    just the gateway's send queue); the web API holds no Meta secret; the gateway and web parts are no longer asked for a model key.
+    Deploy: `deploy/db|web|gateway|agent` with their own `.env.example`, `scripts/stack.sh|ps1`, `deploy/README.md`, and
+    `tests/test_deploy_files.py` (reads the compose files as data, no Docker needed). **Not verified:** no image was built or started
+    (no Docker daemon); the compose files only pass `docker compose config` and the tests above.
+    **Still open from ADR 0025:** per-component database roles; the web API still holds the master key for the operator's manual
+    pilot-number registration; the platform-alert WhatsApp copy (Critical only) in the web scheduler still uses the platform token. The queue-stats API test now expects five queues (new `conversation.events`).
+  - **Platform alerts by email (ADR 0029), 2026-11-02.** Four severities (low, medium, high, critical; migration 0021). Every
+    component raises through `salesai/alerts.py::raise_alert`: one open alert per cause with an occurrence count. Critical goes
+    out at once and every 30 minutes until resolved; High at once with a 30-minute cooldown and only on news; Medium is an
+    hourly rollup; Low a daily digest; Critical and High get one recovery notice. Email is SMTP behind the sink port (no new
+    dependency), settings `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM`, `SMTP_*`, intervals `ALERT_*_MINUTES`; documented in both
+    `.env.example` files; the SMTP password is held by the web scheduler only (deploy test). Never to subscribers: proven by a
+    behaviour test and by a test that fails if the alerting code touches any table but the alert table and a shop's name.
+    `tests/test_alert_email.py` (20 tests, real SMTP exchange against `tests/fake_smtp.py`). Operator console shows the new
+    severities and "happened N times". **Fixed along the way:** `tests/test_deploy_files.py` failed inside the full suite (not alone)
+    because other tests leave settings in the process environment, which filled in what a compose file left out; each service is now
+    built from a clean environment. **Not built:** automatic resolution when a cause clears; cost-spike and eval-drift rules (admin plane).
+  - **Admin plane A and B (ADR 0028), 2026-11-03.** Role `admin` is its own application: sign-in is a WhatsApp code then an authenticator
+    code (RFC 6238, stdlib), codes work once, five wrong ones lock 15 minutes, 30-minute sessions with no refresh, tokens signed with
+    `ADMIN_JWT_SECRET` which the public app does not hold, optional `ADMIN_ALLOWED_IPS`, enrolment by `python -m salesai admin-enroll`. The
+    shop app has no admin routes and the admin app no shop routes (tested); the public sign-in no longer issues operator sessions; the web
+    API no longer holds the master key. Four boards (`/api/v1/operator/boards/{sales,growth,money,health}`): aggregates only, `null` with a
+    reason for what is not measured. Break-glass: reading conversations needs a time-boxed grant with a reason, logged on the platform trail
+    and shown to the shop owner (`GET /business/platform-access`); impersonation needs a reason too. **Not built yet:** the admin frontend,
+    `deploy/admin`, passkeys (TOTP accepted by the ADR), recovery codes (re-enrolment on the server is the recovery).
+  - **Restart tolerance (ADR 0035), 2026-11-03.** Short renewed leases, fencing tokens (migration 0024), release-on-stop without using an
+    attempt, a recovery sweep from the database's own state on the agent scheduler (migration 0025), and a sender that refuses to send a
+    message that is no longer queued. Shared queue suite passes on Postgres and Redis. **Not built yet:** a gateway-side sweep for
+    webhook rows received but not processed (the raw log keeps them; replay exists in the console).
+  - **Agent audit, typing, timers, daily summaries (2026-11-03).** `agent_runs` (ADR 0037), the typing effect (read ticks at once, typing while the
+    answer is written, model time counts as typing time), the stale-turn guard before the writer, daily summaries removed (ADR 0040), and the agent's
+    clock (ADR 0038): follow-back and owner take-over timers, rules in `timer_rules.py`, re-planned from the database on every change, fired by the agent
+    scheduler every pass, repaired by the recovery sweep. **Open:** rules-before-models tiering (ADR 0039), turn-detection accuracy work and its benchmark
+    (ADR 0036), customer-style adaptation, the separate admin console front end, and a full-suite run on all of the above.
+  - **Turn detection and rules-before-models (ADR 0036, 0039), 2026-11-03.** Turn detection measured on a 53-burst labelled corpus: starts before the
+    customer finished 15.1 % to 3.8 %, mean wait 3.27 s to 1.62 s. `TieredPlanner` puts the deterministic planner in front of the language model for a
+    conservative allow-list (safety cases, greetings, thanks, plain shop facts, an exactly named product), and the optional model check is skipped for replies
+    that state nothing risky. Full suite green on the commit before these two (snapshot run, exit 0).
+  - **Chat-native adaptation (ADR 0041), 2026-11-03.** `customers.profile` was never written; now the customer's style (register very casual to formal, language and
+    script mix, length, emoji, how they address the shop) is worked out by rules from their own messages, handed to the writer (prompt v4, `reply_hint`), kept on
+    the customer, and enforced by a deterministic voice check (no support-desk phrases, no document formatting, no emoji for people who use none, not far longer
+    than they write). Five voice scenarios and an every-scenario invariant added to the evals. Real-model quality is only measurable with a key: on the go-live checklist.
+  - **The founder's console as its own app (ADR 0028 part C), 2026-11-03.** `frontend/admin` (own build, own image, own strict web server, own deploy part `deploy/admin`, own `.env`):
+    sign-in with a WhatsApp code and an authenticator code, a session clock with extend and sign-out, the four boards, the agent audit (summary, filterable runs, per-run timeline),
+    "Read a chat" (recorded, time-limited), and the existing shops, alerts, support, queues and billing screens moved over. The owner app lost every console route and screen;
+    tests enforce the separation (static import test, bundle check, deploy-file tests). Operating guide: `docs/ADMIN_CONSOLE.md`. **Not built:** passkeys; "sign in as a shop" in the UI.
+    **Noticed, since fixed:** the pricing page and `plans.json` showed an "each extra conversation" column that contradicted ADR 0032.
+  - **Overage charging removed (ADR 0032), 2026-11-03.** Founder decision: plans are caps, never a per-conversation charge. Renewal invoices now carry the plan line only (a test puts 520
+    conversations on a 500 plan and checks the invoice); `overage_paise` is gone from the plan catalogue, `plans.json`, the usage API (`extra_conversations`, `overage_estimate_paise`) and the generated client;
+    the pricing page shows "conversations each month" with no extra-conversation price; the billing screen says there is no extra charge and shows a plain note from 80% of the count
+    (at the count: the assistant keeps answering, upgrade for room). **Still to build (ADR 0032):** the early WhatsApp warning to the owner and the short grace period at the cap.
+  - **Usage warnings (ADR 0032), 2026-11-03.** The owner is told once at 80% and once at 100% of the plan's conversation count, in their WhatsApp, with no mention of any charge
+    (migration 0029 `usage_notices`, 0030 allows the new owner-message purpose; template `usage_warning` needs Meta approval, now on the go-live list). Tests: `test_usage_warnings.py` (thresholds,
+    once only, jump past the cap, new period, pilots and lapsed shops, one shop's owner only) and the shop-isolation test covers the new table.
+    **Also this stretch:** the turn-detection wiring test and three pricing property tests no longer depend on other tests' data or on filtered random inputs (they failed
+    occasionally in the full run). **Open question for the founder:** what happens after the cap (keep answering vs pause after a grace); until decided it keeps answering.
+  - **Pricing setup as two questions (ADR 0033), 2026-11-03.** New products ask "What is the price?" (typed as you would say it) and "Can the assistant give a discount?" (No / A little / Down to a lowest price);
+    the mode, steps, rounding and the "a little" lowest price are derived (up to 5% off, one constant); everything else is under "More options" and unchanged. 64 catalogue unit tests, and two browser tests passed against a
+    local stack (`frontend/e2e/pricing-safety.spec.ts`). **Not built:** the shop-wide default asked at onboarding; multi-variant products still use the full editor.
+    **Noticed, not caused by this:** these browser specs fail on the code before this change too, so the e2e suite needs a pass: `forms.spec.ts` (label clashes with the (i) tips, e.g. `getByLabel('Offer name')`
+    matches two elements; the "* required" note; the delete-button name) and the "Saved privately" check in `pricing-safety.spec.ts` against the demo product.
+  - **Browser specs repaired, 2026-11-03.** Ran the browser suite against a local stack (Postgres, the API, the dev server; see `docs/RUNNING.md` section 2). Fixed in the specs, not the app: `forms.spec.ts` (6/6 pass),
+    `auth.spec.ts` (4/4: time-based greeting, sign-out asks first, a number with no shop goes to set-up), the sign-up and settings specs. Cause of most failures: `getByLabel('Offer name')` also matches the (i) tip button
+    "More about Offer name"; use `getByRole('textbox', { name })` or the placeholder. **Still failing because the screens changed since the specs were written** (each needs a rewrite against the current flow, not a patch):
+    `owner.spec.ts` "offers can be created, paused and deleted", "catalog: cards and grid views, a confirmed on/off switch…", "products: edit and delete on every item…", "offers work like products…" (per-card on/off switches are gone;
+    hide/show is in the card menu), `playground.spec.ts` (the phone panel selector), and the "Saved privately" check in `pricing-safety.spec.ts` (a card click now opens a read-only view first). `operator.spec.ts` targets the old
+    console inside the owner app and must be rewritten for the separate console (it needs an enrolled test admin: WhatsApp code plus authenticator code). Not run here: the mobile project.
+  - **The floor-reading database login goes to one process (ADR 0042), 2026-11-03.** `PRICING_DATABASE_URL` is now required only by the worker that decides turns (and the all-in-one dev process) and is optional everywhere else;
+    the deploy files give it to `agent/agent` alone, and a process without it fails loudly if it ever tries to read a floor. A breach of the web API, webhook receiver, gateway, scheduler or console no longer yields it (INV-1).
+    Tests: `test_config_roles.py`, `test_deploy_files.py`. **Still open:** narrowing `app_system` (bypasses row security, shared by several parts) per component.
+  - **Shop-wide discount default (ADR 0033), 2026-11-03.** The assistant step of onboarding asks "Can you usually give a discount?" (No / Yes, a little); new products start with the answer
+    (`sales_settings.discount_default`, backend test added). **Webhook sweep (earlier backlog item): not needed.** The webhook row and its event are written in one transaction, so a received webhook cannot be lost between the two.
+    **Not built, by decision:** learning *proposals* stay after the pilot, behind a per-shop opt-in (ADR 0031, explained in its new consent and Meta section). **Remaining engineering:** narrower `app_system` per component,
+    a wider eval set and the model benchmark (both need the model key), rewriting the stale browser specs (task list above). Everything else that can be built without the founder's accounts and keys is built.
+  - **The console's own database login (ADR 0043), 2026-11-03.** `app_console` is the only login that can read the authenticator secrets, console sessions and break-glass grants; they were taken away from the shared `app_system`.
+    `CONSOLE_DATABASE_URL` goes to the console only (deploy/admin, `.env.example`, `scripts/dev_env.sh`); to enable it on an existing database run `ALTER ROLE app_console LOGIN PASSWORD '...'` after the migrations (the role is
+    created by `db/bootstrap_roles.sql`; re-run it, it is idempotent). Tests at the database, in the config rules and on the deploy files. **Still open (hardening, not a launch blocker):** splitting web, gateway, agent and scheduler apart.
+  - **Browser specs rewritten for the current screens, 2026-11-03.** Catalogue and offers: hide/show, pause/resume, edit and delete now go through the card menu (with their confirmations); the grid column is "Status"; the playground and
+    floor-privacy specs pass against a local stack. `operator.spec.ts` was **removed**: it drove the console inside the owner app, which no longer exists (ADR 0028). The console has no browser test; it is covered by the backend tests
+    (sign-in, boards, break-glass, the database login), 7 front-end tests and the separation checks. **Not covered anywhere:** the owner's "assistant paused" banner in a browser, and the mobile project (not run here).
+  - **Browser suite result, 2026-11-03:** on a local stack (desktop project) 43 of 43 specs pass after the last repair (the support spec now covers the owner's half only: opening a ticket; support's reply is written in the console and is covered by `test_support.py`).
+    The console itself has no browser spec. Mobile project not run.
+  - **`python -m salesai doctor`, 2026-11-03.** For filling in the settings yourself and running: checks each database login, that the migrations are applied, that the floor and console secrets are out of reach of the shop and platform logins,
+    one tiny call to the model on each step (the local stand-in is reported as "not a real model"), the mail login (`--send-test-mail` sends one message), and the platform's WhatsApp token; each line names the setting to change; exit 1 on a failure.
+    Tested with fakes and the test database (`test_doctor.py`); the real model, mail and Meta checks have not run against real services.
+  - **Deletion has a 60-day grace period (ADR 0044), 2026-11-03.** `DELETE /business` schedules; the assistant pauses and renewals stop; the owner can cancel from Settings; the web scheduler erases shops whose date has passed and records it
+    in the platform audit trail. The console's own erase stays immediate for legal requests. `DELETION_GRACE_DAYS` (default 60). Migration 0031. Also fixed: `doctor` is a composition root (it had broken the boundary rules; the floor
+    and SMTP specifics now live in `db.py` and `email_sink.py`), and `scripts/export_openapi.py` knows the console URL. **Founder to do:** say "erased within 60 days of your request" in the privacy policy.
+  - **`scripts/setup-db.ps1`, 2026-11-03.** One command with superuser credentials: creates the database and the five app roles, writes the five `deploy/<part>/.env` (database URLs and the self-generated secrets), runs the migrations; re-runnable
+    (secrets kept, database passwords rotated: `db/bootstrap_roles.sql` now sets the passwords each time). **Untested:** there is no PowerShell in the build environment; the SQL side is covered by the migration tests. A bash twin for Linux is not written.
+  - **Start-up errors are reports, not stack traces (2026-11-03).** Found on the first real run: a container started as `migrate` validated its settings as the everything-in-one role (the command's role was not used), so every part needed every secret.
+    Fixed: the role comes from the command (`python -m salesai <role>`), a missing-settings report lists all of them at once (`salesai/envcheck.py`), any start-up failure (settings, unreachable database, anything else) is one plain message and an exit code,
+    and optional settings that are not set are warnings. `scripts/stack.ps1` prints mandatory-and-empty settings before starting and never blocks. The old deploy tests set the role by hand and hid this; `test_envcheck.py` runs the real command in a clean folder.
+  - **The phones and Meta stand-in, outside the product (ADR 0045), 2026-11-03.** `tools/meta-sim` grew a Phone view (any number, chats with each shop and the platform sender, sign-in codes appear on the phone with a Copy button), Meta's browser
+    sign-up script and popup (`/sdk.js`, `/sim/app/signup`), a template store (the product's approved template texts, so codes show), voice-note and photo download, an audit per phone (summary, per-message ticks, webhook results, JSON and CSV),
+    a Dockerfile and compose (settings `SIM_*`), 9 standalone tests and 4 contract tests that run the product's real Meta code against it. In the product only two things changed, both settings with Meta as default: `META_SDK_URL` and `META_SIGNUP_ORIGINS`.
+    Run end to end against the unmodified product (`tools/meta-sim/e2e/drive_local_product.py`): the owner's sign-in code arrived on a phone through the product's WhatsApp code path, a shop was created and its number connected with the simulator's sign-up code,
+    a customer's message got the assistant's reply (the local stand-in model), ack 19 ms and first reply 3.2 s. **Not done:** the product still contains its older in-process simulator (off by default in every deployed part; used by its own tests and the
+    one-machine demo stack); retiring it means moving those tests onto the stand-in. **Not covered by any stand-in:** Meta's real verification, template approval, rate limits, payload quirks.
+  - **Knowing when a part is down (ADR 0046), 2026-11-08.** Every process writes a heartbeat (`heartbeats`, migration 0032) under a readable unit name
+    (`gateway receive`, `agent worker`, `web scheduler`...); every scheduler raises `part_down` for a unit quiet longer than `PART_DOWN_AFTER_S` (critical on the
+    customer path, high otherwise) and `queue_stalled` when a queue's oldest due job waits longer than `QUEUE_STALL_ALERT_S`; both close themselves on recovery.
+    The web scheduler posts to `ALERT_HEARTBEAT_URL` after each alert run so an outside dead-man's switch can report a dead machine, database or alert path.
+    Tests: `test_part_down.py` (written; **not yet run**: this machine's throwaway Postgres lacks the `pg_trgm` extension the migrations need). Lint, mypy and the
+    boundary check pass for the change; the boundary check still reports one older violation (`boards/service.py` imports `billing.PLANS`).
+  - **Database review and per-event benchmark, 2026-11-09.** Reviewed all 50 tables against the live schema: no duplicate indexes, every table has a primary key, row security is on every shop table;
+    findings are a stale-able `businesses.plan` (billing writes only `subscriptions.plan`; **open**, needs one source of truth), `sim_messages` (goes with the old simulator), a few overlaps that are
+    deliberate (`agent_runs` next to `turns`, two audit tables, three request mailboxes). New `backend/loadtest/event_costs.py` times each business event's own SQL on 50 shops / 150,000 chats /
+    3,000,000 messages as the shop's limited login (rolled back, so the data does not grow); the owner screens are timed by `loadtest.actions`. Result: every event is under about 20 ms of database work
+    except the agent's read of a chat (about 50 ms, nearly all of it the catalog size check and the trigram search) and, for the owner, Home (100 ms) and Analytics (0.9 s).
+    **Fixed:** migration 0033 indexes `pricing_policies (business_id, variant_id)` (the catalog view's RLS-filtered scan read the whole table; the exemption in `test_schema_indexes.py` was wrong and is removed);
+    the catalog size check stops counting at 31 instead of counting every variant on every turn (24 ms to 3 to 4 ms); the scheduler now purges fired/cancelled agent timers after 7 days and idempotency keys after 2 days
+    (`test_audit_and_retention.py`). **Not done, deliberately:** `agent_runs` cleanup (an audit record nothing may edit; needs the founder's retention period), the Analytics/Home daily roll-up (ADR 0021 step 3),
+    a stored and indexed search text for the catalog's trigram search (27 to 60 ms per agent turn at 400 products per shop), dropping `businesses.plan`.
+    The boundary check reports `boards/service.py -> billing.PLANS` only on Windows (a case-insensitive file system finds `plans.py` for `PLANS`); Linux CI passes it.
+    `tests/test_migrations.py::test_slug_backfill...` fails with "permission denied for schema public" here and fails the same way on the committed code: unrelated, not yet diagnosed.
+  - **Language-neutral turn detection and replies, the hand-over message, deployment summary and readable logs, 2026-11-24 (ADR 0051).** End-of-turn rules no longer hold any word list
+    (punctuation of any script, length, message kind, the AI's own question, the customer's rhythm); on the 61-burst corpus (now with Tamil, Bengali, Arabic, Marathi, Chinese, Telugu) 4.9 % are answered
+    early and the median wait after the last message is 2.7 s (it was under 1.5 s with Hinglish word lists): the price of being language-neutral, to be won back by speculative planning. Planner `language` and
+    `script` are free text; prompts planner@3, writer@5, checker@3 (answer in the customer's language and script, never translate); the script check works for any Unicode script; the English/Hindi
+    word patterns judge only those languages and any other language always gets the model check (which now also verifies "says it is an assistant"); the style profile reads scripts. Hand-over message
+    (`agent/holding.py`): one message that names who the customer is connected to ("Rajesh sir", "Priya madam", the name alone, or "the owner"), in the chat's last language or the script of the customer's message,
+    12 language texts (**native-speaker review needed**); title is the owner's `sales_settings.owner_title` (API accepts it, **no screen yet**). New: `scripts/info.ps1` (every address, port, who can reach it, database
+    without password, model), run at the end of `fresh-start.ps1` and `stack.ps1 ... up`; the easy database container is now bound to this computer only (older ones are recreated, data kept); `logs.ps1 -Chat <code>`
+    follows one conversation; one-line logs for a start (`logsummary.startup_line`), a message in, a turn (what happened, model calls, time per step, cost, how long it waited) and a send. **Not done:** see ADR 0051 "Not done"
+    (register word lists, price words, owner-facing languages, a shop-app screen for the title). **Open for the founder:** after a hand-over the AI currently resumes after `owner_pause_minutes` (120), it does not stay out
+    until the owner hands back. Tests: `test_language_free_form.py`, `test_holding_message.py`, `test_log_lines.py`, updated `test_eot_accuracy.py`, `test_customer_style.py`, `test_style_wiring.py`.
+
+  - **Founder and shop-owner mail, SES and OpenRouter as defaults, 2026-11-24 (ADR 0052, 0053, 0054).** `EMAIL_TRANSPORT` is `ses` by default (the Amazon SES API through boto3, an AWS key or the machine's role; SMTP
+    still works with `smtp`); `LLM_PROVIDER` is `openai_compat` with the OpenRouter address, so only the key is needed (tests pin the local stand-in in `conftest.py`). Every attempt to tell the founder is recorded
+    (`alert_deliveries`, with the SES message id, never an address or text), logged, and shown in the founder console under Alerts → "Sent to you". Mail to shop owners: one optional billing and support address per shop
+    (Settings → Shop), a `mail_outbox` written in the same transaction as the event and sent by the web scheduler right after the founder's alerts under a rate budget with retries (never blocks a payment or a ticket),
+    a sender per purpose (`CLIENT_EMAIL_FROM_BILLING` / `_SUPPORT` / `_ACCOUNT` / `_UPDATES`, fallback `CLIENT_EMAIL_FROM`), optional hidden copy to a real mailbox (`CLIENT_EMAIL_BCC_*`), all six templates in one
+    file (`modules/mail/templates.py`, shared design in `layout.py`, founder mail laid out with the same design), `python -m salesai mail-preview` to see them. Triggers: payment confirmed, payment failed (when a
+    gateway refuses), trial ending, request received, request replied (a link only, never the text), deletion scheduled. **Not done:** inbound replies are not attached to tickets; no bounce feedback from SES;
+    English only; `uv.lock` not refreshed (no `uv` here); the console's alert-delivery and shop-mail lists were type-checked but not opened in a browser. Tests: `test_alert_email_ses.py`, `test_client_mail.py`.
+  - **Founder login in the environment, risk-based proofs, session record, architecture page, 2026-11-25 (ADR 0056; ADR 0055 is a decision only).** The founder is `FOUNDER_PHONE`, `FOUNDER_EMAIL` and
+    `FOUNDER_TOTP_SECRET` (plus `ADMIN_EMAIL_FROM` for the code emails); the database holds none of them, and a session ends when any changes. A login proves what its risk needs: routine = authenticator;
+    elevated (new browser or place, a lock) = plus a WhatsApp or an email code; high (first sign-in, wrong codes before, new browser and place) = plus both. Email codes are 8 digits, hashed, single use,
+    10 minutes, 5 tries, sent directly with a 12 s limit. A refresh mid-login keeps its place and sends nothing (`/step-up/status`); a resend waits 30 s. Sessions record address, network, device, language,
+    country (city and region only when the proxy sends them), risk and every proof; a Security screen shows them and ends sessions. Migration 0039. `admin-enroll` shows the QR for the env secret,
+    `admin-enroll --new-secret` makes one and stores nothing. `docs/architecture.html` updated (content only, the style block is unchanged): Caddy, OpenRouter, SES, line 24, three new tables (53), new alerts.
+    Defaults changed: SES for mail, OpenRouter for the model. **Not done:** co-founder access (ADR 0055); a browser check of the login and Security screens; native-speaker review of the hand-over texts; the
+    hand-over "AI stays out" policy; `uv.lock`. **Test state:** the full suite fails only on tests that also fail on the committed code (anthropic adapter, slug backfill, worker restart, a Windows-only
+    boundary false positive) plus timing-sensitive owner-loop and API tests that pass alone. Migrations to commit: 0037, 0038, 0039.
+  - **Mid-turn handling at every stage, history by tokens, no pacing, end-of-turn model, 2026-11-26 (ADR 0057).** A model call is dropped the moment the customer writes again (planner, writer, check; 250 ms watcher), the sender looks once more right before Meta, a reply
+    cancelled before any part left re-opens the customer's earlier messages (answered together with the new one), history never shows a cancelled or failed reply. History is a token budget (`history_tokens`, 6000) for planner and writer. No reading or typing wait; only 1 to 2 s
+    between the parts of one reply (migration 0040). `JevEOT` (typesafe/jev-1.14 on OpenRouter, a yes/no probability) can release a turn early when 85 % sure, rules as the floor and the fallback. **Not done:** `python backend/scripts/eval_eot_model.py` has not been run (needs your key); check Jev's data policy before real customers.
+
+  - **Session 2026-12-03 (not committed).** (1) **Simulator rework** (`tools/meta-sim`): real phones that chat with each other, numbers +91 only, at most 10 phones, no sample data at a first start, one reserved sender of sign-in codes that can never be a phone,
+    per-phone contacts, network (offline: one tick / clock, no read receipts, "Waiting for network…") and read receipts; phones and developer tools open on demand; a phone can be deleted; a brand-new phone boots once. 33 simulator tests.
+    (2) **ADR 0058:** owner WhatsApp alerts (handoff, deal, usage) are off (`OWNER_WA_ALERTS=false`) because they leave from the shop's own number to the owner's own number; to bring them back, send them from the platform's sender first.
+    (3) **ADR 0059:** `PAYMENT_PROVIDER=mock`, a stand-in hosted payment page with "Mark as paid" and a return to Billing; asking for manual payment details twice no longer errors.
+    (4) ADR 0057 work (mid-turn handling, token history, no pacing, Jev) is still uncommitted with the above. **Test note:** the `chatdeal-test:local` image bakes an old `salesai` and an old `MIGRATIONS_DIR=/app/migrations` (ends at 0035);
+    run the product tests with `-e PYTHONPATH=/repo/backend/src -e MIGRATIONS_DIR=/repo/backend/migrations`. A local database that is behind the migrations shows `'billing_email'` toasts: run `scripts\stack.ps1 db -Build`.

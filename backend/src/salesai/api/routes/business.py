@@ -1,24 +1,28 @@
 from __future__ import annotations
 
+import re
 import uuid
+from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Query, Request, Response
+from fastapi import APIRouter, Query, Response
 from pydantic import BaseModel, ConfigDict, Field
 
-from salesai.api.deps import RT, Owner, Tenant, client_ip, tx
+from salesai.api.deps import RT, Owner, Tenant, tx
 from salesai.api.errors import ApiError
-from salesai.api.routes.auth import OtpSent
 from salesai.db import jsonb, required
+from salesai.events.outbox import emit
+from salesai.gateway_wait import wait_for_gateway
 from salesai.modules.auth import Principal
 from salesai.modules.catalog import repo
-from salesai.modules.channels import SignupError, complete_signup
+from salesai.modules.mail import enqueue
 from salesai.modules.tenants import (
-    add_cloud_number,
     add_simulated_number,
-    delete_tenant,
+    cancel_deletion,
+    deletion_date,
     export_tenant,
+    request_deletion,
     upsert_account,
     valid_slug,
 )
@@ -34,8 +38,11 @@ class SalesSettingsIn(BaseModel):
     proactiveness: Literal["low", "medium", "high"] | None = None
     may_mention_offers: bool | None = None
     honorific: str | None = Field(default=None, max_length=12)
+    owner_title: Literal["sir", "madam"] | None = None        # how customers are told to address the owner when the chat is handed over ("Rajesh sir")
     handoff_value_threshold: Decimal | None = Field(default=None, ge=0, le=Decimal("100000000"))
+    handover_instructions: str | None = Field(default=None, max_length=1000)     # the owner's own words: when the assistant must hand the chat over
     language_default: Literal["en", "hi", "hinglish"] | None = None
+    discount_default: Literal["no", "little"] | None = None        # ADR 0033: what a new product starts with; each product can still be set on its own
 
 
 class ConversationSettingsIn(BaseModel):
@@ -48,8 +55,7 @@ class ConversationSettingsIn(BaseModel):
     owner_pause_minutes: int | None = Field(default=None, ge=1, le=1440)
     business_hours_behavior: Literal["reply_normally", "slower", "wait_for_open"] | None = None
     nudge_after_minutes: int | None = Field(default=None, ge=30, le=1380)
-    history_messages: int | None = Field(default=None, ge=5, le=50)
-    daily_summary_hour: int | None = Field(default=None, ge=0, le=23)
+    history_tokens: int | None = Field(default=None, ge=1000, le=60_000, description="how much of the conversation every model call is given, in estimated tokens")
 
 
 class Dist(BaseModel):
@@ -89,6 +95,7 @@ class BusinessPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     slug: str | None = Field(default=None, max_length=40, description="The shop's web address: /app/<slug>")
     timezone: str | None = Field(default=None, max_length=60)
+    billing_email: str | None = Field(default=None, max_length=254, description="The one address for billing and support mail. Empty clears it.")
     profile: ProfileIn | None = None
     sales_settings: SalesSettingsIn | None = None
     conversation_settings: ConversationSettingsIn | None = None
@@ -111,6 +118,7 @@ class BusinessOut(BaseModel):
     name: str
     slug: str
     timezone: str
+    billing_email: str | None = None
     status: str
     ai_enabled: bool
     plan: str
@@ -120,11 +128,7 @@ class BusinessOut(BaseModel):
     timing_params: dict[str, Any]
     limits: dict[str, Any]
     numbers: list[NumberOut]
-
-
-class AiToggle(BaseModel):
-    enabled: bool
-    code: str = Field(min_length=1, max_length=12, description="The code sent to the signed-in number by POST /business/ai/code.")
+    deletion_scheduled_for: datetime | None = None      # set while the owner's deletion request is waiting out its grace period
 
 
 class TeamMemberOut(BaseModel):
@@ -150,7 +154,7 @@ async def _load(rt: Runtime, p: Principal) -> BusinessOut:
     async with tx(rt, p) as c:
         b = await (await c.execute("SELECT * FROM businesses WHERE id=%s", (p.bid,))).fetchone()
         ns = await (await c.execute("SELECT * FROM whatsapp_numbers ORDER BY created_at")).fetchall()
-    return BusinessOut(**{k: b[k] for k in ("id", "name", "slug", "timezone", "status", "ai_enabled", "plan", "profile", "sales_settings", "conversation_settings", "timing_params", "limits")},
+    return BusinessOut(deletion_scheduled_for=await deletion_date(rt.db, p.bid), **{k: b[k] for k in ("id", "name", "slug", "timezone", "billing_email", "status", "ai_enabled", "plan", "profile", "sales_settings", "conversation_settings", "timing_params", "limits")},
                        numbers=[NumberOut(**{k: n[k] for k in ("id", "channel", "display_phone", "verified_name", "status", "quality_rating", "status_reason", "coexistence")}) for n in ns])
 
 
@@ -175,6 +179,12 @@ async def patch_business(body: BusinessPatch, rt: RT, p: Owner) -> BusinessOut:
                 raise ApiError(409, "slug_taken", "That web address is already used. Try another.")
             await c.execute("UPDATE businesses SET slug=%s WHERE id=%s", (d["slug"], p.bid))
             await repo.audit(c, p.bid, p.account_id, "owner", "slug.changed", "business", str(p.bid), {"slug": d["slug"]})
+        if "billing_email" in d:
+            email = (d["billing_email"] or "").strip()
+            if email and not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", email):
+                raise ApiError(422, "invalid_email", "That does not look like an email address.")
+            await c.execute("UPDATE businesses SET billing_email=%s WHERE id=%s", (email or None, p.bid))
+            await repo.audit(c, p.bid, p.account_id, "owner", "billing_email.changed", "business", str(p.bid), {"set": bool(email)})
         if "timezone" in d and d["timezone"]:
             from zoneinfo import ZoneInfo
             try:
@@ -191,22 +201,6 @@ async def patch_business(body: BusinessPatch, rt: RT, p: Owner) -> BusinessOut:
                             raise ApiError(422, "invalid_timing", f"{k}: min must not exceed max.")
                 await c.execute(f"UPDATE businesses SET {col} = {col} || %s::jsonb WHERE id=%s", (jsonb(patch), p.bid))  # noqa: S608
                 await repo.audit(c, p.bid, p.account_id, "owner", f"{col}.updated", "business", str(p.bid), {"fields": sorted(patch)})
-    return await _load(rt, p)
-
-
-@router.post("/business/ai/code", response_model=OtpSent, summary="Send a confirmation code to your own number before switching the AI")
-async def ai_code(rt: RT, p: Tenant, request: Request) -> Any:
-    return await rt.auth.request_otp(p.phone, client_ip(request))
-
-
-@router.post("/business/ai", response_model=BusinessOut, summary="Pause or resume the AI for the whole business (needs the confirmation code)")
-async def toggle_ai(body: AiToggle, rt: RT, p: Tenant) -> BusinessOut:
-    await rt.auth.confirm_code(p.phone, body.code)
-    if body.enabled:
-        await rt.billing.assert_can_run(p.bid)
-    async with tx(rt, p) as c:
-        await c.execute("UPDATE businesses SET ai_enabled=%s WHERE id=%s", (body.enabled, p.bid))
-        await repo.audit(c, p.bid, p.account_id, p.role, "ai.resumed" if body.enabled else "ai.paused", "business", str(p.bid))
     return await _load(rt, p)
 
 
@@ -229,20 +223,35 @@ async def connect_number(body: ConnectIn, rt: RT, p: Owner) -> Any:
     await rt.billing.check_limit(p.bid, "numbers")
     s = rt.settings
     if not (s.meta_app_id and s.meta_config_id):
-        raise ApiError(503, "signup_unavailable", "Connecting a WhatsApp number is not switched on yet. Your Saathi contact can connect it for you.")
-    try:
-        res = await complete_signup(graph_base=s.meta_graph_base, version=s.meta_graph_version, app_id=s.meta_app_id,
-                                    app_secret=s.meta_app_secret, code=body.code, waba_id=body.waba_id,
-                                    phone_number_id=body.phone_number_id, coexistence=body.coexistence)
-    except SignupError as e:
-        raise ApiError(502 if e.retryable else 422, e.code, e.message) from e
-    nid = await add_cloud_number(rt.db, rt.vault, p.bid, phone_number_id=res.phone_number_id, waba_id=res.waba_id,
-                                 display_phone=res.display_phone, access_token=res.access_token,
-                                 coexistence=res.coexistence, verified_name=res.verified_name)
+        raise ApiError(503, "signup_unavailable", "Connecting a WhatsApp number is not switched on yet. Your ChatDeal contact can connect it for you.")
+    # The web component does not talk to Meta (ADR 0025): it asks the gateway to complete the sign-up and waits for the answer.
     async with tx(rt, p) as c:
-        if res.quality_rating:
-            await c.execute("UPDATE whatsapp_numbers SET quality_rating=%s WHERE id=%s", (res.quality_rating, nid))
-        await repo.audit(c, p.bid, p.account_id, p.role, "number.connected", "whatsapp_number", str(nid), {"coexistence": res.coexistence})
+        req = required(await (await c.execute(
+            "INSERT INTO number_connect_requests (business_id, code, waba_id, phone_number_id, coexistence) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+            (p.bid, body.code, body.waba_id, body.phone_number_id, body.coexistence))).fetchone(), "connect request")
+        await emit(c, "number.connect_requested", {"request_id": req["id"]}, business_id=p.bid)
+
+    async def look() -> dict[str, Any] | None:
+        async with tx(rt, p) as c:
+            r = await (await c.execute("SELECT * FROM number_connect_requests WHERE id=%s", (req["id"],))).fetchone()
+        return r if r and r["status"] != "pending" else None
+
+    async def give_up() -> dict[str, Any] | None:
+        async with tx(rt, p) as c:
+            r = await (await c.execute(
+                "UPDATE number_connect_requests SET status='failed', code=NULL, error_status=502, error_code='gateway_unavailable', "
+                "error_message=%s, finished_at=now() WHERE id=%s AND status='pending' RETURNING *",
+                ("We couldn't reach the WhatsApp connection just now. Please try again in a minute.", req["id"]))).fetchone()
+        return r
+
+    done = await wait_for_gateway(look, give_up, rt.auth.pump, s.number_connect_wait_s)
+    if done["status"] == "failed":
+        if done["error_code"] is None:                                  # a number already connected somewhere: same answer as any conflict
+            raise ApiError(done["error_status"] or 409, "conflict", "That already exists.")
+        raise ApiError(done["error_status"] or 422, done["error_code"], done["error_message"] or "Could not connect the number.")
+    nid = done["number_id"]
+    async with tx(rt, p) as c:
+        await repo.audit(c, p.bid, p.account_id, p.role, "number.connected", "whatsapp_number", str(nid), {"coexistence": body.coexistence})
     await _activate_after_number(rt, p)
     return next(n for n in (await _load(rt, p)).numbers if str(n.id) == str(nid))
 
@@ -335,7 +344,7 @@ async def export_my_data(rt: RT, p: Owner) -> Response:
                     headers={"Content-Disposition": 'attachment; filename="my-shop-data.json"'})
 
 
-@router.delete("/business", summary="Permanently delete your shop and every trace of its data")
+@router.delete("/business", summary="Delete your shop and every trace of its data after a grace period (60 days by default); you can cancel until then")
 async def delete_my_business(rt: RT, p: Owner, confirm_name: Annotated[str, Query(min_length=1)]) -> dict[str, Any]:
     if p.impersonated_by is not None:
         raise ApiError(403, "forbidden", "Support sessions cannot delete a business; the owner must do it.")
@@ -343,4 +352,33 @@ async def delete_my_business(rt: RT, p: Owner, confirm_name: Annotated[str, Quer
         row = required(await (await c.execute("SELECT name FROM businesses WHERE id=%s", (p.bid,))).fetchone(), "business")
     if row["name"] != confirm_name:
         raise ApiError(422, "confirmation_mismatch", "Type the shop name exactly to confirm deletion.")
-    return {"deleted": await delete_tenant(rt.db, p.bid, rt.queue)}
+    when = await request_deletion(rt.db, p.bid, p.account_id, rt.settings.deletion_grace_days)
+    async with rt.db.system_tx() as s:
+        await enqueue(s, p.bid, "deletion_requested", {"delete_on": when}, f"deletion_requested:{p.bid}:{when:%Y-%m-%d}")
+    return {"scheduled_for": when, "grace_days": rt.settings.deletion_grace_days}
+
+
+@router.post("/business/deletion/cancel", summary="Cancel a scheduled deletion; the assistant and renewals go back as they were")
+async def cancel_my_deletion(rt: RT, p: Owner) -> dict[str, bool]:
+    if p.impersonated_by is not None:
+        raise ApiError(403, "forbidden", "Support sessions cannot change a deletion; the owner must do it.")
+    if not await cancel_deletion(rt.db, p.bid, p.account_id):
+        raise ApiError(404, "not_found", "No deletion is scheduled for this shop.")
+    return {"cancelled": True}
+
+
+class PlatformAccessOut(BaseModel):
+    id: int
+    action: str
+    created_at: Any
+    reason: str | None
+    detail: dict[str, Any]
+
+
+@router.get("/business/platform-access", response_model=list[PlatformAccessOut],
+            summary="Who from the platform team looked at your shop's data, when, and why (ADR 0028)")
+async def platform_access(rt: RT, p: Owner) -> Any:
+    async with tx(rt, p) as c:
+        rows = await (await c.execute(
+            "SELECT id, action, created_at, detail->>'reason' AS reason, detail FROM audit_log WHERE action LIKE 'platform.%%' ORDER BY id DESC LIMIT 100")).fetchall()
+    return [dict(r) for r in rows]
