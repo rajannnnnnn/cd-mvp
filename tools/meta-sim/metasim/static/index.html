@@ -382,6 +382,11 @@ class Phone{
     const n=UI[this.wa].partner;if(!n||!this.d().open||this.d().offline)return;const l=this.visible(n),last=l.length?l[l.length-1].ts:0;
     const seen={...(this.d().seen||{})};if(last&&(seen[n]||0)<last||(this.d().unread||[]).includes(n)){seen[n]=last||Date.now()/1000;this.patch({seen,unread:(this.d().unread||[]).filter(a=>a!==n)})}
     api("POST","/sim/api/phones/"+this.wa+"/open",{partner:n})}
+  sms(d){
+    if(this.smsEl)this.smsEl.remove();
+    const h=el("div","heads"),w=el("div","w"),av=el("div","av","\u2709");av.style.background="#34a853";
+    w.append(el("div","tt",d.from),el("div","bd",d.text));h.append(av,w,el("small","",hms(d.ts)));
+    h.querySelector(".bd").style.whiteSpace="normal";h.onclick=()=>h.remove();this.screen.append(h);this.smsEl=h;clearTimeout(this.st);this.st=setTimeout(()=>h.remove(),20000)}
   heads(n,m){
     if(this.headsEl)this.headsEl.remove();
     const h=el("div","heads"),w=el("div","w"),body=m.kind==="audio"?"🎤 Voice message":m.text;
@@ -506,6 +511,7 @@ function connect(){
     if(type==="message")onMessage(data);
     else if(type==="phones"){S.phones=data;syncPhones()}
     else if(type==="businesses"){S.businesses=data}
+    else if(type==="sms"){const p=P[data.to];if(p&&S.phones[data.to]&&S.phones[data.to].open!==false){p.sms(data);beep()}}
     else if(type==="settings"){S.settings=data}
     else if(type==="wire"){S.wire.push(data);if(S.wire.length>500)S.wire.shift();renderLog()}
     else if(type==="typing"){S.typing[data.from+"|"+data.to]=data.until;syncPhones()}

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 
 import httpx
 import pytest
@@ -41,7 +42,9 @@ def call(method: str, url: str, **kw):
 def test_the_browser_script_and_the_popup_are_served_for_the_products_sign_up_button():
     js = call("GET", "/sdk.js")
     assert js.status_code == 200 and "login:function" in js.text and "sim_code" in js.text and "window.FB" in js.text
-    assert "Connect your WhatsApp number" in call("GET", "/sim/app/signup").text
+    page = call("GET", "/sim/app/signup").text
+    assert "Connect your WhatsApp Business account" in page and "Log in to Facebook" in page
+    assert "Sharma Sarees" not in page and "97000 00002" not in page and 'value="' not in page.split("<script>")[0]            # nothing is filled in for the person
 
 
 def test_signing_up_creates_the_shops_number_and_the_code_buys_its_token():
@@ -369,3 +372,55 @@ def test_the_platform_token_can_be_checked_with_me_like_the_graph_api():
     assert ok.status_code == 200 and ok.json()["id"] == "sim-platform"
     bad = call("GET", "/v21.0/me", params={"access_token": "nonsense"})
     assert bad.status_code == 401 or bad.status_code == 400
+
+
+def _phone_with(number):
+    call("POST", "/sim/api/phones", json={"number": number})
+
+
+def test_a_code_is_sent_to_the_phone_with_that_number_and_only_the_right_code_connects_it():
+    _phone_with("98000 77001")
+    async def go():
+        async with session() as c:
+            events = []
+            q = asyncio.Queue()
+            appmod.sim.subscribers.append(q)
+            try:
+                nophone = await c.post("/sim/api/signup/code", json={"number": "98000 77099"})
+                bad = await c.post("/sim/api/signup/code", json={"number": "12345"})
+                sent = await c.post("/sim/api/signup/code", json={"number": "98000 77001", "method": "sms"})
+                while not q.empty():
+                    events.append(json.loads(q.get_nowait()))
+            finally:
+                appmod.sim.subscribers.remove(q)
+            code = appmod.sim.signup_codes["919800077001"]["code"]
+            wrong = await c.post("/sim/api/signup/verify", json={"number": "98000 77001", "code": "000000" if code != "000000" else "111111"})
+            unverified = await c.post("/sim/api/signup/create", json={"via_popup": True, "number": "98000 77001", "name": "Asha Sarees", "display": "+919800077001"})
+            right = await c.post("/sim/api/signup/verify", json={"number": "98000 77001", "code": code})
+            made = await c.post("/sim/api/signup/create", json={"via_popup": True, "number": "98000 77001", "name": "Asha Sarees", "display": "+919800077001", "coexistence": True})
+            again = await c.post("/sim/api/signup/code", json={"number": "98000 77001"})
+            return nophone, bad, sent, events, code, wrong, unverified, right, made, again
+    nophone, bad, sent, events, code, wrong, unverified, right, made, again = asyncio.run(go())
+    assert nophone.status_code == 404 and nophone.json()["error"] == "no_phone" and bad.status_code == 400
+    sms = next(e for e in events if e["type"] == "sms")["data"]
+    assert sent.status_code == 200 and "code" not in sent.json() and sms["to"] == "919800077001" and f"{code[:3]}-{code[3:]}" in sms["text"]      # it travels to the phone, not back to the page
+    assert wrong.status_code == 400 and wrong.json() == {"error": "wrong_code", "left": 4}
+    assert unverified.status_code == 403 and unverified.json()["error"] == "not_verified"                  # no verified code, no number
+    assert right.status_code == 200 and made.status_code == 200 and made.json()["coexistence"] is True
+    assert again.status_code == 409 and again.json()["error"] == "already_connected"                         # a connected number cannot be added twice
+
+
+def test_five_wrong_codes_lock_the_code_and_a_new_code_is_needed():
+    _phone_with("98000 77002")
+    async def go():
+        async with session() as c:
+            await c.post("/sim/api/signup/code", json={"number": "98000 77002"})
+            code = appmod.sim.signup_codes["919800077002"]["code"]
+            wrong = "000000" if code != "000000" else "111111"
+            res = [(await c.post("/sim/api/signup/verify", json={"number": "98000 77002", "code": wrong})).status_code for _ in range(5)]
+            locked = await c.post("/sim/api/signup/verify", json={"number": "98000 77002", "code": code})
+            await c.post("/sim/api/signup/code", json={"number": "98000 77002"})
+            fresh = appmod.sim.signup_codes["919800077002"]["code"]
+            ok = await c.post("/sim/api/signup/verify", json={"number": "98000 77002", "code": fresh})
+            return res, locked.status_code, ok.status_code
+    assert asyncio.run(go()) == ([400] * 5, 429, 200)

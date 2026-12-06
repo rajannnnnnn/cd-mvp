@@ -110,6 +110,8 @@ class Sim:
         self.tasks: set[asyncio.Task[Any]] = set()
         self.client = httpx.AsyncClient(timeout=15)
         self.media: dict[str, tuple[bytes, str]] = {}
+        self.signup_codes: dict[str, dict[str, Any]] = {}      # number -> the code a sign-up asked to be sent to that phone (never saved to the file)
+        self.signup_verified: dict[str, float] = {}           # number -> when its code was confirmed
         self.state_file: Path | None = None                # set at start-up (SIM_STATE_FILE): where the phones, numbers and chats survive a restart
         self._save_timer: asyncio.TimerHandle | None = None
 
@@ -653,7 +655,7 @@ SDK_JS = """(function(){
   var ORIGIN=(document.currentScript&&new URL(document.currentScript.src).origin)||location.origin;
   window.FB={init:function(o){this._opts=o},
     login:function(cb,opts){
-      var w=window.open(ORIGIN+'/sim/app/signup','sim-signup','width=480,height=700');
+      var w=window.open(ORIGIN+'/sim/app/signup','sim-signup','width=540,height=780');
       function onMsg(e){
         if(e.origin!==ORIGIN)return; var d=e.data||{};
         if(d.sim_code){window.removeEventListener('message',onMsg);cb({authResponse:{code:d.sim_code}})}
@@ -663,26 +665,8 @@ SDK_JS = """(function(){
   if(window.fbAsyncInit)window.fbAsyncInit();
 })();"""
 
-POPUP = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>WhatsApp sign-up (simulated)</title>
-<style>body{font:15px system-ui;margin:0;background:#f0f2f5;color:#111b21}main{max-width:420px;margin:24px auto;background:#fff;border-radius:12px;padding:20px;box-shadow:0 1px 4px #0002}
-h1{font-size:18px;margin:0 0 4px}p{color:#667781;margin:0 0 14px}label{display:block;font-size:12px;color:#667781;margin:10px 0 3px}input{width:100%;font:inherit;padding:8px;border:1px solid #d1d7db;border-radius:8px;box-sizing:border-box}
-button{font:inherit;padding:9px 14px;border-radius:8px;border:1px solid #d1d7db;background:#fff;cursor:pointer}button.p{background:#00a884;color:#fff;border-color:#00a884}.r{display:flex;gap:8px;margin-top:16px;justify-content:flex-end}
-.note{font-size:12px;background:#fff8e1;border-radius:8px;padding:8px;margin-top:12px;color:#665}</style>
-<main><h1>Connect your WhatsApp number</h1><p>Simulated Meta sign-up. This creates the number inside the stand-in, as Meta would for your business.</p>
-<label>Business name shown to customers</label><input id=name value="Sharma Sarees">
-<label>WhatsApp number of the business (any number you like)</label><input id=num value="+91 97000 00002">
-<label><input type=checkbox id=co checked style="width:auto"> This number is also used in the WhatsApp Business app (coexistence)</label>
-<div class=note>Nothing here is real: no verification, no message to your phone. The number only exists in the stand-in.</div>
-<div class=r><button id=cancel>Cancel</button><button class=p id=go>Continue</button></div></main>
-<script>
-const $=id=>document.getElementById(id);
-function post(m){ if(window.opener) window.opener.postMessage(m,'*'); }
-$('cancel').onclick=()=>{post(JSON.stringify({type:'WA_EMBEDDED_SIGNUP',event:'CANCEL',data:{current_step:'start'}}));post({sim_cancel:true});window.close()};
-$('go').onclick=async()=>{
-  const r=await (await fetch('/sim/api/signup/create',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({name:$('name').value,display:$('num').value,coexistence:$('co').checked})})).json();
-  post(JSON.stringify({type:'WA_EMBEDDED_SIGNUP',event:r.coexistence?'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING':'FINISH',data:{waba_id:r.waba_id,phone_number_id:r.phone_number_id}}));
-  post({sim_code:r.code}); window.close()};
-</script>"""
+# The sign-up popup is a page of its own (static/signup.html): a Facebook-style login, business portfolio, WhatsApp Business account, phone number with a code sent to that phone, the WhatsApp Business app link, and a review.
+
 
 
 @app.get("/sdk.js")
@@ -692,11 +676,58 @@ async def sdk_js() -> Response:
 
 @app.get("/sim/app/signup")
 async def signup_popup() -> HTMLResponse:
-    return HTMLResponse(POPUP)
+    return HTMLResponse((STATIC / "signup.html").read_text(encoding="utf-8"))
+
+
+@app.post("/sim/api/signup/code")
+async def signup_code(body: dict[str, Any]) -> Any:
+    """What Meta does when a number is added: send a code to it, by text message or by a call. Here it arrives on the simulator's phone with that number, as a notification
+    (not a WhatsApp chat: a real code comes by SMS). A number with no phone cannot receive one."""
+    wa = indian_mobile(str(body.get("number") or ""))
+    if not wa:
+        return JSONResponse({"error": "invalid_number"}, status_code=400)
+    if wa == platform_wa() or any(b.kind == "business" and pl.digits(b.display) == wa for b in sim.biz.values()):
+        return JSONResponse({"error": "already_connected"}, status_code=409)
+    if wa not in sim.phones:
+        return JSONResponse({"error": "no_phone"}, status_code=404)
+    now = time.time()
+    recent = [x for x in (sim.signup_codes.get(wa) or {}).get("sent", []) if now - x < 600]
+    if len(recent) >= 5:
+        return JSONResponse({"error": "too_many"}, status_code=429)
+    code = f"{random.randint(0, 999999):06d}"
+    sim.signup_codes[wa] = {"code": code, "exp": now + 600, "tries": 0, "sent": [*recent, now]}
+    if sim.phones[wa].get("open") is False:                       # the phone receives it: it lights up
+        sim.phones[wa]["open"] = True
+        sim.publish("phones", sim.phones)
+    call = body.get("method") == "call"
+    text = ("Automated call. Your WhatsApp Business verification code is " + " ".join(code) + ".") if call else f"{code[:3]}-{code[3:]} is your WhatsApp Business verification code. Don't share this code with anyone."
+    sim.publish("sms", {"to": wa, "from": "Voice call" if call else "WhatsApp", "text": text, "ts": now})
+    sim.log_wire("signup", label="verification code sent", body={"to": wa, "method": "call" if call else "sms"})
+    return {"ok": True}
+
+
+@app.post("/sim/api/signup/verify")
+async def signup_verify(body: dict[str, Any]) -> Any:
+    wa = indian_mobile(str(body.get("number") or ""))
+    st = sim.signup_codes.get(wa)
+    if not st or time.time() > st["exp"]:
+        return JSONResponse({"error": "no_code"}, status_code=400)
+    if st["tries"] >= 5:
+        return JSONResponse({"error": "too_many_tries"}, status_code=429)
+    st["tries"] += 1
+    if pl.digits(str(body.get("code") or "")) != st["code"]:
+        return JSONResponse({"error": "wrong_code", "left": 5 - st["tries"]}, status_code=400)
+    sim.signup_verified[wa] = time.time()
+    sim.signup_codes.pop(wa, None)
+    return {"ok": True}
 
 
 @app.post("/sim/api/signup/create")
-async def signup_create(body: dict[str, Any]) -> dict[str, Any]:
+async def signup_create(body: dict[str, Any]) -> Any:
+    if body.get("via_popup"):                                       # the popup only creates a number whose code was confirmed; the test-driver calls (without this flag) are not held to it
+        wa = indian_mobile(str(body.get("number") or ""))
+        if not wa or time.time() - sim.signup_verified.get(wa, 0) > 1800:
+            return JSONResponse({"error": "not_verified"}, status_code=403)
     display = body.get("display") or "+919700000099"
     existing = next((b for b in sim.biz.values() if pl.digits(b.display) == pl.digits(display) and b.kind == "business"), None)
     if existing is None:
@@ -704,7 +735,7 @@ async def signup_create(body: dict[str, Any]) -> dict[str, Any]:
         existing = Biz(pnid, "sim-waba-" + uuid.uuid4().hex[:6], display, body.get("name") or display, "SIMTOKEN-" + uuid.uuid4().hex[:12], bool(body.get("coexistence", True)))
         sim.biz[pnid] = existing
         sim.publish("businesses", [asdict(b) for b in sim.biz.values()])
-    sim.log_wire("signup", label="embedded signup completed", body={"phone_number_id": existing.pnid, "waba_id": existing.waba_id, "display": existing.display})
+    sim.log_wire("signup", label="embedded signup completed", body={"phone_number_id": existing.pnid, "waba_id": existing.waba_id, "display": existing.display, **{k: body[k] for k in ("portfolio", "category", "history") if k in body}})
     return {"phone_number_id": existing.pnid, "waba_id": existing.waba_id, "code": "sim-code-" + existing.pnid, "coexistence": existing.coexistence}
 
 
