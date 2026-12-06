@@ -1,33 +1,24 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect your WhatsApp Business account</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect your WhatsApp number</title>
 <style>
 :root{--bl:#0866ff;--bl2:#0753d6;--tx:#1c1e21;--mu:#65676b;--line:#dadde1;--bg:#f0f2f5;--er:#d32f2f}
 *{box-sizing:border-box}html,body{margin:0;min-height:100%}
 body{font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--tx)}
 .top{display:flex;align-items:center;gap:10px;padding:12px 18px;background:#fff;border-bottom:1px solid var(--line)}
 .top b{font-size:15px}.top span{margin-left:auto;font-size:11.5px;color:#7a4b00;background:#fff4d6;border-radius:8px;padding:3px 9px;font-weight:600}
-main{max-width:500px;margin:18px auto 40px;padding:0 14px}
-.card{background:#fff;border-radius:12px;padding:24px;box-shadow:0 1px 3px #0002}
-.dots{display:flex;gap:5px;margin-bottom:16px}.dots i{flex:1;height:4px;border-radius:2px;background:#e4e6eb}.dots i.on{background:var(--bl)}
+main{max-width:460px;margin:22px auto 40px;padding:0 14px}
+.card{background:#fff;border-radius:12px;padding:26px;box-shadow:0 1px 3px #0002}
+.head{display:flex;align-items:flex-start;gap:10px}.head h1{flex:1}.x{background:none;border:0;font-size:24px;color:var(--mu);padding:0 4px;line-height:1;cursor:pointer}
 h1{font-size:22px;margin:0 0 6px;line-height:1.25}p.sub{margin:0 0 16px;color:var(--mu);font-size:14px}
 label.f{display:block;font-size:13px;font-weight:600;margin:14px 0 5px}
-input[type=text],input[type=password],input[type=email],input[type=tel],select,textarea{width:100%;font:inherit;border:1px solid var(--line);border-radius:8px;padding:11px 12px;background:#fff;color:var(--tx)}
-input:focus,select:focus,textarea:focus{outline:2px solid #0866ff55;border-color:var(--bl)}
-textarea{min-height:72px;resize:vertical}.hint{font-size:12px;color:var(--mu);margin-top:4px}
+input{width:100%;font:inherit;border:1px solid var(--line);border-radius:8px;padding:12px;background:#fff;color:var(--tx)}
+input:focus{outline:2px solid #0866ff55;border-color:var(--bl)}.hint{font-size:12px;color:var(--mu);margin-top:5px}
 .err{color:var(--er);font-size:13px;margin-top:10px;min-height:18px}
-.nr{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden}.nr span{padding:11px 12px;background:#f0f2f5;font-weight:600;color:#444}
+.nr{display:flex;align-items:stretch;border:1px solid var(--line);border-radius:8px;overflow:hidden}.nr span{padding:12px;background:#f0f2f5;font-weight:600;color:#444}
 .nr input{border:0;border-radius:0}.nr:focus-within{outline:2px solid #0866ff55;border-color:var(--bl)}
-.opt{display:flex;gap:11px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:13px;margin-top:10px;cursor:pointer}
-.opt input{margin-top:3px}.opt.sel{border-color:var(--bl);background:#f0f6ff}.opt b{display:block}.opt small{color:var(--mu)}
 .row{display:flex;gap:10px;margin-top:22px;align-items:center}.row .sp{flex:1}
 button{font:inherit;font-weight:600;border-radius:8px;padding:11px 20px;border:1px solid var(--line);background:#fff;color:var(--tx);cursor:pointer}
 button.p{background:var(--bl);border-color:var(--bl);color:#fff}button.p:hover{background:var(--bl2)}button:disabled{opacity:.55;cursor:default}
-.x{margin-left:auto;background:none;border:0;font-size:22px;color:var(--mu);padding:0 6px;line-height:1}
-.qr{display:block;margin:14px auto;border:1px solid var(--line);padding:10px;border-radius:10px;background:#fff}
-ol.st{margin:12px 0 0;padding-left:20px;color:#333}ol.st li{margin:6px 0}
-ul.perm{margin:8px 0 0;padding:0;list-style:none}ul.perm li{padding:8px 0 8px 26px;border-bottom:1px solid #eee;position:relative;font-size:14px}ul.perm li:before{content:"✓";position:absolute;left:4px;color:var(--bl);font-weight:700}
-.sum{width:100%;border-collapse:collapse;font-size:14px}.sum td{padding:8px 0;border-bottom:1px solid #eee;vertical-align:top}.sum td:first-child{color:var(--mu);width:42%}
-.spin{display:inline-block;width:14px;height:14px;border:2px solid #bbb;border-top-color:var(--bl);border-radius:50%;animation:s .8s linear infinite;vertical-align:-2px;margin-right:6px}@keyframes s{to{transform:rotate(360deg)}}
 .ok{text-align:center;padding:30px 0}.ok .c{width:60px;height:60px;border-radius:50%;background:#e7f7ec;color:#1a8a3c;font-size:34px;line-height:60px;margin:0 auto 14px}
 </style></head><body>
 <div class="top"><b>WhatsApp Business Platform</b><span>Test page: nothing here reaches Meta</span></div>
@@ -36,109 +27,55 @@ ul.perm{margin:8px 0 0;padding:0;list-style:none}ul.perm li{padding:8px 0 8px 26
 "use strict";
 const $=s=>document.querySelector(s);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
-const STEPS=["login","portfolio","waba","phone","verify","app","link","history","review"];
-const CUR={login:"LOGIN",portfolio:"BUSINESS_INFO",waba:"WABA_SETUP",phone:"PHONE_NUMBER_SETUP",verify:"PHONE_NUMBER_VERIFICATION",app:"WHATSAPP_BUSINESS_APP_CONNECTION",link:"WHATSAPP_BUSINESS_APP_CONNECTION",history:"WHATSAPP_BUSINESS_APP_CONNECTION",review:"REVIEW"};
-const CATS=["Clothing and Apparel","Retail","Restaurant","Beauty, Spa and Salon","Grocery and Supermarket","Health and Wellness","Education","Professional Services","Automotive","Home and Garden","Electronics","Jewelry and Accessories","Other"];
-const S={step:"login",email:"",pf:"__new__",pfName:"",pfSite:"",display:"",cat:"",desc:"",digits:"",method:"sms",sentTo:"",verified:"",coex:null,hist:null,scanned:false,err:""};
+const S={step:"phone",digits:"",sentTo:"",err:""};
 const post=m=>{if(window.opener)window.opener.postMessage(m,"*")};
+function cleanPhone(raw){let d=String(raw||"").replace(/\D/g,"");if(d.length>10&&d.startsWith("91"))d=d.slice(2);if(d.length>10&&d.startsWith("0"))d=d.slice(1);d=d.slice(0,10);if(d&&!/[6-9]/.test(d[0]))return"";return d}
+/* one rule for every mobile box: digits only, ten of them; a pasted +91, 91 or 0 in front is dropped; a first digit that cannot start an Indian mobile (6 to 9) is refused */
 const fmt=d=>"+91 "+d.slice(0,5)+" "+d.slice(5);
-const portfolios=()=>{try{return JSON.parse(localStorage.getItem("simPortfolios")||"[]")}catch(e){return[]}};
 const j=(u,b)=>fetch(u,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(b)}).then(async r=>({status:r.status,...(await r.json().catch(()=>({})))}));
+const CUR={phone:"PHONE_NUMBER_SETUP",verify:"PHONE_NUMBER_VERIFICATION"};
 
 function frame(title,sub,body,nav){
   const c=$("#card");c.textContent="";
-  const idx=STEPS.indexOf(S.step),shown=S.coex==="yes"?STEPS:STEPS.filter(s=>s!=="link"&&s!=="history");
-  const dots=el("div","dots");shown.forEach(s=>{const i=el("i",STEPS.indexOf(s)<=idx?"on":"");dots.append(i)});
-  const head=el("div");head.style.display="flex";const x=el("button","x","×");x.title="Close";x.onclick=leave;head.append(dots);head.firstChild.style.flex="1";dots.style.alignSelf="center";head.append(x);
-  c.append(head,el("h1","",title));if(sub)c.append(el("p","sub",sub));c.append(body);
-  const er=el("div","err",S.err);c.append(er);c.append(nav);S.err="";return er}
-function nav(back,next,nextLabel,disabled){
+  const head=el("div","head"),x=el("button","x","×");x.title="Close";x.onclick=leave;head.append(el("h1","",title),x);
+  c.append(head);if(sub)c.append(el("p","sub",sub));c.append(body);c.append(el("div","err",S.err));c.append(nav);S.err=""}
+function nav(back,next,label,disabled){
   const r=el("div","row");if(back){const b=el("button","","Back");b.onclick=back;r.append(b)}r.append(el("div","sp"));
-  if(next){const n=el("button","p",nextLabel||"Next");n.disabled=!!disabled;n.onclick=next;r.append(n)}return r}
-function go(step){S.step=step;render()}
-function leave(){if(!confirm("Leave without finishing? What you entered will be lost."))return;post(JSON.stringify({type:"WA_EMBEDDED_SIGNUP",event:"CANCEL",data:{current_step:CUR[S.step]}}));post({sim_cancel:true});window.close()}
+  const n=el("button","p",label||"Next");n.disabled=!!disabled;n.onclick=next;r.append(n);return r}
+function leave(){post(JSON.stringify({type:"WA_EMBEDDED_SIGNUP",event:"CANCEL",data:{current_step:CUR[S.step]}}));post({sim_cancel:true});window.close()}
 function field(label,input,hint){const w=el("div");w.append(Object.assign(el("label","f"),{textContent:label}),input);if(hint)w.append(el("div","hint",hint));return w}
-function inp(type,val,ph,on){const i=el("input");i.type=type;i.value=val||"";i.placeholder=ph||"";i.oninput=()=>on(i.value);return i}
-function radios(name,opts,cur,on){const w=el("div");opts.forEach(o=>{const l=el("label","opt"+(cur===o.v?" sel":""));const r=el("input");r.type="radio";r.name=name;r.checked=cur===o.v;r.onchange=()=>{on(o.v);render()};const t=el("div");t.append(el("b","",o.t));if(o.s)t.append(el("small","",o.s));l.append(r,t);w.append(l)});return w}
 
 const R={
-  login(){
-    const b=el("div");b.append(field("Email or mobile number",inp("text",S.email,"",v=>S.email=v)));
-    const pw=inp("password","","",()=>{});pw.id="pw";b.append(field("Password",pw));
-    b.append(el("div","hint","This is a test page. Whatever you type is not checked and is not stored anywhere."));
-    frame("Log in to Facebook","To connect your WhatsApp Business account to ChatDeal, log in first.",b,nav(null,()=>{if(S.email.trim().length<3||!$("#pw").value){S.err="Enter your email or phone number and your password.";return render()}go("portfolio")},"Log in"))},
-  portfolio(){
-    const b=el("div"),have=portfolios();
-    b.append(Object.assign(el("p","sub"),{textContent:"Logged in as "+S.email}));
-    b.append(radios("pf",[...have.map(p=>({v:p.name,t:p.name,s:"Existing business portfolio"})),{v:"__new__",t:"Create a business portfolio",s:"A business portfolio holds your WhatsApp Business account"}],S.pf,v=>S.pf=v));
-    if(S.pf==="__new__"){
-      b.append(field("Business portfolio name",inp("text",S.pfName,"",v=>S.pfName=v)));
-      b.append(field("Business website or profile page (optional)",inp("text",S.pfSite,"",v=>S.pfSite=v)));
-      const c=el("select");c.append(el("option","","India"));c.disabled=true;b.append(field("Country",c))}
-    frame("Choose a business portfolio",null,b,nav(()=>go("login"),()=>{
-      if(S.pf==="__new__"){if(S.pfName.trim().length<2){S.err="Enter a name for your business portfolio.";return render()}if(S.pfSite.trim()&&!S.pfSite.includes(".")){S.err="That doesn't look like a web address.";return render()}}
-      go("waba")}))},
-  waba(){
-    const b=el("div");
-    b.append(field("WhatsApp Business display name",inp("text",S.display,"",v=>S.display=v),"The name customers see. It should match your business name."));
-    const c=el("select");c.append(Object.assign(el("option"),{value:"",textContent:"Choose a category"}));CATS.forEach(x=>{const o=el("option","",x);o.value=x;c.append(o)});c.value=S.cat;c.onchange=()=>S.cat=c.value;b.append(field("Category",c));
-    const d=el("textarea");d.maxLength=256;d.value=S.desc;d.oninput=()=>S.desc=d.value;b.append(field("Business description (optional)",d));
-    const tz=el("select");tz.append(el("option","","(GMT+05:30) India Standard Time"));tz.disabled=true;b.append(field("Time zone",tz));
-    frame("Your WhatsApp Business account","This creates a WhatsApp Business account and its profile.",b,nav(()=>go("portfolio"),()=>{
-      if(S.display.trim().length<3){S.err="Enter the display name customers will see (at least 3 characters).";return render()}if(!S.cat){S.err="Choose a category.";return render()}go("phone")}))},
   phone(){
-    const b=el("div"),w=el("div","nr");w.append(el("span","","+91"));const i=inp("tel",S.digits,"",v=>S.digits=v.replace(/\D/g,"").slice(0,10));i.inputMode="numeric";i.maxLength=14;w.append(i);
-    b.append(field("Phone number",w,"The number your customers will message."));
-    b.append(Object.assign(el("label","f"),{textContent:"How should we send the code?"}));
-    b.append(radios("m",[{v:"sms",t:"Text message"},{v:"call",t:"Phone call"}],S.method,v=>S.method=v));
-    frame("Add a phone number","We'll send a 6-digit code to confirm that the number is yours.",b,nav(()=>go("waba"),send,"Send code"))},
+    const b=el("div"),w=el("div","nr");w.append(el("span","","+91"));
+    const i=el("input");i.type="tel";i.inputMode="numeric";i.maxLength=24;i.value=S.digits;i.placeholder="";i.autocomplete="off";i.oninput=()=>{const raw=i.value,c=cleanPhone(raw);i.value=c;S.digits=c;const m=$("#pmsg");if(m)m.textContent=(/\d/.test(raw)&&!c)?"Mobile numbers start with 6, 7, 8 or 9.":""};
+    i.onkeydown=e=>{if(e.key==="Enter")send()};w.append(i);b.append(field("Mobile number",w,"The WhatsApp number of your business. We'll send it a 6-digit code."));const pm=el("div","err");pm.id="pmsg";pm.style.minHeight="0";b.append(pm);
+    frame("Connect your WhatsApp number",null,b,nav(null,send,"Send code"));setTimeout(()=>i.focus(),30)},
   verify(){
-    const b=el("div"),i=inp("text","","123456",()=>{});i.id="code";i.inputMode="numeric";i.maxLength=7;i.autocomplete="one-time-code";i.style.fontSize="22px";i.style.letterSpacing="4px";i.style.textAlign="center";
-    b.append(field("6-digit code",i,"Sent by "+(S.method==="call"?"phone call":"text message")+" to "+S.sentTo+"."));
+    const b=el("div"),i=el("input");i.id="code";i.type="text";i.inputMode="numeric";i.maxLength=7;i.autocomplete="one-time-code";i.style.cssText="font-size:22px;letter-spacing:4px;text-align:center";
+    i.oninput=()=>{i.value=i.value.replace(/\D/g,"").slice(0,6)};i.onkeydown=e=>{if(e.key==="Enter")verify()};b.append(field("6-digit code",i,"Sent to "+S.sentTo+"."));
     const rs=el("button","","Send a new code");rs.style.marginTop="12px";let left=20;rs.disabled=true;rs.textContent="Send a new code in "+left+"s";
-    const t=setInterval(()=>{left--;if(left<=0){clearInterval(t);rs.disabled=false;rs.textContent="Send a new code"}else rs.textContent="Send a new code in "+left+"s"},1000);rs.onclick=()=>{clearInterval(t);send(true)};b.append(rs);
-    frame("Enter the code",null,b,nav(()=>{clearInterval(t);go("phone")},async()=>{
-      const v=($("#code").value||"").replace(/\D/g,"");if(v.length!==6){S.err="Enter the 6-digit code.";clearInterval(t);return render()}
-      const r=await j("/sim/api/signup/verify",{number:S.digits,code:v});clearInterval(t);
-      if(r.status===200){S.verified=S.digits;go("app")}else{S.err=r.error==="too_many_tries"?"Too many wrong codes. Send a new code.":"That code isn't right."+(r.left!=null?" "+r.left+" tries left.":"");render()}},"Verify"));setTimeout(()=>i.focus(),30)},
-  app(){
-    const b=el("div");
-    b.append(radios("c",[{v:"yes",t:"Yes, I use it in the WhatsApp Business app",s:"Keep using the app next to the assistant (the app stays connected)"},{v:"no",t:"No, this number is only for the assistant",s:"The number will not be usable in the WhatsApp Business app"}],S.coex,v=>S.coex=v));
-    frame("Is "+fmt(S.digits)+" used in the WhatsApp Business app?",null,b,nav(()=>go("phone"),()=>{if(!S.coex){S.err="Choose one.";return render()}go(S.coex==="yes"?"link":"review")}))},
-  link(){
-    const b=el("div"),cv=el("canvas","qr");cv.width=cv.height=190;qr(cv);b.append(cv);
-    const o=el("ol","st");["Open the WhatsApp Business app on the phone with "+fmt(S.digits)+".","Tap ⋮ (Menu), then Linked devices.","Tap Link a device and point the camera at this code."].forEach(x=>o.append(el("li","",x)));b.append(o);
-    const st=el("div","hint");st.style.marginTop="12px";st.innerHTML=S.scanned?"✓ Code scanned.":'<span class="spin"></span>Waiting for the scan…';b.append(st);
-    const next=nav(()=>go("app"),()=>go("history"),"Next",!S.scanned);
-    frame("Link your WhatsApp Business app","Scanning links this account to your app, so you can keep chatting with customers from it.",b,next);
-    if(!S.scanned)setTimeout(()=>{S.scanned=true;if(S.step==="link")render()},4500)},
-  history(){
-    const b=el("div");b.append(radios("h",[{v:"share",t:"Share my chat history",s:"The last 6 months of chats become visible to the assistant"},{v:"none",t:"Don't share chat history",s:"The assistant starts with new chats only"}],S.hist,v=>S.hist=v));
-    frame("Share your chat history?",null,b,nav(()=>go("link"),()=>{if(!S.hist){S.err="Choose one.";return render()}go("review")}))},
-  review(){
-    const b=el("div"),t=el("table","sum"),row=(a,v)=>{const r=el("tr");r.append(el("td","",a),el("td","",v));t.append(r)};
-    row("Business portfolio",S.pf==="__new__"?S.pfName.trim():S.pf);row("WhatsApp display name",S.display.trim());row("Category",S.cat);row("Phone number",fmt(S.digits));
-    row("WhatsApp Business app",S.coex==="yes"?"Stays connected":"Not used");if(S.coex==="yes")row("Chat history",S.hist==="share"?"Shared (last 6 months)":"Not shared");b.append(t);
-    b.append(Object.assign(el("label","f"),{textContent:"ChatDeal will be able to:"}));const u=el("ul","perm");["Send and receive WhatsApp messages for this number","Manage message templates and the business profile","See the status and quality rating of this number"].forEach(x=>u.append(el("li","",x)));b.append(u);
-    frame("Review and finish",null,b,nav(()=>go(S.coex==="yes"?"history":"app"),finish,"Finish"))},
+    const t=setInterval(()=>{left--;if(left<=0){clearInterval(t);rs.disabled=false;rs.textContent="Send a new code"}else rs.textContent="Send a new code in "+left+"s"},1000);
+    rs.onclick=()=>{clearInterval(t);send(true)};b.append(rs);S.stop=()=>clearInterval(t);
+    frame("Enter the code",null,b,nav(()=>{S.stop();go("phone")},verify,"Connect"));setTimeout(()=>i.focus(),30)},
 };
+function go(step){S.step=step;render()}
+function render(){R[S.step]()}
 async function send(again){
-  if(S.digits.length!==10){S.err="Enter your 10-digit mobile number.";return render()}
-  const r=await j("/sim/api/signup/code",{number:S.digits,method:S.method});
-  if(r.status===200){S.sentTo=fmt(S.digits);if(again!==true||S.step!=="verify")return go("verify");S.err="";return render()}
+  if(S.digits.length!==10){S.err=S.digits.length?"Enter all 10 digits ("+S.digits.length+" so far).":"Enter your 10-digit mobile number.";return render()}
+  const r=await j("/sim/api/signup/code",{number:S.digits,method:"sms"});
+  if(r.status===200){S.sentTo=fmt(S.digits);if(S.stop)S.stop();return go("verify")}
   S.err=({invalid_number:"Enter a valid 10-digit mobile number.",no_phone:"We couldn't reach a phone with this number. Add a phone with this number in the simulator first (the Phones button), then try again.",already_connected:"This number is already connected to a WhatsApp Business account.",too_many:"Too many codes requested. Wait a few minutes and try again."})[r.error]||"Something went wrong. Try again.";
   if(S.step==="verify"){go("phone")}else render()}
-async function finish(){
+async function verify(){
+  const v=($("#code").value||"").replace(/\D/g,"");if(v.length!==6){S.err="Enter the 6-digit code.";S.stop();return render()}
   const c=$("#card");c.querySelectorAll("button").forEach(b=>b.disabled=true);
-  const r=await j("/sim/api/signup/create",{name:S.display.trim(),display:"+91"+S.digits,coexistence:S.coex==="yes",via_popup:true,number:S.digits,portfolio:S.pf==="__new__"?S.pfName.trim():S.pf,category:S.cat,description:S.desc,history:S.hist});
-  if(!r.phone_number_id){S.err=r.error==="not_verified"?"The number is not verified. Start again from the phone number step.":"Something went wrong. Try again.";return render()}
-  if(S.pf==="__new__"){const l=portfolios();l.push({name:S.pfName.trim()});try{localStorage.setItem("simPortfolios",JSON.stringify(l.slice(-5)))}catch(e){}}
-  post(JSON.stringify({type:"WA_EMBEDDED_SIGNUP",event:r.coexistence?"FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING":"FINISH",data:{waba_id:r.waba_id,phone_number_id:r.phone_number_id}}));post({sim_code:r.code});
-  c.textContent="";const ok=el("div","ok");ok.append(el("div","c","✓"),el("h1","","You're all set"),el("p","sub","Taking you back to ChatDeal…"));c.append(ok);setTimeout(()=>window.close(),900)}
-function qr(cv){const g=cv.getContext("2d"),n=29,s=cv.width/n;g.fillStyle="#fff";g.fillRect(0,0,cv.width,cv.height);g.fillStyle="#111";let seed=Date.now()%100000;const rnd=()=>(seed=(seed*1103515245+12345)&0x7fffffff)/0x7fffffff;
-  const fin=(x,y)=>{g.fillRect(x*s,y*s,7*s,7*s);g.fillStyle="#fff";g.fillRect((x+1)*s,(y+1)*s,5*s,5*s);g.fillStyle="#111";g.fillRect((x+2)*s,(y+2)*s,3*s,3*s)};
-  for(let y=0;y<n;y++)for(let x=0;x<n;x++){const inF=(x<8&&y<8)||(x>n-9&&y<8)||(x<8&&y>n-9);if(!inF&&rnd()>.52)g.fillRect(x*s,y*s,s,s)}
-  g.fillStyle="#fff";g.fillRect(0,0,8*s,8*s);g.fillRect((n-8)*s,0,8*s,8*s);g.fillRect(0,(n-8)*s,8*s,8*s);g.fillStyle="#111";fin(0,0);fin(n-7,0);fin(0,n-7)}
-function render(){R[S.step]()}
+  const r=await j("/sim/api/signup/verify",{number:S.digits,code:v});
+  if(r.status!==200){S.stop();S.err=r.error==="too_many_tries"?"Too many wrong codes. Send a new code.":r.error==="no_code"?"That code has expired. Send a new code.":"That code isn't right."+(r.left!=null?" "+r.left+" tries left.":"");return render()}
+  S.stop();
+  const m=await j("/sim/api/signup/create",{name:fmt(S.digits),display:"+91"+S.digits,coexistence:true,via_popup:true,number:S.digits});
+  if(!m.phone_number_id){S.err="Something went wrong. Try again.";return render()}
+  post(JSON.stringify({type:"WA_EMBEDDED_SIGNUP",event:m.coexistence?"FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING":"FINISH",data:{waba_id:m.waba_id,phone_number_id:m.phone_number_id}}));post({sim_code:m.code});
+  c.textContent="";const ok=el("div","ok");ok.append(el("div","c","✓"),el("h1","","Number connected"),el("p","sub","Taking you back to ChatDeal…"));c.append(ok);setTimeout(()=>window.close(),900)}
 render();
 </script></body></html>

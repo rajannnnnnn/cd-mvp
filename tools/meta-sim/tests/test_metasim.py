@@ -43,7 +43,8 @@ def test_the_browser_script_and_the_popup_are_served_for_the_products_sign_up_bu
     js = call("GET", "/sdk.js")
     assert js.status_code == 200 and "login:function" in js.text and "sim_code" in js.text and "window.FB" in js.text
     page = call("GET", "/sim/app/signup").text
-    assert "Connect your WhatsApp Business account" in page and "Log in to Facebook" in page
+    assert "Connect your WhatsApp number" in page and "Mobile number" in page
+    assert "Facebook" not in page and "portfolio" not in page.lower()                                                      # a mobile number and a code, nothing else is asked
     assert "Sharma Sarees" not in page and "97000 00002" not in page and 'value="' not in page.split("<script>")[0]            # nothing is filled in for the person
 
 
