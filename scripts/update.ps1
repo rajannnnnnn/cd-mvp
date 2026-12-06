@@ -40,14 +40,27 @@ if (-not (Test-Path 'deploy\agent\.env') -or ($names -notcontains 'chatdeal-pg')
   exit $LASTEXITCODE
 }
 
-# a key given on the command line is saved for good (the agent's settings file), so later runs never ask again
-if ($LlmKey) {
-  $ef = 'deploygent\.env'; $lines = @(Get-Content $ef); $hit = $false
-  $lines = $lines | ForEach-Object { if ($_ -match '^OPENAI_COMPAT_API_KEY=') { $hit = $true; "OPENAI_COMPAT_API_KEY=$LlmKey" } else { $_ } }
-  if (-not $hit) { $lines += "OPENAI_COMPAT_API_KEY=$LlmKey" }
-  Set-Content -Path $ef -Value $lines -Encoding UTF8
-  Write-Host 'The model key was saved in deploygent\.env.' -ForegroundColor Green
+function Read-Key([string]$why) {
+  Write-Host $why -ForegroundColor Yellow
+  $s = Read-Host 'Paste the AI key (an OpenRouter key, it starts with sk-or-) and press Enter' -AsSecureString
+  return [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)).Trim()
 }
+function Has-Key {
+  foreach ($f in @('deploy\agent\.env', 'deploy\all.env')) {
+    if (Test-Path $f) { foreach ($l in Get-Content $f) { if ($l -match '^OPENAI_COMPAT_API_KEY=(.+)$' -and -not $Matches[1].Trim().StartsWith('#') -and $Matches[1].Trim()) { return $true } } }
+  }
+  return $false
+}
+function Save-Key([string]$key) {
+  $ef = 'deploy\agent\.env'; $lines = @(Get-Content $ef); $hit = $false
+  $lines = $lines | ForEach-Object { if ($_ -match '^OPENAI_COMPAT_API_KEY=') { $hit = $true; "OPENAI_COMPAT_API_KEY=$key" } else { $_ } }
+  if (-not $hit) { $lines += "OPENAI_COMPAT_API_KEY=$key" }
+  Set-Content -Path $ef -Value $lines -Encoding UTF8
+}
+if (-not $LlmKey -and -not (Has-Key)) { $LlmKey = Read-Key 'There is no AI key saved on this computer. The assistant cannot answer customers without one.' }
+
+# a key given on the command line is saved for good (the agent's settings file), so later runs never ask again
+if ($LlmKey) { Save-Key $LlmKey; Write-Host 'The model key was saved in deploy\agent\.env.' -ForegroundColor Green }
 
 # the founder console needs its own four settings; without them it is skipped (not failed): nobody else can fill them in
 function Founder-Ready {
@@ -80,7 +93,15 @@ foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') {
   if ($p -eq 'admin' -and -not (Founder-Ready)) { Write-Host "`n== admin: skipped (the founder's four settings are not filled in: FOUNDER_PHONE, FOUNDER_EMAIL, FOUNDER_TOTP_SECRET, ADMIN_EMAIL_FROM)" -ForegroundColor Yellow; continue }
   Write-Host "`n== $p" -ForegroundColor Cyan
   $b = @(); if (Needs-Build $p) { $b = @('-Build'); Write-Host "   (rebuilding: its code changed)" -ForegroundColor DarkGray } else { Write-Host "   (no rebuild needed)" -ForegroundColor DarkGray }
-  & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p @b
+  if ($p -eq 'agent') {
+    $out = & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p @b 2>&1 | Tee-Object -Variable agentOut | Out-Host
+    if ($LASTEXITCODE -ne 0 -and ($agentOut | Out-String) -match 'api 401|api 403|Unauthorized|invalid api key|User not found|No auth') {
+      $new = Read-Key 'The AI host rejected the key (it is wrong or expired).'
+      if ($new) { Save-Key $new; & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p }
+    }
+  } else {
+    & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p @b
+  }
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
 }
 
