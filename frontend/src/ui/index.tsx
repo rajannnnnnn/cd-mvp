@@ -109,7 +109,7 @@ export function Segmented<T extends string>({ value, onChange, options, classNam
   return (
     <div role="tablist" className={cx('inline-flex rounded-xl bg-surface2 p-1', className)}>
       {options.map((o) => (
-        <button key={o.value} role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
+        <button type="button" key={o.value} role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
           className={cx('rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition', value === o.value ? 'bg-surface text-ink shadow-card' : 'text-muted hover:text-ink')}>{o.label}</button>
       ))}
     </div>
@@ -132,7 +132,7 @@ export function ErrorNote({ error, retry }: { error: unknown; retry?: () => void
     <div className="flex items-start gap-3 rounded-xl border border-danger/30 bg-danger-soft p-4 text-sm text-danger">
       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
       <div className="flex-1"><p className="font-semibold">{tr('Something went wrong')}</p><p className="opacity-90">{(error as Error)?.message}</p></div>
-      {retry && <button className="btn btn-sm btn-outline" onClick={retry}>{tr('Retry')}</button>}
+      {retry && <button type="button" className="btn btn-sm btn-outline" onClick={retry}>{tr('Retry')}</button>}
     </div>
   )
 }
@@ -199,7 +199,7 @@ export function Modal({ open, onClose, title, children, footer, wide }: { open: 
       <div className={cx('relative z-10 flex max-h-[92dvh] w-full flex-col rounded-t-3xl bg-surface shadow-pop animate-fadeUp sm:rounded-3xl', wide ? 'sm:max-w-3xl' : 'sm:max-w-lg')}>
         <div className="flex items-center justify-between gap-4 border-b border-line/70 px-5 py-4">
           <h2 className="font-display text-lg font-bold">{title}</h2>
-          <button className="btn btn-ghost btn-icon" onClick={onClose} aria-label={tr('Close')}><X className="h-5 w-5" /></button>
+          <button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label={tr('Close')}><X className="h-5 w-5" /></button>
         </div>
         <div className="overflow-y-auto px-5 py-5">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 border-t border-line/70 px-5 py-3.5">{footer}</div>}
@@ -215,7 +215,7 @@ export function SignOutConfirm({ open, onClose, onConfirm, busy }: { open: boole
 export function Confirm({ open, title, body, confirmLabel, danger, onConfirm, onClose, busy }: { open: boolean; title: string; body?: ReactNode; confirmLabel?: string; danger?: boolean; onConfirm: () => void; onClose: () => void; busy?: boolean }) {
   return (
     <Modal open={open} onClose={onClose} title={title}
-      footer={<><button className="btn btn-outline" onClick={onClose}>{tr('Cancel')}</button><button className={cx('btn', danger ? 'btn-danger' : 'btn-primary')} onClick={onConfirm} disabled={busy}>{busy && <Spinner />}{confirmLabel ?? tr('Confirm')}</button></>}>
+      footer={<><button type="button" className="btn btn-outline" onClick={onClose}>{tr('Cancel')}</button><button type="button" className={cx('btn', danger ? 'btn-danger' : 'btn-primary')} onClick={onConfirm} disabled={busy}>{busy && <Spinner />}{confirmLabel ?? tr('Confirm')}</button></>}>
       <div className="text-sm text-muted">{body}</div>
     </Modal>
   )
@@ -330,7 +330,7 @@ export function Sheet({ open, onClose, title, children, footer }: { open: boolea
     <div className="fixed inset-0 z-50 flex justify-end" role="dialog" aria-modal="true">
       <div className="absolute inset-0 bg-ink/50 backdrop-blur-[2px]" onClick={onClose} />
       <div className="relative z-10 ml-auto flex h-full w-full max-w-[560px] flex-col bg-surface shadow-pop animate-[fadeUp_.2s_ease_both]">
-        <div className="flex items-center justify-between border-b border-line/70 px-5 py-4"><h2 className="font-display text-lg font-bold">{title}</h2><button className="btn btn-ghost btn-icon" onClick={onClose} aria-label={tr('Close')}><X className="h-5 w-5" /></button></div>
+        <div className="flex items-center justify-between border-b border-line/70 px-5 py-4"><h2 className="font-display text-lg font-bold">{title}</h2><button type="button" className="btn btn-ghost btn-icon" onClick={onClose} aria-label={tr('Close')}><X className="h-5 w-5" /></button></div>
         <div className="flex-1 overflow-y-auto px-5 py-5">{children}</div>
         {footer && <div className="flex items-center justify-end gap-2 border-t border-line/70 bg-surface px-5 py-3.5">{footer}</div>}
       </div>

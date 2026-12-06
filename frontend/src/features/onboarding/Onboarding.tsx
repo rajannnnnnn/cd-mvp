@@ -103,7 +103,52 @@ function BusinessStep({ onLeave }: { onLeave: () => void }) {
 }
 
 /* ------------------------------------------------------------------ 2. shop details */
-function DetailsStep({ onDone }: { onDone: () => void }) {
+/* The first section again, once the shop exists (Back from "Shop details"): the same form with what was entered, saved only when Next is pressed. The web address stays as it is. */
+function BusinessEdit({ onNext }: { onNext: () => void }) {
+  const toast = useToast(); const qc = useQueryClient()
+  const cats = useQuery({ queryKey: ['ob-cats'], queryFn: () => ok(api.GET('/api/v1/onboarding/categories')), staleTime: Infinity })
+  const biz = useQuery({ queryKey: ['business'], queryFn: () => ok(api.GET('/api/v1/business')) })
+  const [name, setName] = useState(''); const [category, setCategory] = useState(''); const [city, setCity] = useState('')
+  const [language, setLanguage] = useState<'en' | 'hi' | 'hinglish'>('hinglish'); const [seeded, setSeeded] = useState(false); const [tried, setTried] = useState(false)
+  useEffect(() => {
+    if (biz.data && !seeded) {
+      const p = (biz.data.profile ?? {}) as Record<string, any>; const s = (biz.data.sales_settings ?? {}) as Record<string, any>
+      setName(biz.data.name); setCategory(p.category ?? ''); setCity(p.city ?? ''); setLanguage(s.language_default ?? 'hinglish'); setSeeded(true)
+    }
+  }, [biz.data])   // eslint-disable-line react-hooks/exhaustive-deps
+  const save = useMutation({
+    mutationFn: async () => {
+      await ok(api.PATCH('/api/v1/business', { body: { name: name.trim(), profile: { category: category || null, city: city.trim() || null }, sales_settings: { language_default: language } } as any }))
+      await qc.invalidateQueries({ queryKey: ['business'] }); await qc.invalidateQueries({ queryKey: ['onboarding'] })
+    },
+    onSuccess: onNext, onError: (e) => toast((e as Error).message, 'error'),
+  })
+  const nameErr = name.trim().length >= 2 ? undefined : tr('Enter your business name')
+  const press = () => { setTried(true); if (!nameErr) save.mutate() }
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); press() }}>
+      <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('Tell us about your business')}</h2>
+      <p className="mt-1.5 text-[15px] text-muted">{tr('This takes about five minutes. You can change everything later.')}</p>
+      {biz.isLoading ? <FormSkeleton fields={4} /> : (
+        <div className="mt-6 space-y-4">
+          <Field label={tr('Business name')} hint={tr('The name your customers know')} required error={tried ? nameErr : undefined}><input maxLength={80} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Business name')} /></Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label={tr('What do you sell?')}><select className="select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">{tr('Choose…')}</option>{cats.data?.map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <Field label={tr('City')}><input maxLength={80} className="input" value={city} onChange={(e) => setCity(e.target.value)} placeholder={tr('City')} /></Field>
+          </div>
+          <Field label={tr('How do your customers talk?')} hint={tr('The assistant still follows each customer’s own language')}>
+            <Segmented value={language} onChange={setLanguage} options={[{ value: 'hinglish', label: 'Hinglish' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]} />
+          </Field>
+          <Field label={tr('Your web address')} hint={tr('Change it in Settings')}>
+            <div className="flex items-stretch overflow-hidden rounded-xl border border-line bg-surface2/60"><span className="grid place-items-center border-r border-line px-3 text-sm text-muted">{window.location.host}/</span><span className="min-w-0 flex-1 px-3 py-3 font-semibold">{biz.data?.slug}</span></div>
+          </Field>
+        </div>)}
+      <Nav next={press} busy={save.isPending} nextLabel={tr('Continue')} />
+    </form>
+  )
+}
+
+function DetailsStep({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   const toast = useToast(); const qc = useQueryClient()
   const biz = useQuery({ queryKey: ['business'], queryFn: () => ok(api.GET('/api/v1/business')) })
   const p = (biz.data?.profile ?? {}) as Record<string, any>
@@ -133,7 +178,7 @@ function DetailsStep({ onDone }: { onDone: () => void }) {
         <Field label={tr('Delivery')}><input maxLength={1000} className="input" value={delivery} onChange={(e) => setDelivery(e.target.value)} placeholder={tr('Delivery details')} /></Field>
         <Field label={tr('Returns and exchange')}><input maxLength={1500} className="input" value={returns} onChange={(e) => setReturns(e.target.value)} placeholder={tr('Returns and exchange policy')} /></Field>
       </div>
-      <Nav next={() => save.mutate()} busy={save.isPending} skip={() => skip.mutate()} />
+      <Nav back={onBack} next={() => save.mutate()} busy={save.isPending} skip={() => skip.mutate()} />
     </div>
   )
 }
@@ -320,13 +365,16 @@ export default function Onboarding() {
     return (data.steps.find((s) => !s.done && !s.skipped && s.key !== 'business')?.key ?? 'live') as StepKey
   }, [data])
   const asked = sp.get('step') as StepKey | null
-  const active: StepKey = !data ? 'business' : !data.has_business ? 'business' : asked && ORDER.includes(asked) && asked !== 'business' ? asked : firstOpen
+  const active: StepKey = !data ? 'business' : !data.has_business ? 'business' : asked && ORDER.includes(asked) ? asked : firstOpen
   const idx = ORDER.indexOf(active)
   const go = (k: StepKey) => setSp({ step: k }, { replace: false })
   const next = () => go(ORDER[Math.min(ORDER.length - 1, idx + 1)])
-  const back = () => go(ORDER[Math.max(1, idx - 1)])
+  const back = () => go(ORDER[Math.max(0, idx - 1)])
   const stepState = (k: StepKey) => data?.steps.find((s) => s.key === k)
   useEffect(() => { if (data?.complete && !sp.get('step')) nav('/home', { replace: true }) }, [data?.complete])   // eslint-disable-line react-hooks/exhaustive-deps
+  // Pin the step in the address. Without it the wizard followed the data: the first product added, or a number connected, marked the step done and the page moved on by itself.
+  // The person moves on only by pressing Next (or Continue, or Skip).
+  useEffect(() => { if (data?.has_business && !data.complete && !sp.get('step')) setSp({ step: firstOpen }, { replace: true }) }, [data?.has_business, data?.complete, firstOpen, sp])   // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <div className="min-h-dvh bg-bg">
@@ -339,7 +387,7 @@ export default function Onboarding() {
               const locked = !data?.has_business && k !== 'business'
               return (
                 <li key={k}>
-                  <button type="button" disabled={locked} onClick={() => k !== 'business' && go(k)} aria-current={here ? 'step' : undefined}
+                  <button type="button" disabled={locked} onClick={() => go(k)} aria-current={here ? 'step' : undefined}
                     className={cx('flex w-full items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition', here ? 'bg-brand-soft text-brand-ink' : 'text-muted hover:bg-surface2', locked && 'opacity-50')}>
                     <span className={cx('grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold', done ? 'bg-brand text-white' : here ? 'bg-brand-ink text-white' : 'bg-surface2')}>{done ? <Check className="h-3.5 w-3.5" /> : i + 1}</span>
                     {tr(SHORT[k])}{st?.skipped && !done && <X className="h-3 w-3 opacity-50" />}
@@ -350,8 +398,9 @@ export default function Onboarding() {
         </nav>
         <main className="card min-w-0 p-5 sm:p-8">
           {q.isLoading && <FormSkeleton fields={5} />}
-          {data && active === 'business' && <BusinessStep onLeave={() => setAskOut(true)} />}
-          {data && active === 'details' && <DetailsStep onDone={next} />}
+          {data && !data.has_business && active === 'business' && <BusinessStep onLeave={() => setAskOut(true)} />}
+          {data && data.has_business && active === 'business' && <BusinessEdit onNext={next} />}
+          {data && active === 'details' && <DetailsStep onDone={next} onBack={back} />}
           {data && active === 'products' && <ProductsStep onDone={next} onBack={() => go('details')} />}
           {data && active === 'whatsapp' && <WhatsAppStep onDone={next} onBack={back} />}
           {data && active === 'assistant' && <AssistantStep onDone={next} onBack={back} />}
