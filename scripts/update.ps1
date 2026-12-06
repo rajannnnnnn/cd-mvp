@@ -1,3 +1,4 @@
+# THE ONE COMMAND for everyone: pull the latest code, then set up (first time) or update (every time after), and verify with real calls. Whatever is pushed must keep working through this command.
 # One-step update of a local stack to the latest code: pull, then for each part run the database migrations or rebuild and restart it, verify it with real calls, rebuild the phones simulator, show the addresses.
 # Run it from the repository folder: double-click "Update ChatDeal.cmd" (or right-click this file > Run with PowerShell, or:  powershell -ExecutionPolicy Bypass -File scripts\update.ps1 )
 #   -NoPull   do not run `git pull` (you already pulled, for example with GitHub Desktop)
@@ -19,8 +20,24 @@ if (-not (Test-Engine)) {
 
 if (-not $NoPull) {
   Write-Host '== Getting the latest code' -ForegroundColor Cyan
+  $before = (Get-FileHash $PSCommandPath).Hash
   git pull --ff-only
   if ($LASTEXITCODE -ne 0) { Write-Host 'git pull did not finish (you have local changes, or the branch moved). Fix that first, then run this again.' -ForegroundColor Red; exit 1 }
+  if ((Get-FileHash $PSCommandPath).Hash -ne $before) {          # this very script came in with the pull: run the new one, not the copy already loaded
+    Write-Host 'The update script itself changed: starting the new one.' -ForegroundColor Yellow
+    & powershell -ExecutionPolicy Bypass -File $PSCommandPath -NoPull
+    exit $LASTEXITCODE
+  }
+}
+
+# First time on this computer (no settings files, or no database container): the whole first-time setup, which keeps any key already saved and asks for one only if there is none.
+$names = @(docker ps -a --format '{{.Names}}')
+if (-not (Test-Path 'deploy\agent\.env') -or ($names -notcontains 'chatdeal-pg')) {
+  Write-Host '== First time here: full setup' -ForegroundColor Cyan
+  $args2 = @()
+  if (Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue) { $args2 += @('-PgPort', '5440'); Write-Host 'Port 5432 is used by another program: the database will use 5440.' -ForegroundColor Yellow }
+  & powershell -ExecutionPolicy Bypass -File scripts\fresh-start.ps1 @args2
+  exit $LASTEXITCODE
 }
 
 # the founder console needs its own four settings; without them it is skipped (not failed): nobody else can fill them in
