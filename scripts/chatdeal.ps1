@@ -1,7 +1,7 @@
 # ChatDeal: THE ONE COMMAND. This file is the stable front door and is meant never to change its behaviour; everything that evolves lives in scripts\update.ps1 and the scripts it calls.
 #
-#   irm https://raw.githubusercontent.com/rajannnnnnn/cd-mvp/main/scripts/chatdeal.ps1 | iex
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/rajannnnnnn/cd-mvp/main/scripts/chatdeal.ps1))) -LlmKey sk-or-v1-...     (the key is saved, later runs do not need it)
+#   irm https://raw.githubusercontent.com/rajannnnnnn/cd-mvp/chatdeal-mvp-launch-ready/scripts/chatdeal.ps1 | iex
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/rajannnnnnn/cd-mvp/chatdeal-mvp-launch-ready/scripts/chatdeal.ps1))) -LlmKey sk-or-v1-...     (the key is saved, later runs do not need it)
 #
 # Run it in PowerShell, in the ChatDeal folder (or the folder that holds it), or in an empty folder:
 #   in the ChatDeal folder          pulls the latest code, then updates (rebuilds and recreates only what changed) and checks everything with real calls
@@ -14,6 +14,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
   elseif ($args[$i] -eq '-Yes') { $Yes = $true }
 }
 $Repo = 'https://github.com/rajannnnnnn/cd-mvp.git'
+$Branch = 'chatdeal-mvp-launch-ready'      # the branch everything is pushed to; the command always follows it
 function Say($m, $c = 'Cyan') { Write-Host $m -ForegroundColor $c }
 function Ask($q) { if ($Yes) { return $true }; return ((Read-Host "$q (y/N)") -match '^(y|yes)$') }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }
@@ -40,10 +41,19 @@ try {
     if (-not (Ask 'Set it up now? It downloads ChatDeal and starts everything (10 to 20 minutes the first time)')) { Say 'Nothing was changed.'; return }
     $empty = -not (Get-ChildItem -Force $here -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'chatdeal-setup.log' })
     $root = if ($empty) { $here } else { Join-Path $here 'cd-mvp' }
-    git clone $Repo $root
+    git clone --branch $Branch $Repo $root
     if ($LASTEXITCODE -ne 0) { throw 'Could not download ChatDeal (git clone failed). Check the internet connection, a VPN or proxy, and run the same command again.' }
   }
   Set-Location $root
+  # always on the branch that gets the pushes (a computer set up from another branch is moved over)
+  $cur = (git rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+  if ($cur -and $cur -ne $Branch) {
+    Say "Switching to the $Branch branch (you were on $cur)." 'Yellow'
+    git fetch origin $Branch 2>&1 | Out-Null
+    git checkout $Branch 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { git checkout -b $Branch "origin/$Branch" 2>&1 | Out-Null }
+    if ((git rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim() -ne $Branch) { throw "Could not switch to the $Branch branch: there are changes in this folder that are in the way. Ask the person who runs the project to help." }
+  }
   $go = @(); if ($LlmKey) { $go += @('-LlmKey', $LlmKey) }
   & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'scripts\update.ps1') @go
   $global:LASTEXITCODE = $LASTEXITCODE
