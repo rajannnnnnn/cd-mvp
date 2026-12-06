@@ -4,7 +4,7 @@
 #   -NoPull   do not run `git pull` (you already pulled, for example with GitHub Desktop)
 # Your settings (deploy\all.env, deploy\<part>\.env, tools\meta-sim\.env) and your data (database, simulator phones) are not touched: only the code and the images change.
 # A part that fails its verification does not stop the others: every part is tried, then the ones that are NOT done are listed and the script ends with an error.
-param([switch]$NoPull)
+param([switch]$NoPull, [string]$LlmKey = '')      # -LlmKey: the model key; saved into deploygent\.env so later runs do not need it
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..')
 $deploy = Join-Path (Get-Location) 'deploy'
@@ -34,10 +34,19 @@ if (-not $NoPull) {
 $names = @(docker ps -a --format '{{.Names}}')
 if (-not (Test-Path 'deploy\agent\.env') -or ($names -notcontains 'chatdeal-pg')) {
   Write-Host '== First time here: full setup' -ForegroundColor Cyan
-  $args2 = @()
+  $args2 = @(); if ($LlmKey) { $args2 += @('-LlmKey', $LlmKey) }
   if (Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue) { $args2 += @('-PgPort', '5440'); Write-Host 'Port 5432 is used by another program: the database will use 5440.' -ForegroundColor Yellow }
   & powershell -ExecutionPolicy Bypass -File scripts\fresh-start.ps1 @args2
   exit $LASTEXITCODE
+}
+
+# a key given on the command line is saved for good (the agent's settings file), so later runs never ask again
+if ($LlmKey) {
+  $ef = 'deploygent\.env'; $lines = @(Get-Content $ef); $hit = $false
+  $lines = $lines | ForEach-Object { if ($_ -match '^OPENAI_COMPAT_API_KEY=') { $hit = $true; "OPENAI_COMPAT_API_KEY=$LlmKey" } else { $_ } }
+  if (-not $hit) { $lines += "OPENAI_COMPAT_API_KEY=$LlmKey" }
+  Set-Content -Path $ef -Value $lines -Encoding UTF8
+  Write-Host 'The model key was saved in deploygent\.env.' -ForegroundColor Green
 }
 
 # the founder console needs its own four settings; without them it is skipped (not failed): nobody else can fill them in
@@ -49,18 +58,36 @@ function Founder-Ready {
   return -not ($need | Where-Object { -not $have[$_] })
 }
 
+# Is this a new version since the last successful update? Then rebuild only the parts whose code changed; if nothing changed, only make sure everything is running and healthy (fast).
+$marker = '.chatdeal-deployed'
+$head = (git rev-parse HEAD 2>$null | Out-String).Trim()
+$old = if (Test-Path $marker) { (Get-Content $marker -TotalCount 1 | Out-String).Trim() } else { '' }
+$changed = $null                                    # $null = unknown (first update on this computer): build everything
+if ($old -and $head) { $changed = if ($old -eq $head) { @() } else { @(git diff --name-only $old $head 2>$null) } }
+function Changed-In([string[]]$prefixes) { foreach ($c in $changed) { foreach ($p in $prefixes) { if ($c -like "$p*") { return $true } } }; return $false }
+if ($null -eq $changed) { Write-Host "`nFirst update on this computer: building everything." -ForegroundColor Cyan }
+elseif ($old -eq $head) { Write-Host "`nNothing new since the last update: checking that everything is running." -ForegroundColor Cyan }
+else { Write-Host "`nA new version came in ($($changed.Count) files changed): updating what changed." -ForegroundColor Cyan }
+function Needs-Build([string]$part) {
+  if ($null -eq $changed) { return $true }
+  if ($part -in 'db', 'web', 'gateway', 'agent', 'admin') { if (Changed-In @('backend/', 'db/')) { return $true } }
+  if ($part -eq 'web' -and (Changed-In @('frontend/'))) { return $true }
+  return $false
+}
+
 $notDone = @(); $done = @()
 foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') {
   if ($p -eq 'admin' -and -not (Founder-Ready)) { Write-Host "`n== admin: skipped (the founder's four settings are not filled in: FOUNDER_PHONE, FOUNDER_EMAIL, FOUNDER_TOTP_SECRET, ADMIN_EMAIL_FROM)" -ForegroundColor Yellow; continue }
   Write-Host "`n== $p" -ForegroundColor Cyan
-  & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p -Build
+  $b = @(); if (Needs-Build $p) { $b = @('-Build'); Write-Host "   (rebuilding: its code changed)" -ForegroundColor DarkGray } else { Write-Host "   (no rebuild needed)" -ForegroundColor DarkGray }
+  & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p @b
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
 }
 
 if (Test-Path 'tools\meta-sim\.env') {
   Write-Host "`n== Phones simulator" -ForegroundColor Cyan
   Push-Location 'tools\meta-sim'
-  try { docker compose --env-file .env up -d --build } finally { Pop-Location }
+  try { if ($null -eq $changed -or (Changed-In @('tools/meta-sim/'))) { docker compose --env-file .env up -d --build } else { docker compose --env-file .env up -d } } finally { Pop-Location }
 }
 
 Write-Host "`n== Where things are:" -ForegroundColor Cyan
@@ -72,5 +99,6 @@ if ($notDone.Count) {
   Write-Host ('NOT DONE: ' + ($notDone -join ', ') + '. Read the lines marked [FAIL] or DEPLOYMENT NOT DONE above: each says what to fix. Fix it and run this again.') -ForegroundColor Red
   exit 1
 }
+if ($head) { Set-Content -Path $marker -Value $head -Encoding ASCII }          # remembered only after a fully successful update, so a failed one is tried again in full
 Write-Host 'Everything is up to date.' -ForegroundColor Green
 Write-Host 'Stand-in payment page: in deploy\web\.env set PAYMENT_PROVIDER=mock (and APP_ENV=dev), then run this again with -NoPull.' -ForegroundColor Yellow
