@@ -1,6 +1,9 @@
 -- 0043 — a WhatsApp number is connected once, platform-wide. Meta lets a number belong to one account at a time, so two live rows for one
 -- number are always a mistake (the same number connected twice, or by two businesses). Existing duplicates are kept for history but
 -- marked disconnected (the oldest live row of each number stays), then a unique index makes a second live row impossible.
+-- The table is FORCE ROW LEVEL SECURITY: the owner role sees no rows unless that is lifted for these statements (else the clean-up
+-- silently changes nothing and the unique index fails on the duplicates).
+ALTER TABLE whatsapp_numbers NO FORCE ROW LEVEL SECURITY;
 WITH ranked AS (
   SELECT id, row_number() OVER (PARTITION BY display_phone ORDER BY created_at, id) AS n
     FROM whatsapp_numbers WHERE status <> 'disconnected')
@@ -15,6 +18,7 @@ WITH ranked AS (
     FROM whatsapp_numbers WHERE channel = 'simulator' AND status <> 'disconnected')
 UPDATE whatsapp_numbers w SET status = 'disconnected', status_reason = 'only one test number per business', updated_at = now()
   FROM ranked r WHERE r.id = w.id AND r.n > 1;
+ALTER TABLE whatsapp_numbers FORCE ROW LEVEL SECURITY;
 CREATE UNIQUE INDEX whatsapp_numbers_one_test_number ON whatsapp_numbers (business_id) WHERE channel = 'simulator' AND status <> 'disconnected';
 
 -- Each business's plan limit on live numbers, enforced by the database too (the API checks first and gives the friendly message).

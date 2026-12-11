@@ -63,6 +63,14 @@ if (-not $LlmKey -and -not (Has-Key)) { $LlmKey = Read-Key 'There is no AI key s
 # a key given on the command line is saved for good (the agent's settings file), so later runs never ask again
 if ($LlmKey) { Save-Key $LlmKey; Write-Host 'The model key was saved in deploy\agent\.env.' -ForegroundColor Green }
 
+# the local database container may be stopped (Docker restarted, or someone stopped everything): start it and wait until it takes connections
+if (-not $ownDb -and -not (@(docker ps --format '{{.Names}}') -contains 'chatdeal-pg')) {
+  Write-Host '== Starting the database' -ForegroundColor Cyan
+  docker start chatdeal-pg *> $null
+  for ($i = 0; $i -lt 30; $i++) { docker exec chatdeal-pg pg_isready -U postgres *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 2 }
+  if ($LASTEXITCODE -ne 0) { Write-Host 'The database container did not start. Open Docker Desktop, look at chatdeal-pg, then run this again.' -ForegroundColor Red; exit 1 }
+}
+
 # the founder console needs its own four settings; without them it is skipped (not failed): nobody else can fill them in
 function Founder-Ready {
   $need = 'FOUNDER_PHONE', 'FOUNDER_EMAIL', 'FOUNDER_TOTP_SECRET', 'ADMIN_EMAIL_FROM'; $have = @{}

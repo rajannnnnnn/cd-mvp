@@ -32,7 +32,7 @@ export function Thread({ messages, mine, onSend, busy, placeholder, pictures, lo
       </ol>
       {pictures && <PicturePicker files={files} onChange={setFiles} />}
       <div className="flex items-end gap-2">
-        <textarea maxLength={4000} className="textarea min-h-[44px] flex-1" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder ?? tr('Write a reply…')} aria-label={tr('Your reply')}
+        <textarea className="textarea min-h-[44px] flex-1" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder ?? tr('Write a reply…')} aria-label={tr('Your reply')}
           maxLength={4000} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send() } }} />
         <button className="btn btn-primary" disabled={!text.trim() || busy} onClick={() => void send()}>{busy ? <Spinner /> : <Send className="h-4 w-4" />} {tr('Send')}</button>
       </div>
