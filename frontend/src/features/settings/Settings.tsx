@@ -492,7 +492,7 @@ export default function Settings() {
   return (
     <div className="page page-form">
       <div><h1 className="text-[28px] font-extrabold">{t('nav.settings', 'Settings')}</h1><p className="text-[15px] text-muted">{canEdit ? tr('Everything about how your business and assistant work.') : tr('You can view settings. Only owners can change them.')}</p></div>
-      <div className="-mx-4 overflow-x-auto px-4"><Segmented value={tab} onChange={setTab} options={tabs} className="w-max" /></div>
+      <div className="overflow-x-auto"><Segmented value={tab} onChange={setTab} options={tabs} className="w-max" /></div>
       {biz.error && <ErrorNote error={biz.error} retry={() => biz.refetch()} />}
       {biz.isLoading && <div className="card card-pad"><FormSkeleton fields={5} /></div>}
       {biz.data && tab === 'shop' && <ShopTab key={dataKey} b={biz.data} canEdit={canEdit} />}

@@ -497,9 +497,13 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     - Migrations 0047 (kinds), 0048 (no delays), 0049 (kind guards run as the caller). Clicked through onboarding end to end on the live
       app with a test number: business, details, a service with no price, WhatsApp, go-live summary.
     - The founder's rule: never run full test suites; only targeted tests, after asking; ship changes live by rebuilding only the part that changed.
+    - A longer reply goes as 2–3 short messages (ADR 0069). The writer is fast (ADR 0070): low effort and OpenRouter's fastest host
+      first; writer calls went from 8–21 s to about 1 s (a full turn with a redraft and two checks: 6.3 s).
+    - Same width on every page at every zoom: form pages use the full frame, Settings tabs line up, the scrollbar is always shown.
+    - The plan's number limit was checked as the app's own login: it refuses a number over the limit. It sees nothing only inside
+      migrations, which never add numbers, so it is left as is.
     **Open:**
-    - `whatsapp_numbers_plan_limit` (0043) is SECURITY DEFINER under forced row security like the 0047 guards were: outside a business's
-      session it may not see the plan; check and switch to the caller if so.
+    - Answer quality at low writer effort: run the evaluation scenarios once (ask first).
     - When a business wrote "everything else", questions not in the fixed fields no longer ping the business (the writer answers from the
       text or says it will check); a gap the text does not cover is not recorded. Revisit if owners miss questions.
     - Targeted tests for the changed areas (catalog kinds, onboarding API, delivery planner, policy) not run yet: ask the founder first.

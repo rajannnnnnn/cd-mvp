@@ -3,7 +3,8 @@
 @tailwind utilities;
 
 @layer base {
-  html { -webkit-text-size-adjust: 100%; }
+  /* the scrollbar is always shown, so every page has the same width and a long page does not shift sideways */
+  html { -webkit-text-size-adjust: 100%; overflow-y: scroll; }
   body { @apply bg-bg text-ink font-sans antialiased; font-feature-settings: 'cv11', 'ss01'; min-height: 100dvh; overscroll-behavior-y: none; }
   h1, h2, h3, h4 { @apply font-display tracking-tight; }
   ::selection { background: rgb(var(--brand) / .25); }
@@ -29,8 +30,8 @@
 @layer components {
   /* ---- the page frame: every page has the same width, side padding and centring, so titles and left edges line up from page to page */
   .page { @apply mx-auto w-full max-w-[1200px] space-y-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8; }
-  /* a page that is mostly a form: same frame, its blocks kept to a readable column on the left */
-  .page-form > * { @apply max-w-[760px]; }
+  /* a page that is mostly a form uses the same full frame as every other page (founder: same width on every page) */
+  .page-form { }
   /* ---- surfaces */
   .card { @apply bg-surface rounded-xl2 border border-line/70 shadow-card; }
   .card-pad { @apply p-4 sm:p-5; }

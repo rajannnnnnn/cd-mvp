@@ -50,13 +50,16 @@ class OpenAICompatProvider:
     name = "openai_compat"
 
     def __init__(self, api_key: str, base_url: str, *, timeout_s: float = 30.0, max_retries: int = 1,
-                 json_mode: JsonMode = "json_schema", retry_base_s: float = 0.25, thinking_tokens: int = 0, connect_retries: int = 8, format_retries: int = 2):
+                 json_mode: JsonMode = "json_schema", retry_base_s: float = 0.25, thinking_tokens: int = 0, connect_retries: int = 8, format_retries: int = 2,
+                 provider_sort: str = "throughput"):
         self.client = httpx.AsyncClient(base_url=base_url.rstrip("/") + "/", timeout=timeout_s,
                                         headers={"Authorization": f"Bearer {api_key}"})
         self.max_retries, self.json_mode, self.retry_base_s = max_retries, json_mode, retry_base_s
         self.format_retries = max(0, format_retries)        # a reply that is empty or not valid for the schema is a model slip, not a decision: ask again (a reply cut off at the limit is not retried)
         self.connect_retries = max(0, connect_retries)      # a connection that could not be made sent nothing and costs nothing: try again at once, on a new connection
         self.thinking_tokens = max(0, thinking_tokens)      # room for a thinking model's reasoning, added to every stage's own budget
+        # OpenRouter serves one model from many hosts at very different speeds: ask for the fastest first, falling back to the others (ADR 0070)
+        self.provider_sort = provider_sort if "openrouter.ai" in base_url else ""
 
     def _body(self, req: LLMRequest, schema: type[T]) -> dict[str, Any]:
         if req.cache_keys:
@@ -76,6 +79,8 @@ class OpenAICompatProvider:
             body["response_format"] = {"type": "json_object"}
         if req.effort:
             body["reasoning_effort"] = req.effort
+        if self.provider_sort:
+            body["provider"] = {"sort": self.provider_sort, "allow_fallbacks": True}
         return body
 
     async def _send(self, body: dict[str, Any]) -> httpx.Response:

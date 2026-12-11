@@ -74,7 +74,8 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0067](0067-products-and-services.md) | Every item is a product or a service; the business describes itself in its own words, stored as typed |
 | [0068](0068-no-deliberate-delays.md) | No deliberate delay in replies: parts 300 ms apart for order only, no after-hours slowing |
 | [0069](0069-short-messages.md) | A longer reply goes as 2–3 short messages: the writer splits, and a long single part is cut at sentence ends |
+| [0070](0070-fast-writer.md) | The writer thinks less (low effort) and OpenRouter serves it from the fastest host first |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0070**.
+reserved as noted. New ADRs continue from **0071**.
