@@ -18,7 +18,8 @@ param(
   [string]$Service,
   [string[]]$Only,                          # start / stop / follow only these services of the part, e.g. -Only receive,inbound
   [int]$Scale = 1,
-  [switch]$Build
+  [switch]$Build,
+  [string[]]$BuildOnly                      # build only these services' images first (e.g. -BuildOnly site); the others use the image already on this computer
 )
 $ErrorActionPreference = 'Stop'
 $deploy = Join-Path $PSScriptRoot '..\deploy'
@@ -106,6 +107,17 @@ function Test-Deployment([string]$part, [string[]]$base) {
   Write-Host "[$part] verified." -ForegroundColor Green
 }
 
+# A build asks Docker Hub about the base image even when everything is cached: a slow or dropped connection there must not fail a
+# deploy, so a build is tried up to 3 times before it counts as failed.
+function Invoke-Build([string[]]$cmd) {
+  for ($i = 1; $i -le 3; $i++) {
+    docker @cmd
+    if ($LASTEXITCODE -eq 0) { return }
+    if ($i -lt 3) { Write-Host "   the build did not finish (often a slow connection to Docker Hub): trying again ($($i + 1) of 3)..." -ForegroundColor Yellow; Start-Sleep 5 }
+  }
+  throw "DEPLOYMENT NOT DONE: the image could not be built 3 times in a row (above). Usually the internet connection or Docker Hub: run this again."
+}
+
 function Invoke-Part([string]$part) {
   $dir = Join-Path $deploy $part
   $envFile = Join-Path $dir '.env'
@@ -118,8 +130,9 @@ function Invoke-Part([string]$part) {
   try {
   switch ($Action) {
     'up' {
-      if ($part -eq 'db') { if ($Build) { docker @base build }; docker @base run --rm migrate }
-      else { $a = @('up', '-d'); if ($Build) { $a += '--build' }; if ($Service) { $a += @('--scale', "$Service=$Scale") }; if ($Only) { $a += $Only }; docker @base @a }
+      if ($Build) { Invoke-Build ($base + @('build')) } elseif ($BuildOnly) { Invoke-Build ($base + @('build') + $BuildOnly) }
+      if ($part -eq 'db') { docker @base run --rm migrate }
+      else { $a = @('up', '-d'); if ($Service) { $a += @('--scale', "$Service=$Scale") }; if ($Only) { $a += $Only }; docker @base @a }
       if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [$part] docker could not start it (above)." }
       if ($Only) { Write-Host "[$part] only some services were started (-Only): the verification is skipped; run this part again without -Only to verify it." -ForegroundColor Yellow }
       else { Test-Deployment $part $base }

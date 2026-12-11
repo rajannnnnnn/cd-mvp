@@ -162,6 +162,9 @@ if (-not $LlmKey) {
   $s = Read-Host 'OpenRouter API key (starts sk-or-; Enter to skip: the assistant does not reply until a key is set)' -AsSecureString
   $LlmKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
 }
+# This setup runs on one computer with the pretend phones (the simulator), pictures kept in the database and no alert email: that is a local
+# (dev) installation. The templates say production, which refuses all of those, so every part is set to dev here. A real server is set up by hand.
+foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') { if (Test-Path "deploy\$p\.env") { Set-EnvValue "deploy\$p\.env" 'APP_ENV' 'dev' } }
 Set-EnvValue $agent 'LLM_PROVIDER' 'openai_compat'
 Set-EnvValue $agent 'OPENAI_COMPAT_BASE_URL' 'https://openrouter.ai/api/v1'
 if ($LlmKey) { Set-EnvValue $agent 'OPENAI_COMPAT_API_KEY' $LlmKey }
