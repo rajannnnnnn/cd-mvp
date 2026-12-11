@@ -68,10 +68,24 @@ class MediaStore:
     def backend(self) -> str:
         return "s3" if self.s.media_storage == "s3" else "db"
 
+    def _region(self) -> str | None:
+        """S3_REGION is optional: on AWS the bucket's own region is asked for once with the same keys (a picture link is signed for one
+        region, and a wrong one gives WhatsApp a link that fails); an S3-compatible store (S3_ENDPOINT_URL) uses "auto"."""
+        if self.s.s3_region:
+            return str(self.s.s3_region)
+        if self.s.s3_endpoint_url:
+            return "auto"
+        import boto3
+        kw: dict[str, Any] = {"region_name": "us-east-1"}
+        if self.s.s3_access_key_id:
+            kw["aws_access_key_id"], kw["aws_secret_access_key"] = self.s.s3_access_key_id, self.s.s3_secret_access_key
+        loc = boto3.client("s3", **kw).get_bucket_location(Bucket=self.s.s3_bucket).get("LocationConstraint")
+        return loc or "us-east-1"                  # AWS answers None for us-east-1
+
     def _s3(self) -> Any:
         if self._client is None:
             import boto3
-            kw: dict[str, Any] = {"region_name": self.s.s3_region or None}
+            kw: dict[str, Any] = {"region_name": self._region()}
             if self.s.s3_endpoint_url:
                 kw["endpoint_url"] = self.s.s3_endpoint_url
             if self.s.s3_access_key_id:

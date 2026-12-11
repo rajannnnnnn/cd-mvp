@@ -206,7 +206,7 @@ class Settings(BaseSettings):
     # pictures (ADR 0064): product and business pictures, and the welcome picture sent at the start of a chat
     media_storage: Literal["db", "s3"] = Field("db", description="where pictures are kept: s3 for real use (WhatsApp fetches them from a presigned link); db for local development")
     s3_bucket: str = Field("", description="the S3 bucket for pictures (MEDIA_STORAGE=s3)")
-    s3_region: str = Field("", description="the bucket's AWS region, e.g. ap-south-1")
+    s3_region: str = Field("", description="the bucket's AWS region, e.g. ap-south-1; optional: empty = found from the bucket with the keys")
     s3_access_key_id: str = Field("", description="AWS access key for the bucket; empty = the machine's IAM role. Web and gateway parts")
     s3_secret_access_key: str = Field("", description="secret for S3_ACCESS_KEY_ID. Web and gateway parts")
     s3_endpoint_url: str = Field("", description="only for an S3-compatible store that is not AWS (e.g. Cloudflare R2, MinIO)")
@@ -330,8 +330,8 @@ class Settings(BaseSettings):
             v = getattr(self, name)
             if v and len(v) < minimum:
                 raise ValueError(f"{name.upper()} must be at least {minimum} characters")
-        if self.media_storage == "s3" and not (self.s3_bucket and self.s3_region):
-            raise ValueError("MEDIA_STORAGE=s3 needs S3_BUCKET and S3_REGION")
+        if self.media_storage == "s3" and not self.s3_bucket:
+            raise ValueError("MEDIA_STORAGE=s3 needs S3_BUCKET (S3_REGION is optional: the bucket's region is found with the keys)")
         if self.role == "admin" and self.otp_channel != "simulator":        # the console sends its own sign-in code emails, so it needs a way to send them
             if self.email_transport == "ses" and not self.ses_region:
                 raise ValueError("SES_REGION is required for the console's sign-in code emails when EMAIL_TRANSPORT=ses")

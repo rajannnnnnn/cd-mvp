@@ -102,11 +102,11 @@ async def _media(s: Settings) -> Check:
     store = MediaStore(s)
     if store.backend != "s3":
         return Check("pictures", "skip" if s.env == "dev" else "fail", "pictures are kept in the database (MEDIA_STORAGE=db): fine for local testing only",
-                     "Set MEDIA_STORAGE=s3 with S3_BUCKET, S3_REGION and the keys, so WhatsApp can fetch the pictures.")
+                     "Set MEDIA_STORAGE=s3 with S3_BUCKET and the keys (S3_REGION optional), so WhatsApp can fetch the pictures.")
     problem = await store.check_reachable()
     if problem:
         return Check("pictures", "fail", f"the S3 bucket {s.s3_bucket} could not be written and read: {problem}",
-                     "Check S3_BUCKET, S3_REGION and the access keys (they need s3:PutObject, s3:GetObject and s3:DeleteObject on the bucket).")
+                     "Check S3_BUCKET and the access keys (they need s3:GetBucketLocation, s3:PutObject, s3:GetObject and s3:DeleteObject on the bucket).")
     return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written, read back and cleaned up")
 
 
