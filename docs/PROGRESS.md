@@ -438,3 +438,58 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     (3) **ADR 0059:** `PAYMENT_PROVIDER=mock`, a stand-in hosted payment page with "Mark as paid" and a return to Billing; asking for manual payment details twice no longer errors.
     (4) ADR 0057 work (mid-turn handling, token history, no pacing, Jev) is still uncommitted with the above. **Test note:** the `chatdeal-test:local` image bakes an old `salesai` and an old `MIGRATIONS_DIR=/app/migrations` (ends at 0035);
     run the product tests with `-e PYTHONPATH=/repo/backend/src -e MIGRATIONS_DIR=/repo/backend/migrations`. A local database that is behind the migrations shows `'billing_email'` toasts: run `scripts\stack.ps1 db -Build`.
+
+  - **Session 2026-12-11 (committed locally on chatdeal-mvp-launch-ready, NOT pushed; tests partly run).**
+    (1) **Hand-over is a ping (ADR 0061):** the assistant keeps talking and the business gets a ping; no fixed holding message and no pause
+    (`holding.py` removed). If the model is down, the turn waits for the queue to retry.
+    (2) **Chat window (ADR 0062):** history covers the last 48 hours (a hard cap), limited by length within that, and is never summarised.
+    Every line is labelled customer, assistant, or the business replying by hand.
+    (3) **Every AI step stored (ADR 0063):** planner, sales rules, writer and checks go into `ai_steps` (migration 0042) with input,
+    output, reasoning and tokens.
+    (4) **Onboarding rebuilt:** five steps, each step saved on the device, any business type (37 categories including medical and
+    clinics), products or services or both, price optional, no language choice. Assistant settings are in business words.
+    (5) **WhatsApp numbers (migration 0043):**
+        - one live row per number across all businesses (409 `number_taken`) and one test number per business;
+        - the plan limit enforced in the database (`plan_limits` and a trigger);
+        - removing a number has deliberate friction: a reason, then typing the last 4 digits.
+    (6) **Pictures (ADR 0064, migration 0044):**
+        - up to 2 per product and 3 per business, one of them the welcome picture;
+        - stored in S3 (or the database locally);
+        - sent as ONE message, with the reply part as the caption;
+        - at most one picture per reply, chosen before writing so the writer knows about it;
+        - never repeated to a customer; the welcome picture again only after 3 days without a reply;
+        - none on complaints, pings, opt-outs, or "are you a bot?".
+    (7) **Picture reading (ADR 0065, migration 0045):** a background vision reading is stored next to the business's own description.
+    It is optional and non-blocking: `VISION_API_KEY` is empty for now, and pictures uploaded before the key is set are read once it is.
+    (8) **ADR 0066:** the planner's word-list rules shortcut is off by default (no language decided by code).
+    (9) **Deploy check:** every login reads every table it may read; S3 is written and read; picture reading reports but never blocks.
+    (10) **Setup:** `CHATDEAL_DATABASE_URL`, or the first-run question, uses your own PostgreSQL. The second-copy guard compares
+    folders by identity, so a short 8.3 name or a different case no longer counts as another copy.
+    (11) **Wording:** "business" instead of "shop" or "shop owner" across the app.
+    **Open:**
+    - S3 and vision keys to be supplied by the founder.
+    - The local stand-in (`LLM_PROVIDER=local`, tests only, refused in production) still has English, Hindi and Hinglish fixed texts.
+    - The flooding test fails, as it does on the committed code.
+    - Nothing yet run in a browser or against a real database of your own.
+    (12) **History window cut to 1,500 tokens** (founder, ADR 0062): within the 48-hour cap; nothing beyond it is summarised. Adjustable
+    per business, 500 to 5,000. Migration 0041 moves businesses on an older default (6,000 or 20,000) to 1,500.
+    **Test status, where it stopped** (the machine was overloaded by other projects; the founder paused and then stopped the run):
+    - First run, 164 tests, stopped at 13% when Docker restarted:
+      - evaluation scenarios: 37 run, 25 failing. Timeouts: one rerun with `EVAL_TIMEOUT_S=90` passed (price quoted exactly, no errors).
+      - `test_agent_runs.py`: 13 run, 5 failing, not triaged.
+      - `test_agent_timers.py`: 10 run, 3 failing, not triaged.
+      - `test_anthropic_adapter.py`: 9 run, 1 failing (already failing on the committed code).
+      - `test_api.py`: 21 run, 1 failing, not triaged.
+      - all other files run so far passed: admin auth 24, boards 10, writer context 2, alert email 19, SES 9, alert routing 6, analytics 4.
+    - The suite from `test_api.py` onward has not run.
+    - `test_mid_turn.py` now pins the 1,500 default; it has not run since.
+    **Pending, in order:**
+    1. Rerun the suite from `test_api.py` onward, on a quiet machine.
+    2. Rerun each failure on its own, with the evaluations at `EVAL_TIMEOUT_S=90`; fix the real ones.
+    3. Run the frontend unit tests (type-check passes).
+    4. Local deployment test with the one command: migrations 0041 to 0045 on the existing database, `doctor`, a chat with a picture in
+       the simulator, the own-database option and the second-copy guard.
+    5. Ask the founder which GitHub account to push with, then push to `chatdeal-mvp-launch-ready` (on hold by the founder).
+    **Machine state:** at the founder's request all running containers were stopped and removed. Data volumes were kept, so the
+    one command brings ChatDeal back with its data. The test database container `chatdeal-bench-pg` is stopped, not removed.
+

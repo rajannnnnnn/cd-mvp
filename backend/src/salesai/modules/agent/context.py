@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from salesai.db import Database, required
@@ -17,7 +17,20 @@ PLANNER_KEYS = ("variant_id", "product_id", "product_name", "variant_name", "des
                 "attributes", "product_attributes", "availability", "is_default", "variant_count")
 
 
+# Who said it, in words a model cannot mix up: the customer, this assistant, a person from the business typing by hand, or the system.
+WHO = {"customer": "customer", "ai": "assistant (you, the AI)", "owner": "the business (a person from the business, replying by hand)", "system": "system note"}
+
 _AMOUNT = re.compile(r"(?:₹|rs\.?\s?|inr\s?)\s?\d[\d,]*(?:\.\d+)?(?:\s?/-)?|\b\d[\d,]*(?:\.\d+)?\s?(?:/-|rupees?|rupaye|rs\b)|\b\d{3,}(?:,\d{2,3})*(?:\.\d+)?\b", re.I)
+
+
+def history_text(m: dict[str, Any]) -> str:
+    """How one message reads in the history the model is given. A picture the business sent says what it showed, so the model knows the
+    customer has seen it and never sends or describes it again (ADR 0064)."""
+    body = m.get("body") or ""
+    if m.get("kind") == "image":
+        about = (m.get("payload") or {}).get("about") or "a picture"
+        return f"[picture: {about}] {body}".strip()
+    return body
 
 
 def redact_amounts(text: str | None) -> str | None:
@@ -67,9 +80,8 @@ class TurnContext:
             "conversation": {
                 "lead_stage": self.conv["lead_stage"],
                 "qualification": _public_qualification(self.qualification),
-                "summary": self.conv.get("summary"),
-                "history": [{"sender": m["sender"], "kind": m["kind"],
-                             "body": m["body"] if m["sender"] == "customer" else redact_amounts(m["body"])} for m in self.history],
+                "history": [{"who": WHO.get(m["sender"], m["sender"]), "sender": m["sender"], "kind": m["kind"],
+                             "body": history_text(m) if m["sender"] == "customer" else redact_amounts(history_text(m))} for m in self.history],
             },
             "unanswered": [{"id": str(m["id"]), "kind": m["kind"], "text": m["body"]} for m in self.unanswered],
             "customer": {"name": self.customer.get("name"), "style": self.customer_style},
@@ -88,8 +100,9 @@ def _public_qualification(q: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-DEFAULT_HISTORY_TOKENS = 6000   # how much of the conversation the model is given when a shop has not set its own (conversation_settings.history_tokens)
-HISTORY_ROWS_MAX = 600         # a ceiling on rows read, so a very long chat costs one bounded query
+DEFAULT_HISTORY_TOKENS = 1500   # how much of the chat the model is given, by length (estimated tokens), newest first (conversation_settings.history_tokens)
+HISTORY_HOURS = 48             # HARD cap: nothing older than 48 hours ever reaches the model, whatever the length allows (ADR 0062)
+HISTORY_ROWS_MAX = 2000        # a ceiling on rows read, so one query stays bounded
 MIN_HISTORY = 4                # the newest few messages are always kept, however long they are
 
 
@@ -125,11 +138,13 @@ async def load(db: Database, business_id: uuid.UUID, conversation_id: uuid.UUID,
         unanswered = await (await c.execute(
             """SELECT id, kind, body, wa_message_id, created_at FROM messages
                WHERE conversation_id=%s AND direction='in' AND NOT answered ORDER BY created_at, id""", (conversation_id,))).fetchall()
-        budget = int((business["conversation_settings"] or {}).get("history_tokens", DEFAULT_HISTORY_TOKENS))
+        cs = business["conversation_settings"] or {}
+        budget = int(cs.get("history_tokens", DEFAULT_HISTORY_TOKENS))
+        since = now - timedelta(hours=HISTORY_HOURS)
         history = within_budget(await (await c.execute(       # a reply that was cancelled before it was sent (a newer message arrived) was never seen by the customer
-            """SELECT id, sender, body, kind, created_at FROM messages
-               WHERE conversation_id=%s AND (answered OR direction='out') AND NOT (direction='out' AND status IN ('cancelled', 'failed'))
-               ORDER BY created_at DESC, id DESC LIMIT %s""", (conversation_id, HISTORY_ROWS_MAX))).fetchall(), budget)
+            """SELECT id, sender, body, kind, payload, created_at FROM messages
+               WHERE conversation_id=%s AND (answered OR direction='out') AND NOT (direction='out' AND status IN ('cancelled', 'failed')) AND created_at >= %s
+               ORDER BY created_at DESC, id DESC LIMIT %s""", (conversation_id, since, HISTORY_ROWS_MAX))).fetchall(), budget)
         recent_customer = " ".join([m["body"] or "" for m in unanswered] + [m["body"] or "" for m in history if m["sender"] == "customer"][-2:])
         candidates = await catalog.retrieve(c, recent_customer, limit=8)
         focus = (conv["qualification"] or {}).get("focus_variant_id")

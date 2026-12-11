@@ -17,8 +17,14 @@ from salesai.modules.tenants import create_business, slugify, unique_slug, valid
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
 
-CATEGORIES = ["Clothing & fabrics", "Mobiles & electronics", "Grocery & kirana", "Jewellery", "Furniture & home", "Beauty & salon",
-              "Restaurant & cafe", "Education & coaching", "Services", "Other"]
+CATEGORIES = [
+    "Clothing & fabrics", "Footwear & bags", "Jewellery & accessories", "Mobiles & electronics", "Computers & IT", "Home appliances", "Furniture & home decor",
+    "Grocery & kirana", "Fruits, vegetables & dairy", "Bakery & sweets", "Restaurant, cafe & catering",
+    "Medical & pharmacy", "Clinic, hospital & diagnostics", "Dental & eye care", "Health, fitness & wellness", "Beauty, salon & spa",
+    "Education & coaching", "Books, stationery & gifts", "Toys & baby products", "Pet care", "Sports & outdoor",
+    "Automobile & spares", "Bike & cycle", "Hardware, building & tools", "Agriculture & seeds", "Printing & packaging",
+    "Real estate & rentals", "Travel & tourism", "Events & photography", "Repair & maintenance services", "Home services & cleaning",
+    "Legal, finance & consulting", "Software & digital services", "Wholesale & distribution", "Manufacturing", "Services", "Other"]
 
 
 class BusinessCreate(BaseModel):
@@ -28,11 +34,11 @@ class BusinessCreate(BaseModel):
     category: str | None = Field(default=None, max_length=60)
     city: str | None = Field(default=None, max_length=80)
     slug: str | None = Field(default=None, max_length=40, description="Preferred web address; adjusted if taken")
-    language: Literal["en", "hi", "hinglish"] = "hinglish"
+    offering: Literal["products", "services", "both"] | None = Field(default=None, description="Sells things, does work for people, or both")
 
 
 class Step(BaseModel):
-    key: Literal["business", "details", "products", "whatsapp", "assistant", "live"]
+    key: Literal["business", "details", "products", "whatsapp", "live"]
     title: str
     hint: str
     done: bool
@@ -87,14 +93,11 @@ async def create(body: BusinessCreate, request: Request, rt: RT, p: Setup) -> To
         hint = None
     async with rt.db.system_tx() as c:
         src = await (await c.execute("SELECT signup_source FROM accounts WHERE id=%s", (p.account_id,))).fetchone()
-    profile = {k: v for k, v in {"category": body.category, "city": body.city}.items() if v}
+    profile = {k: v for k, v in {"category": body.category, "city": body.city, "offering": body.offering}.items() if v}
     cb = await create_business(rt.db, rt.settings.master_key_or_none, name=body.name.strip(), owner_phone=p.phone, owner_name=body.owner_name.strip(),
                                plan="trial", language="en", profile=profile, ai_enabled=False, signup_source=src["signup_source"] if src else None,
                                actor="owner", slug_hint=hint)
     await rt.billing.start_trial(cb.business_id)
-    async with rt.db.tenant(cb.business_id) as c:
-        await c.execute("UPDATE businesses SET sales_settings = sales_settings || %s::jsonb WHERE id=%s",
-                        (jsonb({"language_default": body.language}), cb.business_id))
     pair = await rt.auth.switch_business(p, cb.business_id, client_ip(request))
     await rt.auth.logout(p)                                                         # the setup session is no longer needed
     return _tokens(pair)
@@ -113,15 +116,13 @@ async def _state(rt: Any, p: Any) -> OnboardingOut:
     prof = b["profile"] or {}
     live = b["status"] == "active"           # shops added by hand are active from the start
     steps = [
-        Step(key="business", title="Your business", hint="Name, type and city", done=True, skipped=False, required=True),
+        Step(key="business", title="Your business", hint="Name, what kind of business and where", done=True, skipped=False, required=True),
         Step(key="details", title="Shop details", hint="Address, opening hours, delivery, payment modes and returns: facts the assistant may state",
              done=bool(prof.get("address") or prof.get("hours") or prof.get("delivery")), skipped="details" in skipped, required=False),
-        Step(key="products", title="Products or services", hint="What you sell and how it may be priced. Your lowest price stays private",
+        Step(key="products", title="What you offer", hint="Products, services or both, and how each is priced. Your lowest price stays private",
              done=products > 0, skipped=False, required=True),
         Step(key="whatsapp", title="Connect WhatsApp", hint="Connect your business number so the assistant can answer customers",
              done=connected > 0, skipped="whatsapp" in skipped, required=False),
-        Step(key="assistant", title="Assistant preferences", hint="Language, how proactive it is and whether it may bargain",
-             done=bool(ob.get("assistant_reviewed")) or live, skipped="assistant" in skipped, required=False),
         Step(key="live", title="Go live", hint="Switch the assistant on", done=live, skipped=False, required=True),
     ]
     ready = products > 0
@@ -138,7 +139,7 @@ async def state(rt: RT, p: Any_) -> Any:
 
 class StepAction(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    step: Literal["details", "whatsapp", "assistant"]
+    step: Literal["details", "whatsapp"]
     action: Literal["skip", "done", "undo"]
 
 
@@ -152,8 +153,6 @@ async def step(body: StepAction, rt: RT, p: Owner) -> Any:
             skipped.add(body.step)
         else:
             skipped.discard(body.step)
-        if body.step == "assistant":
-            ob["assistant_reviewed"] = body.action == "done"
         ob["skipped"] = sorted(skipped)
         await c.execute("UPDATE businesses SET onboarding=%s WHERE id=%s", (jsonb(ob), p.bid))
     return await _state(rt, p)

@@ -13,7 +13,7 @@ CONVERSATION_SETTINGS: dict[str, Any] = {
     "owner_pause_minutes": 120,          # AI pause after the owner replies manually (FR-CV-9)
     "business_hours_behavior": "reply_normally",   # reply_normally | slower | wait_for_open
     "nudge_after_minutes": 240,          # one in-window nudge after the customer goes quiet (FR-SL-8)
-    "history_tokens": 6000,              # how much of the conversation every model call is given, in estimated tokens, newest first (not a message count)
+    "history_tokens": 1500,              # how much of the chat every model call is given, by length (estimated tokens), within the 48-hour hard cap
     # reply shape (ADR 0026): one message unless the answer is long or the customer writes in short bursts
     "max_reply_parts": 3,                # ceiling on messages per reply; a safety valve, not a target
     "split_over_chars": 320,             # a reply longer than this may go as several messages
@@ -34,7 +34,7 @@ TIMING_PARAMS: dict[str, Any] = {
 SALES_SETTINGS: dict[str, Any] = {
     "proactiveness": "medium",           # low | medium | high
     "may_mention_offers": True,
-    "honorific": "ji",                   # appended to greetings in Hindi/Hinglish
+    "honorific": None,                   # optional word added after a customer's name; the owner may set one, nothing is assumed
     "handoff_value_threshold": 50000,    # order value that always alerts the owner (high_value)
     "language_default": "en",
 }

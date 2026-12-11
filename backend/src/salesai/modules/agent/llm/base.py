@@ -114,6 +114,7 @@ class LLMResult(Generic[T]):
     latency_ms: int
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    reasoning: str | None = None           # the model's own reasoning, when the provider returns it (audit, ADR 0063)
 
     @property
     def cost_micros(self) -> int:

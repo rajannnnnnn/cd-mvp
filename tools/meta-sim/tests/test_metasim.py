@@ -388,6 +388,7 @@ def test_a_code_is_sent_to_the_phone_with_that_number_and_only_the_right_code_co
             appmod.sim.subscribers.append(q)
             try:
                 nophone = await c.post("/sim/api/signup/code", json={"number": "98000 77099"})
+                brand_new = await c.post("/sim/api/signup/verify", json={"number": "98000 77099", "code": nophone.json()["demo_code"]})
                 bad = await c.post("/sim/api/signup/code", json={"number": "12345"})
                 sent = await c.post("/sim/api/signup/code", json={"number": "98000 77001", "method": "sms"})
                 while not q.empty():
@@ -400,9 +401,9 @@ def test_a_code_is_sent_to_the_phone_with_that_number_and_only_the_right_code_co
             right = await c.post("/sim/api/signup/verify", json={"number": "98000 77001", "code": code})
             made = await c.post("/sim/api/signup/create", json={"via_popup": True, "number": "98000 77001", "name": "Asha Sarees", "display": "+919800077001", "coexistence": True})
             again = await c.post("/sim/api/signup/code", json={"number": "98000 77001"})
-            return nophone, bad, sent, events, code, wrong, unverified, right, made, again
-    nophone, bad, sent, events, code, wrong, unverified, right, made, again = asyncio.run(go())
-    assert nophone.status_code == 404 and nophone.json()["error"] == "no_phone" and bad.status_code == 400
+            return nophone, bad, sent, events, code, wrong, unverified, right, made, again, brand_new
+    nophone, bad, sent, events, code, wrong, unverified, right, made, again, brand_new = asyncio.run(go())
+    assert nophone.status_code == 200 and len(nophone.json()["demo_code"]) == 6 and brand_new.status_code == 200 and bad.status_code == 400      # a brand-new number gets its code on the page and can be connected
     sms = next(e for e in events if e["type"] == "sms")["data"]
     assert sent.status_code == 200 and "code" not in sent.json() and sms["to"] == "919800077001" and f"{code[:3]}-{code[3:]}" in sms["text"]      # it travels to the phone, not back to the page
     assert wrong.status_code == 400 and wrong.json() == {"error": "wrong_code", "left": 4}
@@ -425,3 +426,18 @@ def test_five_wrong_codes_lock_the_code_and_a_new_code_is_needed():
             ok = await c.post("/sim/api/signup/verify", json={"number": "98000 77002", "code": fresh})
             return res, locked.status_code, ok.status_code
     assert asyncio.run(go()) == ([400] * 5, 429, 200)
+
+
+def test_a_shops_own_phone_and_another_shops_number_can_talk_like_any_two_phones(fresh):
+    async def go():
+        async with session() as c:
+            made = await c.post("/sim/api/signup/create", json={"name": "Second Shop", "display": "+919700000088", "coexistence": True})
+            await c.post("/sim/api/phones", json={"number": "+919700000001"})                           # the first shop's number, opened as a phone
+            sent = await c.post("/sim/api/phones/919700000001/send", json={"to": "919700000088", "text": "hello from the first shop"})
+            await settle()
+            return made.json(), sent, (await c.get("/sim/api/state")).json()
+    made, sent, state = asyncio.run(go())
+    assert sent.status_code == 200 and "error" not in sent.json()
+    assert any(m["from"] == "919700000001" and m["to"] == "919700000088" and m["text"] == "hello from the first shop" for m in state["messages"])
+    fields = [p["entry"][0]["changes"][0]["field"] for p in fresh]
+    assert "smb_message_echoes" in fields and "messages" in fields                                           # the sender's product hears an echo, the receiver's product a customer message

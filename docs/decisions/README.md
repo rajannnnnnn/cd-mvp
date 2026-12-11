@@ -65,7 +65,13 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0058](0058-owner-whatsapp-alerts-paused-until-platform-sender.md) | Owner WhatsApp alerts are paused until they leave from the platform's own sender |
 | [0059](0059-mock-payment-page.md) | A stand-in payment page (PAYMENT_PROVIDER=mock) |
 | [0060](0060-deployment-is-done-when-real-calls-succeed.md) | A deployment is done only when real calls succeed (database, migrations, a real-prompt model call, Meta) |
+| [0061](0061-a-handoff-is-a-ping-the-ai-keeps-talking.md) | A hand-over is a ping; the assistant keeps talking (no pause, no fixed message) |
+| [0062](0062-chat-window-for-the-model.md) | The model gets up to 48 hours of the chat (hard cap), sized by length, labelled by who said what, never summarised |
+| [0063](0063-every-ai-step-is-stored.md) | Every AI step (planner, sales rules, writer, checks) is stored with its input, output and reasoning |
+| [0064](0064-pictures.md) | Pictures: 2 per product, 3 per business, one welcome picture; sent with the reply as one message, chosen before writing, never repeated |
+| [0065](0065-picture-reading.md) | Every picture has the business's description plus an optional, non-blocking AI reading done in the background; welcome picture again after 3 days |
+| [0066](0066-rules-shortcut-off-by-default.md) | The planner's word-list rules shortcut is off by default: the model reads every message in every language |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0061**.
+reserved as noted. New ADRs continue from **0064**.

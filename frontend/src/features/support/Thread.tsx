@@ -27,12 +27,12 @@ export function Thread({ messages, mine, onSend, busy, placeholder, pictures, lo
           <li key={m.id} className={cx('flex flex-col', m.author === mine ? 'items-end' : 'items-start')}>
             <div className={cx('max-w-[88%] whitespace-pre-wrap rounded-2xl px-3.5 py-2 text-sm', m.author === mine ? 'rounded-tr-md bg-[rgb(var(--bubble-out))]' : 'rounded-tl-md bg-surface2')}>{m.body}</div>
             {!!m.attachments?.length && <div className={cx('mt-1.5 flex max-w-[88%] flex-wrap gap-2', m.author === mine && 'justify-end')}>{m.attachments.map((a) => <PictureThumb key={a.id} id={a.id} load={loadPicture} />)}</div>}
-            <span className="mt-0.5 text-[11.5px] text-muted">{m.author === 'support' ? tr('Support') : tr('Your shop')} · {ago(m.created_at)}</span>
+            <span className="mt-0.5 text-[11.5px] text-muted">{m.author === 'support' ? tr('Support') : tr('Your business')} · {ago(m.created_at)}</span>
           </li>))}
       </ol>
       {pictures && <PicturePicker files={files} onChange={setFiles} />}
       <div className="flex items-end gap-2">
-        <textarea className="textarea min-h-[44px] flex-1" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder ?? tr('Write a reply…')} aria-label={tr('Your reply')}
+        <textarea maxLength={4000} className="textarea min-h-[44px] flex-1" rows={2} value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder ?? tr('Write a reply…')} aria-label={tr('Your reply')}
           maxLength={4000} onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send() } }} />
         <button className="btn btn-primary" disabled={!text.trim() || busy} onClick={() => void send()}>{busy ? <Spinner /> : <Send className="h-4 w-4" />} {tr('Send')}</button>
       </div>

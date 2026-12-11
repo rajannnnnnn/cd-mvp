@@ -374,7 +374,8 @@ class Phone{
       if(m.kind==="reaction"){return}
       const b=el("div","b "+(mine?"me":"th")+(/^\p{Extended_Pictographic}{1,3}$/u.test(m.text)?" em":""));
       if(m.reply_to&&byId[m.reply_to]){b.append(el("div","q",byId[m.reply_to].text))}
-      const tx=el("span","",m.kind==="audio"?"🎤 Voice message":m.kind==="image"?"🖼 Photo":m.text);b.append(tx);
+      if(m.kind==="image"&&m.media_link){const im=el("img","pic");im.src=m.media_link;im.alt="Photo";im.loading="lazy";im.style.cssText="display:block;max-width:220px;max-height:260px;border-radius:8px;margin-bottom:4px";b.append(im)}
+      const tx=el("span","",m.kind==="audio"?"🎤 Voice message":m.kind==="image"?(m.text||(m.media_link?"":"🖼 Photo")):m.text);b.append(tx);
       const ft=el("span","ft");ft.append(document.createTextNode(hms(m.ts)));
       if(mine){const t=tick(m);t.style.marginLeft="4px";ft.append(t)}
       b.append(ft);this.msgsEl.append(b)});

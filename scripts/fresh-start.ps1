@@ -14,6 +14,7 @@ param(
   [string]$PgPassword = 'admin',
   [int]$PgPort = 5432,
   [int]$WebPort = 8085,
+  [string]$DatabaseUrl = '',     # your own PostgreSQL's admin connection; also read from CHATDEAL_DATABASE_URL; empty = ask (Enter = a database here in Docker)
   [switch]$Reset
 )
 $ErrorActionPreference = 'Stop'
@@ -69,12 +70,37 @@ if ($Reset) {
   Remove-Item 'tools\meta-sim\.env' -ErrorAction SilentlyContinue
 }
 
-Step 'Choosing ports (a busy port is skipped, the next free one is used)'
+# Where the data lives. A database of your own (a server, a cloud database) from -DatabaseUrl or CHATDEAL_DATABASE_URL, or asked here;
+# Enter keeps the simple choice: a database container on this computer. The admin password is used for this setup only and never saved.
 $have = (Dk ps -a --filter name=^chatdeal-pg$ --format '{{.Names}}') -contains 'chatdeal-pg'
+if (-not $DatabaseUrl) { $DatabaseUrl = "$env:CHATDEAL_DATABASE_URL".Trim() }
+$wasExternal = (Get-EnvValue 'deploy\db\.env' 'CHATDEAL_DB_MODE') -eq 'external'
+if (-not $DatabaseUrl -and -not $have -and [Environment]::UserInteractive) {
+  Write-Host ''
+  Write-Host 'Where should ChatDeal keep its data?' -ForegroundColor Cyan
+  Write-Host '  Press Enter for a database on this computer (fine for trying it out).'
+  Write-Host '  Or paste the admin address of your own PostgreSQL, like postgresql://postgres:PASSWORD@db.example.com:5432/postgres'
+  if ($wasExternal) { Write-Host '  (Last time you used your own database. Paste its address again: the password is never saved.)' -ForegroundColor Yellow }
+  $s = Read-Host 'Database address (hidden; Enter = on this computer)' -AsSecureString
+  $DatabaseUrl = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)).Trim()
+}
+$external = $null
+if ($DatabaseUrl) {
+  try { $u = [Uri]$DatabaseUrl } catch { throw 'That database address is not valid. It looks like postgresql://USER:PASSWORD@HOST:5432/postgres' }
+  if ($u.Scheme -notin @('postgresql', 'postgres') -or -not $u.Host -or -not $u.UserInfo) { throw 'That database address is not valid. It looks like postgresql://USER:PASSWORD@HOST:5432/postgres' }
+  $ui = $u.UserInfo.Split(':', 2)
+  $q = @{}; foreach ($kv in $u.Query.TrimStart('?').Split('&')) { if ($kv -match '^([^=]+)=(.*)$') { $q[$Matches[1]] = [Uri]::UnescapeDataString($Matches[2]) } }
+  $external = @{ Host = $u.Host; Port = $(if ($u.Port -gt 0) { $u.Port } else { 5432 }); User = [Uri]::UnescapeDataString($ui[0])
+                 Password = $(if ($ui.Count -gt 1) { [Uri]::UnescapeDataString($ui[1]) } else { '' }); SslMode = "$($q['sslmode'])" }
+  Write-Host ("Using your own database at {0}:{1} (admin user {2})." -f $external.Host, $external.Port, $external.User) -ForegroundColor Green
+}
+
+Step 'Choosing ports (a busy port is skipped, the next free one is used)'
 $taken = @()
 # A port we chose on an earlier run belongs to this product (its containers hold it): keep it. Anything else that is busy belongs to another program: skip it.
 $prev = @{ Web = Get-EnvValue 'deploy\web\.env' 'WEB_PORT'; Recv = Get-EnvValue 'deploy\gateway\.env' 'RECEIVE_PORT'; Sim = Get-EnvValue 'tools\meta-sim\.env' 'SIM_PORT' }
-if ($have) {
+if ($external) { $PgPort = $external.Port }
+elseif ($have) {
   $pub = (Dk port chatdeal-pg 5432/tcp) -join ' '
   $m = [regex]::Match($pub, ':(\d+)'); if ($m.Success) { $PgPort = [int]$m.Groups[1].Value }
   if ($pub -match '0\.0\.0\.0') {      # an older run published the database to the whole network: recreate it on this computer only (the data volume is kept)
@@ -82,7 +108,7 @@ if ($have) {
     Dk rm -f chatdeal-pg | Out-Null; $have = $false
   }
 } else { $PgPort = Pick-Port $PgPort $taken }
-$taken += $PgPort
+if (-not $external) { $taken += $PgPort }
 foreach ($k in 'Web', 'Recv', 'Sim') {
   $want = @{ Web = $WebPort; Recv = 8001; Sim = 9100 }[$k]
   $chosen = if ($prev[$k] -match '^\d+$') { [int]$prev[$k] } else { Pick-Port $want $taken }
@@ -92,6 +118,15 @@ foreach ($k in 'Web', 'Recv', 'Sim') {
 $WebPort = $PortWeb
 Write-Host ("database {0}   shop app {1}   webhook receive {2}   Meta simulator {3}" -f $PgPort, $PortWeb, $PortRecv, $PortSim) -ForegroundColor Green
 
+if ($external) {
+  Step "2/7  Your database ($($external.Host):$($external.Port))"
+  $prevEap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+  $probe = docker run --rm -e "PGPASSWORD=$($external.Password)" -e "PGSSLMODE=$(if ($external.SslMode) { $external.SslMode } else { 'prefer' })" postgres:16 `
+    psql -h $(if ($external.Host -in @('localhost', '127.0.0.1')) { 'host.docker.internal' } else { $external.Host }) -p $external.Port -U $external.User -d postgres -tAc 'select 1' 2>&1
+  $ok = $LASTEXITCODE -eq 0; $ErrorActionPreference = $prevEap
+  if (-not $ok) { throw "Could not sign in to your database: $(($probe | Out-String).Trim()) . Check the address, the password, that this computer may connect (firewall, allowed IPs), and SSL (add ?sslmode=require for most cloud databases)." }
+  Write-Host 'database reachable.' -ForegroundColor Green
+} else {
 Step "2/7  The database container (chatdeal-pg, port $PgPort)"
 if (-not $have) {
   Dk run -d --name chatdeal-pg --restart unless-stopped -e "POSTGRES_PASSWORD=$PgPassword" -p "127.0.0.1:${PgPort}:5432" -v chatdeal-pgdata:/var/lib/postgresql/data postgres:16 | Out-Null
@@ -101,10 +136,20 @@ $ready = $false
 for ($i = 0; $i -lt 40 -and -not $ready; $i++) { Dk exec chatdeal-pg pg_isready -U postgres | Out-Null; if ($LASTEXITCODE -eq 0) { $ready = $true } else { Start-Sleep 2 } }
 if (-not $ready) { throw 'The database did not come up: docker logs chatdeal-pg' }
 Write-Host 'database ready.' -ForegroundColor Green
+}
 
 Step '3/7  Database, roles, .env files, tables (a few minutes the first time: builds the backend image)'
-& powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -PgContainer chatdeal-pg -SuperPassword $PgPassword -AppDbPort $PgPort
-if ($LASTEXITCODE -ne 0) { throw 'setup-db failed (see above).' }
+if ($external) {
+  $appHost = if ($external.Host -in @('localhost', '127.0.0.1')) { 'host.docker.internal' } else { $external.Host }
+  & powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -ViaDocker -PgHost $external.Host -PgPort $external.Port -SuperUser $external.User `
+      -SuperPassword $external.Password -SslMode $external.SslMode -AppDbHost $appHost -AppDbPort $external.Port
+  if ($LASTEXITCODE -ne 0) { throw 'setup-db failed (see above).' }
+  Set-EnvValue 'deploy\db\.env' 'CHATDEAL_DB_MODE' 'external'      # later runs know there is no database container to look for
+} else {
+  & powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -PgContainer chatdeal-pg -SuperPassword $PgPassword -AppDbPort $PgPort
+  if ($LASTEXITCODE -ne 0) { throw 'setup-db failed (see above).' }
+  Set-EnvValue 'deploy\db\.env' 'CHATDEAL_DB_MODE' 'container'
+}
 
 Step '4/7  Meta stand-in wiring'
 & powershell -ExecutionPolicy Bypass -File scripts\connect-meta-sim.ps1 -Port $PortSim
@@ -114,7 +159,7 @@ Step '5/7  Model and site settings'
 $agent = 'deploy\agent\.env'; $web = 'deploy\web\.env'
 if (-not $LlmKey) { $LlmKey = Get-EnvValue $agent 'OPENAI_COMPAT_API_KEY' }
 if (-not $LlmKey) {
-  $s = Read-Host 'OpenRouter API key (starts sk-or-; Enter to skip: replies then fail to the safe holding message)' -AsSecureString
+  $s = Read-Host 'OpenRouter API key (starts sk-or-; Enter to skip: the assistant does not reply until a key is set)' -AsSecureString
   $LlmKey = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
 }
 Set-EnvValue $agent 'LLM_PROVIDER' 'openai_compat'
@@ -156,7 +201,7 @@ foreach ($k in $targets.Keys) {
   Write-Host ('{0,-30} {1,-32} {2}' -f $k, ($targets[$k] -replace '/healthz$', ''), $(if ($ok) { 'up' } else { 'NOT ANSWERING' })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Red' })
 }
 & powershell -ExecutionPolicy Bypass -File scripts\info.ps1 -Quiet
-if (-not $LlmKey) { Write-Host "No model key set: customers get the safe holding message. Re-run with -LlmKey sk-or-..." -ForegroundColor Yellow }
+if (-not $LlmKey) { Write-Host "No model key set: the assistant does not reply until one is set. Re-run with -LlmKey sk-or-..." -ForegroundColor Yellow }
 if ($all) {
   Write-Host "READY. What to do now:" -ForegroundColor Green
   Write-Host "  1. Open http://localhost:$WebPort and sign up (the login code is shown in the test phones)."

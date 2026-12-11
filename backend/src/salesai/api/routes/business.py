@@ -48,14 +48,14 @@ class SalesSettingsIn(BaseModel):
 class ConversationSettingsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     first_check_ms: int | None = Field(default=None, ge=100, le=10_000)
-    max_wait_ms: int | None = Field(default=None, ge=1_000, le=60_000)
+    max_wait_ms: int | None = Field(default=None, ge=1_000, le=100_000)
     min_quiet_complete_ms: int | None = Field(default=None, ge=200, le=10_000)
     min_quiet_incomplete_ms: int | None = Field(default=None, ge=500, le=20_000)
     default_gap_ms: int | None = Field(default=None, ge=500, le=30_000)
     owner_pause_minutes: int | None = Field(default=None, ge=1, le=1440)
     business_hours_behavior: Literal["reply_normally", "slower", "wait_for_open"] | None = None
     nudge_after_minutes: int | None = Field(default=None, ge=30, le=1380)
-    history_tokens: int | None = Field(default=None, ge=1000, le=60_000, description="how much of the conversation every model call is given, in estimated tokens")
+    history_tokens: int | None = Field(default=None, ge=500, le=5_000, description="how much of the chat every model call is given, by length (estimated tokens); never older than 48 hours")
 
 
 class Dist(BaseModel):
@@ -153,7 +153,7 @@ class TeamPatch(BaseModel):
 async def _load(rt: Runtime, p: Principal) -> BusinessOut:
     async with tx(rt, p) as c:
         b = await (await c.execute("SELECT * FROM businesses WHERE id=%s", (p.bid,))).fetchone()
-        ns = await (await c.execute("SELECT * FROM whatsapp_numbers ORDER BY created_at")).fetchall()
+        ns = await (await c.execute("SELECT * FROM whatsapp_numbers WHERE removed_at IS NULL ORDER BY created_at")).fetchall()
     return BusinessOut(deletion_scheduled_for=await deletion_date(rt.db, p.bid), **{k: b[k] for k in ("id", "name", "slug", "timezone", "billing_email", "status", "ai_enabled", "plan", "profile", "sales_settings", "conversation_settings", "timing_params", "limits")},
                        numbers=[NumberOut(**{k: n[k] for k in ("id", "channel", "display_phone", "verified_name", "status", "quality_rating", "status_reason", "coexistence")}) for n in ns])
 
@@ -246,8 +246,8 @@ async def connect_number(body: ConnectIn, rt: RT, p: Owner) -> Any:
 
     done = await wait_for_gateway(look, give_up, rt.auth.pump, s.number_connect_wait_s)
     if done["status"] == "failed":
-        if done["error_code"] is None:                                  # a number already connected somewhere: same answer as any conflict
-            raise ApiError(done["error_status"] or 409, "conflict", "That already exists.")
+        if done["error_code"] is None:                                  # the number is live on another business (one live row per number, migration 0043)
+            raise ApiError(409, "number_taken", "This WhatsApp number is already connected to another business. Disconnect it there first.")
         raise ApiError(done["error_status"] or 422, done["error_code"], done["error_message"] or "Could not connect the number.")
     nid = done["number_id"]
     async with tx(rt, p) as c:
@@ -263,12 +263,43 @@ async def add_test_number(rt: RT, p: Owner) -> Any:
     if not rt.settings.simulator_enabled:
         raise ApiError(404, "not_found", "Test numbers are not available in this environment.")
     import secrets
+    async with tx(rt, p) as c:
+        if await (await c.execute("SELECT 1 FROM whatsapp_numbers WHERE channel='simulator' AND status <> 'disconnected' LIMIT 1")).fetchone():
+            raise ApiError(409, "test_number_exists", "You already have a test number. One is enough to try the assistant.")
     phone = f"+9190{secrets.randbelow(10**8):08d}"
     nid = await add_simulated_number(rt.db, p.bid, phone, verified_name=None)
     async with tx(rt, p) as c:
         await repo.audit(c, p.bid, p.account_id, p.role, "number.test_added", "whatsapp_number", str(nid))
     await _activate_after_number(rt, p)
     return next(n for n in (await _load(rt, p)).numbers if str(n.id) == str(nid))
+
+
+class RemoveNumberIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    last_digits: str = Field(pattern=r"^[0-9]{4}$", description="The last four digits of the number, typed by the person removing it")
+    reason: Literal["changed_number", "stopped_using", "not_working_well", "too_expensive", "other"]
+    note: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/numbers/{number_id}/remove", status_code=204, summary="Remove a WhatsApp number from the assistant (owner; typed confirmation)")
+async def remove_number(number_id: uuid.UUID, body: RemoveNumberIn, rt: RT, p: Owner) -> Response:
+    """Customers who message this number stop getting the assistant's replies. Deliberate on purpose: the owner types the last four
+    digits and gives a reason. The row stays (history, audit) and the number can be connected again later."""
+    async with tx(rt, p) as c:
+        n = await (await c.execute("SELECT id, display_phone, channel FROM whatsapp_numbers WHERE id=%s AND removed_at IS NULL FOR UPDATE",
+                                   (number_id,))).fetchone()
+        if n is None:
+            raise ApiError(404, "not_found", "That number is not connected to this business.")
+        if not str(n["display_phone"]).endswith(body.last_digits):
+            raise ApiError(422, "confirmation_mismatch", "The last four digits do not match this number.")
+        await c.execute("UPDATE whatsapp_numbers SET status='disconnected', status_reason='Removed by the business', removed_at=now(), "
+                        "access_token_enc=NULL, updated_at=now() WHERE id=%s", (number_id,))
+        await repo.audit(c, p.bid, p.account_id, p.role, "number.removed", "whatsapp_number", str(number_id),
+                         {"reason": body.reason, "note": (body.note or "").strip() or None, "channel": n["channel"]})
+        live = (await (await c.execute("SELECT count(*) AS n FROM whatsapp_numbers WHERE status <> 'disconnected'")).fetchone())["n"]
+        if live == 0:
+            await c.execute("UPDATE businesses SET ai_enabled=false WHERE id=%s", (p.bid,))      # nothing left to answer on
+    return Response(status_code=204)
 
 
 async def _activate_after_number(rt: Runtime, p: Principal) -> None:

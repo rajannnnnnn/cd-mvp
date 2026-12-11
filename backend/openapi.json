@@ -375,10 +375,38 @@
         "title": "BillingOut",
         "type": "object"
       },
+      "Body_add_business_picture_api_v1_business_pictures_post": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_add_business_picture_api_v1_business_pictures_post",
+        "type": "object"
+      },
       "Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post": {
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
+            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -387,6 +415,33 @@
           "file"
         ],
         "title": "Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post",
+        "type": "object"
+      },
+      "Body_add_product_picture_api_v1_products__product_id__pictures_post": {
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "format": "binary",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_add_product_picture_api_v1_products__product_id__pictures_post",
         "type": "object"
       },
       "BusinessBrief": {
@@ -480,22 +535,29 @@
             ],
             "title": "City"
           },
-          "language": {
-            "default": "hinglish",
-            "enum": [
-              "en",
-              "hi",
-              "hinglish"
-            ],
-            "title": "Language",
-            "type": "string"
-          },
           "name": {
             "description": "The shop or business name customers know",
             "maxLength": 80,
             "minLength": 2,
             "title": "Name",
             "type": "string"
+          },
+          "offering": {
+            "anyOf": [
+              {
+                "enum": [
+                  "products",
+                  "services",
+                  "both"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sells things, does work for people, or both",
+            "title": "Offering"
           },
           "owner_name": {
             "maxLength": 80,
@@ -1178,21 +1240,21 @@
           "history_tokens": {
             "anyOf": [
               {
-                "maximum": 60000.0,
-                "minimum": 1000.0,
+                "maximum": 5000.0,
+                "minimum": 500.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "how much of the conversation every model call is given, in estimated tokens",
+            "description": "how much of the chat every model call is given, by length (estimated tokens); never older than 48 hours",
             "title": "History Tokens"
           },
           "max_wait_ms": {
             "anyOf": [
               {
-                "maximum": 60000.0,
+                "maximum": 100000.0,
                 "minimum": 1000.0,
                 "type": "integer"
               },
@@ -3976,6 +4038,133 @@
         "title": "PersonalIn",
         "type": "object"
       },
+      "PictureEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "is_welcome": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Is Welcome"
+          }
+        },
+        "title": "PictureEdit",
+        "type": "object"
+      },
+      "PictureOut": {
+        "properties": {
+          "ai_description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Description"
+          },
+          "ai_fits_note": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Fits Note"
+          },
+          "ai_status": {
+            "default": "pending",
+            "title": "Ai Status",
+            "type": "string"
+          },
+          "ai_unsuitable": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ai Unsuitable"
+          },
+          "content_type": {
+            "title": "Content Type",
+            "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_welcome": {
+            "title": "Is Welcome",
+            "type": "boolean"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "product_id",
+          "description",
+          "is_welcome",
+          "url",
+          "content_type",
+          "size_bytes"
+        ],
+        "title": "PictureOut",
+        "type": "object"
+      },
       "PlatformAccessOut": {
         "properties": {
           "action": {
@@ -4507,6 +4696,25 @@
         "title": "ProductPatch",
         "type": "object"
       },
+      "ProductPictureEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          }
+        },
+        "title": "ProductPictureEdit",
+        "type": "object"
+      },
       "ProfileIn": {
         "additionalProperties": false,
         "properties": {
@@ -4721,6 +4929,46 @@
           "refresh_token"
         ],
         "title": "RefreshIn",
+        "type": "object"
+      },
+      "RemoveNumberIn": {
+        "additionalProperties": false,
+        "properties": {
+          "last_digits": {
+            "description": "The last four digits of the number, typed by the person removing it",
+            "pattern": "^[0-9]{4}$",
+            "title": "Last Digits",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reason": {
+            "enum": [
+              "changed_number",
+              "stopped_using",
+              "not_working_well",
+              "too_expensive",
+              "other"
+            ],
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "last_digits",
+          "reason"
+        ],
+        "title": "RemoveNumberIn",
         "type": "object"
       },
       "ReplyIn": {
@@ -5640,7 +5888,6 @@
               "details",
               "products",
               "whatsapp",
-              "assistant",
               "live"
             ],
             "title": "Key",
@@ -5685,8 +5932,7 @@
           "step": {
             "enum": [
               "details",
-              "whatsapp",
-              "assistant"
+              "whatsapp"
             ],
             "title": "Step",
             "type": "string"
@@ -8746,6 +8992,235 @@
         ]
       }
     },
+    "/api/v1/business/pictures": {
+      "get": {
+        "operationId": "business_pictures_api_v1_business_pictures_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PictureOut"
+                  },
+                  "title": "Response Business Pictures Api V1 Business Pictures Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The business's own pictures (up to 3)",
+        "tags": [
+          "pictures"
+        ]
+      },
+      "post": {
+        "operationId": "add_business_picture_api_v1_business_pictures_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_add_business_picture_api_v1_business_pictures_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add a picture of the business (owner; up to 3)",
+        "tags": [
+          "pictures"
+        ]
+      }
+    },
+    "/api/v1/business/pictures/{picture_id}": {
+      "delete": {
+        "operationId": "remove_business_picture_api_v1_business_pictures__picture_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "picture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Picture Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove a picture of the business (owner)",
+        "tags": [
+          "pictures"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_business_picture_api_v1_business_pictures__picture_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "picture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Picture Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PictureEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change a picture's description, or make it the welcome picture",
+        "tags": [
+          "pictures"
+        ]
+      }
+    },
     "/api/v1/business/platform-access": {
       "get": {
         "operationId": "platform_access_api_v1_business_platform_access_get",
@@ -10563,6 +11038,69 @@
           }
         },
         "summary": "Add a simulated WhatsApp test number (demo and development only; owner)",
+        "tags": [
+          "business"
+        ]
+      }
+    },
+    "/api/v1/numbers/{number_id}/remove": {
+      "post": {
+        "description": "Customers who message this number stop getting the assistant's replies. Deliberate on purpose: the owner types the last four\ndigits and gives a reason. The row stays (history, audit) and the number can be connected again later.",
+        "operationId": "remove_number_api_v1_numbers__number_id__remove_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "number_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Number Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoveNumberIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove a WhatsApp number from the assistant (owner; typed confirmation)",
         "tags": [
           "business"
         ]
@@ -14065,6 +14603,275 @@
         "summary": "Patch Product",
         "tags": [
           "catalog"
+        ]
+      }
+    },
+    "/api/v1/products/{product_id}/pictures": {
+      "get": {
+        "operationId": "product_pictures_api_v1_products__product_id__pictures_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PictureOut"
+                  },
+                  "title": "Response Product Pictures Api V1 Products  Product Id  Pictures Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "A product's pictures (up to 2)",
+        "tags": [
+          "pictures"
+        ]
+      },
+      "post": {
+        "operationId": "add_product_picture_api_v1_products__product_id__pictures_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_add_product_picture_api_v1_products__product_id__pictures_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Add a product picture (up to 2)",
+        "tags": [
+          "pictures"
+        ]
+      }
+    },
+    "/api/v1/products/{product_id}/pictures/{picture_id}": {
+      "delete": {
+        "operationId": "remove_product_picture_api_v1_products__product_id__pictures__picture_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "picture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Picture Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Remove a product picture",
+        "tags": [
+          "pictures"
+        ]
+      },
+      "patch": {
+        "operationId": "edit_product_picture_api_v1_products__product_id__pictures__picture_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "picture_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Picture Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductPictureEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change a product picture's description",
+        "tags": [
+          "pictures"
         ]
       }
     },

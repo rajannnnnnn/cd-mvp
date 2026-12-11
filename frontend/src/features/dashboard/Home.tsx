@@ -21,7 +21,7 @@ function SetupCard() {
   return (
     <section className="card card-pad border-brand/30 bg-gradient-to-br from-brand-soft/60 to-surface">
       <div className="flex flex-wrap items-center gap-3">
-        <div className="min-w-0 flex-1"><h2 className="font-display text-lg font-extrabold">{tr('Finish setting up your shop')}</h2>
+        <div className="min-w-0 flex-1"><h2 className="font-display text-lg font-extrabold">{tr('Finish setting up your business')}</h2>
           <p className="text-sm text-muted">{tr('{done} of {total} steps done. A few more and your assistant is ready.', { done, total: q.data.steps.length })}</p></div>
         <Link className="btn btn-primary" to={`/onboarding?step=${todo[0].key}`}>{tr('Continue setup')} <ArrowRight className="h-4 w-4" /></Link>
       </div>

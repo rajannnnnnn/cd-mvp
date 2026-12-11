@@ -118,7 +118,7 @@ export default function Playground() {
       </div>
       {nums.error && !(nums.error instanceof ApiError && nums.error.status === 404) && <ErrorNote error={nums.error} retry={() => nums.refetch()} />}
       {nums.isLoading && <Skeleton className="h-[640px] rounded-3xl" />}
-      {nums.data && !nums.data.length && <div className="card"><EmptyState icon={<Plug className="h-6 w-6" />} title={tr('No test number on this shop')} body={tr('Ask your ChatDeal contact to add one.')} /></div>}
+      {nums.data && !nums.data.length && <div className="card"><EmptyState icon={<Plug className="h-6 w-6" />} title={tr('No test number for this business')} body={tr('Ask your ChatDeal contact to add one.')} /></div>}
       {biz && (
         <>
           <div className="card card-pad grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">

@@ -6,6 +6,7 @@
 #     powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -PgContainer chatdeal-pg -SuperPassword devpass
 #   Postgres installed on this PC or elsewhere (needs psql on PATH):
 #     powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -PgHost 127.0.0.1 -SuperUser postgres -SuperPassword yourpassword
+#   Postgres anywhere, no psql on this PC (psql runs in a throwaway Docker container): add -ViaDocker, and -SslMode require for a cloud database
 #
 # Safe to run again: existing secrets (JWT, OTP, admin, master key, webhook token) are kept; only the database passwords are renewed.
 # What it cannot fill in: Meta values, the model key, SMTP, your domain names. Those are yours (docs\DEPLOYMENT.md).
@@ -18,6 +19,8 @@ param(
   [string]$Database = 'salesai',
   [string]$AppDbHost = 'host.docker.internal',     # how the app containers reach Postgres (use the machine's private address on other machines)
   [int]$AppDbPort = 5432,
+  [switch]$ViaDocker,                               # psql runs in a throwaway postgres:16 container (no psql needed on this PC)
+  [string]$SslMode = '',                            # e.g. require, for a cloud database; also put on every app login
   [switch]$SkipMigrate
 )
 $ErrorActionPreference = 'Stop'
@@ -41,11 +44,18 @@ function Keep-Or-New([string]$key, [scriptblock]$make) {
   return (& $make)
 }
 
-# Run psql as the superuser: inside the container, or from this PC.
+# A container reaches this computer as host.docker.internal, not localhost (localhost would be the container itself).
+function Docker-Host([string]$h) { if ($h -in @('localhost', '127.0.0.1', '::1')) { 'host.docker.internal' } else { $h } }
+
+# Run psql as the superuser: inside the container, in a throwaway container, or from this PC.
 function Invoke-Psql([string]$db, [string[]]$psqlArgs, [string]$stdin = '') {
   $prev = $ErrorActionPreference; $ErrorActionPreference = 'Continue'      # Windows PowerShell 5 treats any text a program writes to stderr as an error; the exit code is what counts
   if ($PgContainer) {
     $a = @('exec', '-i', $PgContainer, 'psql', '-U', $SuperUser, '-d', $db, '-v', 'ON_ERROR_STOP=1', '-q') + $psqlArgs
+    if ($stdin) { $stdin | docker @a } else { docker @a }
+  } elseif ($ViaDocker) {
+    $a = @('run', '--rm', '-i', '-e', "PGPASSWORD=$SuperPassword", '-e', "PGSSLMODE=$(if ($SslMode) { $SslMode } else { 'prefer' })", 'postgres:16',
+           'psql', '-h', (Docker-Host $PgHost), '-p', "$PgPort", '-U', $SuperUser, '-d', $db, '-v', 'ON_ERROR_STOP=1', '-q') + $psqlArgs
     if ($stdin) { $stdin | docker @a } else { docker @a }
   } else {
     $env:PGPASSWORD = $SuperPassword
@@ -64,6 +74,7 @@ Invoke-Psql 'postgres' @('-c', 'select 1') | Out-Null
 
 Write-Host "2/4  Creating database '$Database' and the five app roles ..."
 $exists = if ($PgContainer) { docker exec -i $PgContainer psql -U $SuperUser -d postgres -tAc "select 1 from pg_database where datname='$Database'" }
+          elseif ($ViaDocker) { docker run --rm -e "PGPASSWORD=$SuperPassword" -e "PGSSLMODE=$(if ($SslMode) { $SslMode } else { 'prefer' })" postgres:16 psql -h (Docker-Host $PgHost) -p $PgPort -U $SuperUser -d postgres -tAc "select 1 from pg_database where datname='$Database'" }
           else { $env:PGPASSWORD = $SuperPassword; psql -h $PgHost -p $PgPort -U $SuperUser -d postgres -tAc "select 1 from pg_database where datname='$Database'"; Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
 if (-not ("$exists".Trim() -eq '1')) { Invoke-Psql 'postgres' @('-c', "create database $Database") }
 $pw = @{}
@@ -77,7 +88,7 @@ $otp = Keep-Or-New 'OTP_SECRET' { New-Hex 32 }
 $adminJwt = Keep-Or-New 'ADMIN_JWT_SECRET' { New-Hex 32 }
 $master = Keep-Or-New 'MASTER_KEY' { New-Base64 32 }
 $verify = Keep-Or-New 'META_VERIFY_TOKEN' { New-Hex 16 }
-function Url([string]$role, [string]$pass) { "postgresql://app_${role}:$pass@${AppDbHost}:$AppDbPort/$Database" }
+function Url([string]$role, [string]$pass) { "postgresql://app_${role}:$pass@${AppDbHost}:$AppDbPort/$Database" + $(if ($SslMode) { "?sslmode=$SslMode" } else { '' }) }
 $common = @{
   DATABASE_URL = Url 'user' $pw.user; SYSTEM_DATABASE_URL = Url 'system' $pw.system
 }

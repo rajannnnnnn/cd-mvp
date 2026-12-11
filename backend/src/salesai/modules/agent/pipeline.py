@@ -6,7 +6,7 @@ Properties (Technical Design: LLM orchestration):
     message plus handoff (INV-2, INV-9, CR-8)
   * the commit re-checks the conversation version under a row lock and discards a stale turn (INV-7)
   * each turn records decision, prompt versions, models, tokens, cost and latency (FR-OP-2, NFR-14)
-  * provider failure ends in a holding message + handoff, never silence (INV-12)
+  * a model that cannot be reached sends nothing and hands nothing over: the turn is retried and the founder alerted (ADR 0061, replaces the INV-12 holding message)
 """
 from __future__ import annotations
 
@@ -28,7 +28,6 @@ from salesai.modules.agent import checks as chk
 from salesai.modules.agent import context as ctxmod
 from salesai.modules.agent import policy as pol
 from salesai.modules.agent import prompts
-from salesai.modules.agent.holding import holding_message
 from salesai.modules.agent.llm import LLMProvider, LLMRequest, LLMUnavailable
 from salesai.modules.agent.llm.failure import alert_message, classify
 from salesai.modules.agent.models import CheckOutput, PlannerOutput, WriterOutput
@@ -58,6 +57,8 @@ class Models:
 # cache can hit; everything per-turn (the trigger, the clock, the conversation, the plan) must stay out of them, or the
 # cache never hits. Guarded by tests/test_llm_caching.py.
 PLANNER_CACHE_KEYS: tuple[str, ...] = ("business",)
+WELCOME_AGAIN_AFTER = timedelta(days=3)  # a customer back after this long without a reply from us is welcomed again with the welcome picture
+CAPTION_MAX = 1024                     # WhatsApp's limit on an image caption: a longer part goes as plain text, without a picture (ADR 0064)
 WRITER_CACHE_KEYS: tuple[str, ...] = ("business_name", "honorific", "style_examples")
 
 
@@ -69,8 +70,16 @@ class Usage:
     latency_ms: int = 0
     models: list[str] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)      # one entry per model call, in order (audit)
+    steps: list[dict[str, Any]] = field(default_factory=list)      # every AI step in full: input, output, reasoning (ADR 0063), saved to ai_steps
 
-    def add(self, res: Any, stage: str = "?") -> None:
+    def step(self, kind: str, stage: str, *, ok: bool = True, **data: Any) -> None:
+        self.steps.append({"kind": kind, "stage": stage, "ok": ok, **data})
+
+    def add(self, res: Any, stage: str = "?", req: Any = None) -> None:
+        out = getattr(res, "output", None)
+        self.step("model", stage, model=res.model, prompt=getattr(req, "prompt_ref", None), input=getattr(req, "input", None),
+                  output=out.model_dump(mode="json") if hasattr(out, "model_dump") else None, reasoning=getattr(res, "reasoning", None),
+                  input_tokens=res.input_tokens, output_tokens=res.output_tokens, latency_ms=res.latency_ms)
         self.input_tokens += res.input_tokens
         self.output_tokens += res.output_tokens
         self.cost_micros += res.cost_micros
@@ -82,8 +91,9 @@ class Usage:
                            # cache hits per call, so whether caching works is visible in every turn record (ADR 0027)
                            "cache_read": getattr(res, "cache_read_tokens", 0), "cache_write": getattr(res, "cache_write_tokens", 0)})
 
-    def failed(self, stage: str, error: Any) -> None:
+    def failed(self, stage: str, error: Any, req: Any = None) -> None:
         self.calls.append({"stage": stage, "ok": False, "error": str(error)[:160]})
+        self.step("model", stage, ok=False, prompt=getattr(req, "prompt_ref", None), input=getattr(req, "input", None), error=str(error)[:2000])
 
     def consolidated(self) -> dict[str, Any]:
         """Every model call of one run added up and split by step (the agent audit, ADR 0037). Counts, tokens, milliseconds, money and
@@ -170,6 +180,33 @@ class AgentService:
     # ------------------------------------------------------------------ public
     async def run_turn(self, business_id: uuid.UUID, conversation_id: uuid.UUID, version: int, *,
                        trigger: str = "reply", signals: dict[str, Any] | None = None) -> TurnOutcome:
+        """One AI run. Every step it took is saved to ai_steps afterwards, whatever the outcome, so each decision can be audited (ADR 0063)."""
+        usage = Usage()
+        try:
+            outcome = await self._run_turn(business_id, conversation_id, version, usage, trigger=trigger, signals=signals)
+        except BaseException:
+            await self._save_steps(business_id, conversation_id, None, "failed", usage)
+            raise
+        await self._save_steps(business_id, conversation_id, outcome.turn_id, outcome.status, usage)
+        return outcome
+
+    async def _save_steps(self, business_id: uuid.UUID, conversation_id: uuid.UUID, turn_id: uuid.UUID | None, outcome: str, usage: Usage) -> None:
+        if not usage.steps:
+            return
+        try:
+            async with self.db.tenant(business_id) as c:
+                for i, s in enumerate(usage.steps):
+                    await c.execute(
+                        """INSERT INTO ai_steps (business_id, conversation_id, turn_id, run_outcome, seq, kind, stage, ok, model, prompt, input, output,
+                                                reasoning, error, input_tokens, output_tokens, latency_ms) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                        (business_id, conversation_id, turn_id, outcome, i, s["kind"], s["stage"], s["ok"], s.get("model"), s.get("prompt"),
+                         jsonb(s["input"]) if s.get("input") is not None else None, jsonb(s["output"]) if s.get("output") is not None else None,
+                         s.get("reasoning"), s.get("error"), s.get("input_tokens"), s.get("output_tokens"), s.get("latency_ms")))
+        except Exception:  # noqa: BLE001
+            log.exception("could not save the AI steps of this run")         # the audit must never break a reply
+
+    async def _run_turn(self, business_id: uuid.UUID, conversation_id: uuid.UUID, version: int, usage: Usage, *,
+                        trigger: str = "reply", signals: dict[str, Any] | None = None) -> TurnOutcome:
         t0 = time.perf_counter()
         now = datetime.now(UTC)
         with bind(business_id=business_id, conversation_id=conversation_id):
@@ -182,21 +219,18 @@ class AgentService:
                 return TurnOutcome("blocked", reason=block)
             if await self._over_limits(ctx):
                 plan = self._holding_plan(ctx, "daily limit reached", "other")
-                return await self._finish(ctx, plan, ["_limit"], Usage(), {"limit": True}, signals or {}, version, t0, trigger, fallback="daily_limit")
+                return await self._finish(ctx, plan, ["_limit"], usage, {"limit": True}, signals or {}, version, t0, trigger, fallback="daily_limit")
 
-            usage = Usage()
             prompt_refs: dict[str, str] = {}
             try:
                 plan, out = await self._plan(ctx, usage, prompt_refs, trigger, version)
             except _Moved:
                 return TurnOutcome("superseded", reason="the customer wrote again while the AI was planning; the call was dropped", llm=usage.consolidated())
             except LLMUnavailable as e:
-                usage.failed("planner", e)
                 log.error("LLM unavailable at planning: %s", e)
                 await self._report_llm_failure("planner", e)
-                plan = self._holding_plan(ctx, f"LLM unavailable: {e}", "system_failure")
-                return await self._finish(ctx, plan, [self._holding_text(ctx, plan)], usage, {"llm_unavailable": True}, signals or {}, version, t0, trigger, prompt_refs,
-                                          fallback="llm_unavailable")
+                raise                                   # no fixed message and no hand-over: the queue tries this turn again with a delay, the customer's messages stay unanswered
+                                                        # until it works (and a newer message brings them into the next turn); the founder has been alerted (ADR 0061)
 
             if await self._conversation_moved(business_id, conversation_id, version):
                 # Cost control and UX: the customer wrote again while the planner was thinking, so this answer is already stale (INV-7).
@@ -206,17 +240,77 @@ class AgentService:
 
             typing_started = await self._start_typing(ctx, plan, version, trigger)     # "typing..." while the words are being written, not after
             try:
+                plan.pictures = await self._choose_pictures(ctx, plan)      # before writing, so the words can go with the picture (ADR 0064)
                 parts, reaction, checks_log = await self._write_and_check(ctx, plan, usage, prompt_refs, version)
             except _Moved:
                 return TurnOutcome("superseded", reason="the customer wrote again while the AI was writing; the call was dropped",
                                    route=route_of(plan, usage), llm=usage.consolidated())
             fallback = None
-            if parts is None:      # checks failed twice or provider down: safe holding message + handoff
-                fallback = "llm_unavailable" if "llm_unavailable" in checks_log.get("failed", []) else "checks_failed"
-                plan = self._holding_plan(ctx, "reply failed automated checks: " + ",".join(checks_log.get("failed", [])), "system_failure", keep=plan)
-                parts, reaction = [self._holding_text(ctx, plan)], None
+            if parts is None:      # the model could not be reached for the reply, or the reply failed the checks twice
+                if "llm_unavailable" in checks_log.get("failed", []):
+                    raise LLMUnavailable(str(checks_log.get("error") or "the model could not be reached"))      # retried by the queue; no fixed message, no hand-over (ADR 0061)
+                fallback = "checks_failed"
+                plan = self._holding_plan(ctx, "reply failed automated checks: " + ",".join(checks_log.get("failed", [])), "other", keep=plan)
+                parts, reaction = [], None       # nothing is sent that did not pass the checks; the owner is pinged and the AI answers the customer's next message
             return await self._finish(ctx, plan, parts, usage, {"planner": out.model_dump(mode="json"), "checks": checks_log},
                                       signals or {}, version, t0, trigger, prompt_refs, reaction=reaction, fallback=fallback, typing_started=typing_started)
+
+    async def _choose_pictures(self, ctx: ctxmod.TurnContext, plan: pol.Plan) -> list[dict[str, Any]]:
+        """The ONE picture (or none) for this reply, chosen BEFORE the words are written, so the writer always knows exactly what the
+        customer will see with its words (ADR 0064, 0065). Rules, in order:
+        - never in a reply that is silent, pings the business (a complaint, a request for a person), answers "are you a bot?", or
+          follows a "not interested": a picture there is tone-deaf.
+        - never a picture the vision model judged unsuitable to send (a blank, a chat screenshot, personal details).
+        - a product picture when the planner judged one useful now (asked to see it, or a product new to them), and only one this
+          customer has never been sent: it wins over the welcome picture, because it answers what they asked.
+        - otherwise the welcome picture, when the chat is new: the customer has had no reply from this business for WELCOME_AGAIN_AFTER
+          (or ever). A customer who returns after that gap is welcomed again; within it, never twice.
+        One picture per reply at most, so what the writer is told and what is sent can never differ."""
+        if plan.silent or plan.handoffs or plan.selling_stopped or plan.sincere_identity_question:
+            return []
+        async with self.db.tenant(ctx.business["id"]) as c:
+            if plan.show_picture:
+                talked = [d.get("product") for d in plan.directives if d.get("type") in ("product_info", "availability") and d.get("product")]
+                cnd = next((x for x in ctx.candidates if x.get("product_name") in talked), None)
+                if cnd:
+                    sent = {str((m["payload"] or {}).get("media_id")) for m in await (await c.execute(
+                        """SELECT m.payload FROM messages m JOIN conversations cv ON cv.id = m.conversation_id
+                            WHERE cv.customer_id=%s AND m.kind='image' AND m.direction='out' AND m.status <> 'cancelled'""",
+                        (ctx.customer["id"],))).fetchall()}
+                    pics = await (await c.execute(
+                        "SELECT id, description, ai_description FROM media_images WHERE product_id=%s AND ai_unsuitable IS NOT TRUE ORDER BY position, created_at",
+                        (cnd["product_id"],))).fetchall()
+                    fresh = next((p for p in pics if str(p["id"]) not in sent), None)
+                    if fresh:
+                        return [{"media_id": str(fresh["id"]), "kind": "product", "product": cnd["product_name"],
+                                 "about": picture_about(fresh, cnd["product_name"])}]
+            last_reply = (await (await c.execute(
+                """SELECT max(m.created_at) AS at FROM messages m JOIN conversations cv ON cv.id = m.conversation_id
+                    WHERE cv.customer_id=%s AND m.direction='out' AND m.status NOT IN ('cancelled', 'queued')""",
+                (ctx.customer["id"],))).fetchone())["at"]
+            if last_reply is None or datetime.now(UTC) - last_reply > WELCOME_AGAIN_AFTER:
+                w = await (await c.execute(
+                    "SELECT id, description, ai_description FROM media_images WHERE is_welcome AND product_id IS NULL AND ai_unsuitable IS NOT TRUE LIMIT 1")).fetchone()
+                if w:
+                    return [{"media_id": str(w["id"]), "kind": "welcome", "about": picture_about(w, None)}]
+        return []
+
+    @staticmethod
+    def _attach_pictures(plan: pol.Plan, texts: list[Any]) -> dict[int, dict[str, Any]]:
+        """Which reply part carries the picture: always WITH text, as ONE WhatsApp message (the text is its caption), never alone.
+        The welcome picture goes on the first part (the greeting). A product picture goes on the part that names the product, so
+        "this one in the photo" sits under the photo; failing that, the last part. Only a part that fits a caption (1,024 characters);
+        the writer is asked to keep a reply with a picture short, so in practice one always fits."""
+        fits = [a for a in texts if len(a.text or "") <= CAPTION_MAX]
+        if not plan.pictures or not fits:
+            return {}
+        pic = plan.pictures[0]
+        if pic["kind"] == "welcome":
+            part = fits[0]
+        else:
+            name = (pic.get("product") or "").casefold()
+            part = next((a for a in fits if name and name in (a.text or "").casefold()), fits[-1])
+        return {part.part_index or 0: pic}
 
     async def _report_llm_failure(self, stage: str, error: Exception) -> None:
         """Tell the founder, with the specific reason, that a model call failed (ADR 0049). One platform-wide alert per step: repeats only count up.
@@ -284,13 +378,20 @@ class AgentService:
     async def _plan(self, ctx: ctxmod.TurnContext, usage: Usage, prompt_refs: dict[str, str], trigger: str, version: int) -> tuple[pol.Plan, PlannerOutput]:
         pr = prompts.load("planner")
         prompt_refs["planner"] = pr.ref
-        res = await self._abortable(ctx, version, self.llm.generate(
-            LLMRequest("planner", pr.text, ctx.planner_input(trigger), self.models.planner, pr.ref, max_tokens=1200,
-                       cache_keys=PLANNER_CACHE_KEYS, effort=self.models.planner_effort), PlannerOutput))
-        usage.add(res, "planner")
+        req = LLMRequest("planner", pr.text, ctx.planner_input(trigger), self.models.planner, pr.ref, max_tokens=1200,
+                         cache_keys=PLANNER_CACHE_KEYS, effort=self.models.planner_effort)
+        try:
+            res = await self._abortable(ctx, version, self.llm.generate(req, PlannerOutput))
+        except LLMUnavailable as e:
+            usage.failed("planner", e, req)
+            raise
+        usage.add(res, "planner", req)
         await self._llm_ok("planner")
         out: PlannerOutput = res.output
+        log.info("planner: intent=%s action=%s language=%s lead_stage=%s ask=%s product_refs=%d wants_human=%s complaint=%s", out.intent, out.action, out.language, out.lead_stage, out.ask, len(out.product_refs), out.wants_human, out.complaint)
         plan = await pol.build_plan(ctx, out, self.pricing, trigger=trigger)
+        usage.step("rules", "sales_rules", output={"show_picture": plan.show_picture, "intent": plan.intent, "lead_stage": plan.lead_stage, "directives": plan.directives,
+                                                   "pings": [{"reason": r, "note": n} for r, n in plan.handoffs], "gaps": plan.gaps})
         return plan, out
 
     def _checkctx(self, ctx: ctxmod.TurnContext, plan: pol.Plan) -> chk.CheckContext:
@@ -317,8 +418,10 @@ class AgentService:
             "directives": plan.directives, "reaction_emoji": plan.reaction_emoji,
             # an ongoing chat: without these the writer treats every turn as the first and greets again
             "first_reply": not ctx.has_prior_ai_message,
-            "history": [{"sender": m["sender"], "text": (m["body"] or "")[:2000]} for m in ctx.history],      # the whole token-budgeted window, not the last dozen
+            "history": [{"who": ctxmod.WHO.get(m["sender"], m["sender"]), "sender": m["sender"], "text": ctxmod.history_text(m)[:2000]} for m in ctx.history],      # the last 48 hours of the chat, as much as fits by length, each message labelled with who said it
             "customer_just_said": [(m["body"] or "")[:400] for m in ctx.unanswered],
+            # every picture that goes out WITH this reply, as one message (ADR 0064): the writer always knows what the customer will see
+            "pictures_with_this_reply": [{"kind": p["kind"], "shows": p["about"]} for p in plan.pictures],
             # how this customer writes, and what the reply is asked to match (ADR 0041): language mix, how casual, how long, emoji
             "customer_style": style, "reply_hint": reply_hint(style),
         }
@@ -326,24 +429,26 @@ class AgentService:
         log: dict[str, Any] = {"attempts": []}
         feedback: list[str] = []
         for _ in range(2):
+            req = LLMRequest("writer", wp.text, {**base_input, **({"feedback": feedback} if feedback else {})}, self.models.writer, wp.ref, max_tokens=900,
+                             cache_keys=WRITER_CACHE_KEYS, effort=self.models.writer_effort)
             try:
-                res = await self._abortable(ctx, version, self.llm.generate(
-                    LLMRequest("writer", wp.text, {**base_input, **({"feedback": feedback} if feedback else {})}, self.models.writer, wp.ref, max_tokens=900,
-                               cache_keys=WRITER_CACHE_KEYS, effort=self.models.writer_effort),
-                    WriterOutput))
+                res = await self._abortable(ctx, version, self.llm.generate(req, WriterOutput))
             except LLMUnavailable as e:
-                usage.failed("writer", e)
+                usage.failed("writer", e, req)
                 await self._report_llm_failure("writer", e)
                 log["failed"], log["error"] = ["llm_unavailable"], str(e)
                 return None, None, log
-            usage.add(res, "writer")
+            usage.add(res, "writer", req)
             await self._llm_ok("writer")
             parts = [p.strip() for p in res.output.parts if p and p.strip()]
+            logging.getLogger("salesai.agent").info("writer: %d message(s)", len(parts))        # (`log` is the run record here, not the logger)
             result = chk.run_checks(parts, checkctx)
             # in a language the word patterns do not know, the model check is the only judge of "is this a person?" and "does it say it is an assistant?"
             if result.ok and self.llm_checks and (needs_model_check(plan) or not chk.lexical(plan.language) or not self.skip_check_when_low_risk):
                 result = await self._llm_check(ctx, plan, parts, usage, prompt_refs, result, version)
             log["attempts"].append({"ok": result.ok, "failures": [f"{f.check}: {f.detail}" for f in result.failures]})
+            usage.step("checks", "reply_checks", ok=result.ok, input={"parts": parts}, output=log["attempts"][-1])
+            logging.getLogger("salesai.agent").info("reply checks: %s", "passed" if result.ok else "FAILED " + ", ".join(f"{f.check} ({f.detail[:60]})" for f in result.failures))
             if result.ok:
                 return parts, res.output.reaction_emoji or plan.reaction_emoji, log
             for name in result.checks():
@@ -356,19 +461,19 @@ class AgentService:
                          result: chk.CheckResult, version: int) -> chk.CheckResult:
         cp = prompts.load("checker")
         prompt_refs["checker"] = cp.ref
-        try:
-            res = await self._abortable(ctx, version, self.llm.generate(
-                LLMRequest("check", cp.text, {"parts": parts, "business": ctx.business["name"],
+        req = LLMRequest("check", cp.text, {"parts": parts, "business": ctx.business["name"],
                                               # the same facts the writer was given: engine-issued prices, stock, shop info. Without them every correct quote looks invented.
                                               "allowed_facts": plan.directives,
                                               "language": plan.language, "must_disclose": plan.sincere_identity_question,
                                               "facts": ctxmod.topic_text(ctx.business["profile"] or {}, "hours")}, self.models.check, cp.ref, max_tokens=400,
-                           effort=self.models.check_effort), CheckOutput))
+                         effort=self.models.check_effort)
+        try:
+            res = await self._abortable(ctx, version, self.llm.generate(req, CheckOutput))
         except LLMUnavailable as e:
-            usage.failed("check", e)
+            usage.failed("check", e, req)
             await self._report_llm_failure("check", e)
             return result                      # deterministic checks already passed; do not block on the optional model check
-        usage.add(res, "check")
+        usage.add(res, "check", req)
         await self._llm_ok("check")
         o: CheckOutput = res.output
         if not o.scope_ok:
@@ -382,20 +487,13 @@ class AgentService:
         return result
 
     def _holding_plan(self, ctx: ctxmod.TurnContext, note: str, reason: str, keep: pol.Plan | None = None) -> pol.Plan:
-        """Safe fallback: no numbers, no model, an honest holding message and a handoff to the owner (INV-12)."""
+        """A plan that only pings the owner: no numbers, no model, no message (ADR 0061)."""
         base = keep or pol.Plan(intent="holding", lead_stage=ctx.conv["lead_stage"], qualification=dict(ctx.qualification),
                                 language="en", script="latin")
         p = pol.Plan(intent="holding", lead_stage=base.lead_stage, qualification=base.qualification, language=base.language,
                      script=base.script, selling_stopped=base.selling_stopped)
         p.handoffs.append((reason, note))
         return p
-
-    def _holding_text(self, ctx: ctxmod.TurnContext, plan: pol.Plan) -> str:
-        """The one message sent before the hand-over when the AI cannot answer: names who the customer is being connected to (agent/holding.py)."""
-        sales = ctx.business["sales_settings"] or {}
-        return holding_message([m["body"] for m in ctx.unanswered if m.get("body")], owner_name=ctx.extra.get("owner_name"),
-                               owner_title=sales.get("owner_title"), last_language=ctx.qualification.get("last_language"),
-                               script_hint=ctx.customer_style.get("script"))
 
     async def _release(self, ctx: ctxmod.TurnContext, reason: str) -> None:
         """AI may not speak: record the messages as handled-by-others so a later turn does not answer stale text."""
@@ -416,7 +514,7 @@ class AgentService:
                       *, reaction: str | None = None, fallback: str | None = None, typing_started: float | None = None) -> TurnOutcome:
         bid, cid = ctx.business["id"], ctx.conv["id"]
         route, llm_usage = route_of(plan, usage, checks=decision.get("checks"), fallback=fallback), usage.consolidated()
-        parts = [p for p in parts if p != "_limit"] or ([self._holding_text(ctx, plan)] if plan.handoffs else [])
+        parts = [p for p in parts if p != "_limit"]        # no fixed hand-over message any more (ADR 0061)
         now = datetime.now(UTC)
         timing = ctx.business["timing_params"]
         csettings = ctx.business["conversation_settings"] or {}
@@ -462,13 +560,21 @@ class AgentService:
             for ev in plan.evaluations:
                 await self.pricing.save_in(c, bid, cid, ev)
 
+            pictures = self._attach_pictures(plan, [a for a in acts if a.action == "send_text"])
             msg_ids: dict[int, uuid.UUID] = {}
             reaction_msg: uuid.UUID | None = None
             for a in acts:
                 if a.action == "send_text":
-                    r = await (await c.execute(
-                        "INSERT INTO messages (business_id, conversation_id, turn_id, direction, sender, kind, body, status) VALUES (%s,%s,%s,'out','ai','text',%s,'queued') RETURNING id",
-                        (bid, cid, tid, a.text))).fetchone()
+                    pic = pictures.get(a.part_index or 0)
+                    if pic is not None:          # one WhatsApp message: the picture, with this part of the reply as its caption (ADR 0064)
+                        r = await (await c.execute(
+                            "INSERT INTO messages (business_id, conversation_id, turn_id, direction, sender, kind, body, payload, status) "
+                            "VALUES (%s,%s,%s,'out','ai','image',%s,%s,'queued') RETURNING id",
+                            (bid, cid, tid, a.text, jsonb({"media_id": pic["media_id"], "about": pic["about"], "picture": pic["kind"]})))).fetchone()
+                    else:
+                        r = await (await c.execute(
+                            "INSERT INTO messages (business_id, conversation_id, turn_id, direction, sender, kind, body, status) VALUES (%s,%s,%s,'out','ai','text',%s,'queued') RETURNING id",
+                            (bid, cid, tid, a.text))).fetchone()
                     msg_ids[a.part_index or 0] = r["id"]
                 elif a.action == "send_reaction" and last_inbound_wa:
                     r = await (await c.execute(
@@ -514,6 +620,15 @@ class AgentService:
         TURN_SECONDS.observe(time.perf_counter() - t0)
         return TurnOutcome("committed" if acts else "silent", turn_id=tid, parts=parts, intent=plan.intent, route=route, llm=llm_usage,
                            reaction_only=bool(acts) and not parts)
+
+
+def picture_about(row: dict[str, Any], product: str | None) -> str:
+    """What the assistant is told a picture shows (ADR 0065): the business's own words first (theirs to decide), then what the vision
+    model saw, when it has read the picture. With neither, a plain fallback, so the assistant still knows a picture went out."""
+    bits = [b for b in (product, (row.get("description") or "").strip() or None) if b]
+    head = ": ".join(bits) if bits else "a picture of the business"
+    seen = (row.get("ai_description") or "").strip()
+    return f"{head} (what it shows: {seen})" if seen else head
 
 
 def _summary(plan: pol.Plan, ctx: ctxmod.TurnContext) -> str:

@@ -26,11 +26,13 @@ class DealReq:
 @dataclass
 class Plan:
     intent: str
+    show_picture: bool = False                  # the planner judged a product picture useful in this reply (ADR 0064)
     directives: list[dict[str, Any]] = field(default_factory=list)
     reaction_emoji: str | None = None
     lead_stage: str = "new"
     lost_reason: str | None = None
     qualification: dict[str, Any] = field(default_factory=dict)
+    pictures: list[dict[str, Any]] = field(default_factory=list)   # chosen before writing: [{media_id, kind: welcome|product, about}] (ADR 0064)
     selling_stopped: bool = False
     handoffs: list[tuple[str, str | None]] = field(default_factory=list)
     gaps: list[str] = field(default_factory=list)
@@ -84,7 +86,7 @@ async def build_plan(ctx: ctxmod.TurnContext, out: PlannerOutput, pricing: Prici
     qual.update({k: v for k, v in out.qualification.items() if v not in (None, "")})
     qual["last_language"] = out.language                  # kept with the chat: the one message sent when the AI cannot answer is in this language
     plan = Plan(intent=out.intent, language=out.language, script=out.script,
-                sincere_identity_question=out.sincere_identity_question)
+                sincere_identity_question=out.sincere_identity_question, show_picture=out.show_picture)
     plan.selling_stopped = out.selling_stopped or ctx.conv["selling_stopped"]
     plan.lead_stage = next_stage(ctx.conv["lead_stage"], out.lead_stage, selling_stopped=plan.selling_stopped)
     plan.reaction_emoji = out.reaction_emoji if out.action in ("react_only", "reply") else None

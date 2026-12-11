@@ -10,6 +10,8 @@ from typing import Any
 from salesai.config import Settings, get_settings
 from salesai.db import Database
 from salesai.events.relay import OutboxRelay
+from salesai.media import MediaStore
+from salesai.vision import PictureReader, make_describer
 from salesai.modules.agent import AgentService, Models
 from salesai.modules.agent.llm.factory import make_llm
 from salesai.modules.alerting import AlertRouter
@@ -102,7 +104,9 @@ class Runtime:
                                   skip_check_when_low_risk=settings.tiering_skip_check_when_low_risk)
         self.turns = TurnWorker(db, self.agent, _build_eot(settings), max_turns_per_10min=settings.max_ai_turns_per_conversation_10min,
                                alert_turns_per_10min=settings.alert_ai_turns_per_conversation_10min)
-        self.sender = OutboundSender(db, self.channels)
+        self.media = MediaStore(settings)                       # pictures (ADR 0064): S3 in real use, the database locally
+        self.sender = OutboundSender(db, self.channels, self.media)
+        self.pictures = PictureReader(db, self.media, make_describer(settings))   # what each picture shows (ADR 0065)
         self.otp = OtpSender(db, self.channels)
         self.connector = NumberConnector(db, self.vault, settings)
         self.owner_sender = OwnerSender(db, self.channels)
@@ -118,7 +122,7 @@ class Runtime:
         self.timers = TimerService(db)                           # the agent's own clock: follow-back and take-over (ADR 0038)
         self.reconciler = Reconciler(db, timers=self.timers, stuck_after_s=settings.recovery_stuck_after_s, retry_after_s=settings.recovery_retry_after_s,
                                      max_attempts=settings.recovery_max_attempts, queued_message_s=settings.recovery_queued_reply_s,
-                                     mailbox_s=settings.recovery_mailbox_s)      # the agent's safety net under the queue (ADR 0035)
+                                     mailbox_s=settings.recovery_mailbox_s, pictures_on=self.pictures.describer.enabled)      # the agent's safety net under the queue (ADR 0035)
         self.agent_audit = AgentAudit(db)                       # the founder's view of every AI run (ADR 0037)
         self.boards = Boards(db, queue, self.meta_usage)       # the founder's four boards (ADR 0028)
         self.pump: Callable[[], Awaitable[None]] = self._wait_a_moment
@@ -158,6 +162,7 @@ class Runtime:
         self.registry.add("outbound.actions", "send_owner_message", self.owner_sender.send)   # ...and sends the agent's owner alerts
         self.registry.add("owner.notifications", "notify", self.owner.notify)
         self.registry.add("owner.notifications", "owner_chat", self.owner.owner_chat)
+        self.registry.add("owner.notifications", "describe_picture", self.pictures.handle)
         self.registry.add("platform.events", "account_update", self.owner.account_update)
         self.registry.add("platform.events", "number_status", self.owner.number_status)
 

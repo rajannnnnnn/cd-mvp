@@ -80,6 +80,7 @@ class Msg:
     marks: dict[str, float] = field(default_factory=dict)
     template: str | None = None
     media_id: str | None = None
+    media_link: str | None = None   # a picture the business sent by link (Cloud API image.link); the phone shows it
     peer: str | None = None         # for "p2p" (one phone to another): the receiving number; `customer` is then the sender
 
 
@@ -384,10 +385,18 @@ async def graph_send(version: str, pnid: str, request: Request, authorization: s
                              "error_data": {"messaging_product": "whatsapp", "details": f"template name ({t.get('name')}) does not exist in {(t.get('language') or {}).get('code')}"}, "fbtrace_id": "SIMx"}}
             sim.log_wire("api_out", status=404, body=err)
             return JSONResponse(err, status_code=404)
+    elif kind == "image":
+        img = body.get("image") or {}
+        if not img.get("link") and not img.get("id"):
+            err = {"error": {"message": "(#100) Param image must have a link or an id", "type": "OAuthException", "code": 100, "fbtrace_id": "SIM"}}
+            sim.log_wire("api_out", status=400, body=err)
+            return JSONResponse(err, status_code=400)
+        text = str(img.get("caption") or "")
     else:
         text = f"[{kind}]"
     m = Msg(pl.new_wamid(), pnid, to, "out", kind, text, time.time(), status="accepted", reply_to=(body.get("context") or {}).get("message_id"),
-            template=(body.get("template") or {}).get("name") if kind == "template" else None)
+            template=(body.get("template") or {}).get("name") if kind == "template" else None,
+            media_link=str((body.get("image") or {}).get("link") or "") or None if kind == "image" else None)
     sim.msgs.append(m)
     sim.typing_until.pop((pnid, to), None)
     sim.publish("message", sim.msg_out(m))
@@ -682,20 +691,21 @@ async def signup_popup() -> HTMLResponse:
 @app.post("/sim/api/signup/code")
 async def signup_code(body: dict[str, Any]) -> Any:
     """What Meta does when a number is added: send a code to it, by text message or by a call. Here it arrives on the simulator's phone with that number, as a notification
-    (not a WhatsApp chat: a real code comes by SMS). A number with no phone cannot receive one."""
+    (not a WhatsApp chat: a real code comes by SMS). A new number with no phone here gets its code on the test page itself, so any number can be added."""
     wa = indian_mobile(str(body.get("number") or ""))
     if not wa:
         return JSONResponse({"error": "invalid_number"}, status_code=400)
     if wa == platform_wa() or any(b.kind == "business" and pl.digits(b.display) == wa for b in sim.biz.values()):
         return JSONResponse({"error": "already_connected"}, status_code=409)
-    if wa not in sim.phones:
-        return JSONResponse({"error": "no_phone"}, status_code=404)
     now = time.time()
     recent = [x for x in (sim.signup_codes.get(wa) or {}).get("sent", []) if now - x < 600]
     if len(recent) >= 5:
         return JSONResponse({"error": "too_many"}, status_code=429)
     code = f"{random.randint(0, 999999):06d}"
     sim.signup_codes[wa] = {"code": code, "exp": now + 600, "tries": 0, "sent": [*recent, now]}
+    if wa not in sim.phones:                                       # a brand-new number has no phone here to receive the text: this test page shows the code itself (a real one would arrive by SMS)
+        sim.log_wire("signup", label="verification code for a number with no phone", body={"to": wa})
+        return {"ok": True, "demo_code": code}
     if sim.phones[wa].get("open") is False:                       # the phone receives it: it lights up
         sim.phones[wa]["open"] = True
         sim.publish("phones", sim.phones)
@@ -880,9 +890,15 @@ async def ui_phone_send(wa: str, body: dict[str, Any]) -> Any:
     kind = body.get("kind") or "text"
     target = next((b for b in sim.biz.values() if pl.digits(b.display) == to), None)
     if own_shop is not None:
-        if target is not None:
-            return JSONResponse({"error": "not_on_whatsapp"}, status_code=404)   # two shop numbers do not chat with each other
-        return await ui_owner_send({"pnid": own_shop.pnid, "customer": to, "text": body.get("text") or f"[{kind}]"})
+        if target is None:
+            return await ui_owner_send({"pnid": own_shop.pnid, "customer": to, "text": body.get("text") or f"[{kind}]"})
+        # anyone can talk to anyone, a shop's number included: the first shop's app sends (its product hears an echo), and the other number receives the message like any other
+        text = body.get("text") or f"[{kind}]"
+        if own_shop.kind == "business":
+            now = time.time()
+            wamid = pl.new_wamid()
+            await sim.send_webhook(pl.echo(own_shop.waba_id, own_shop.display, own_shop.pnid, to_wa=to, wamid=wamid, ts=int(now), text=text), "echo")
+        return await ui_customer_send({**body, "pnid": target.pnid, "customer": frm, "kind": kind})
     if target is not None:
         return await ui_customer_send({**body, "pnid": target.pnid, "customer": frm, "kind": kind})
     media_id = None

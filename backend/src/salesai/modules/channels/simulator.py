@@ -42,6 +42,9 @@ class SimulatorChannel:
     async def send_reaction(self, number: NumberRef, to: str, message_id: str, emoji: str) -> SendResult:
         return await self._record(number, to, kind="reaction", body=emoji, reaction_to=message_id)
 
+    async def send_image(self, number: NumberRef, to: str, link: str, caption: str | None = None) -> SendResult:
+        return await self._record(number, to, kind="image", body=caption or "")
+
     async def send_template(self, number: NumberRef, to: str, name: str, language: str, params: list[str]) -> SendResult:
         return await self._record(number, to, kind="template", body=render(name, language, params), template_name=name)
 

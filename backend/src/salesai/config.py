@@ -131,7 +131,7 @@ class Settings(BaseSettings):
     # stage at medium effort, until the benchmark says a stage needs more. Misconfiguration stops startup.
     # Rules before models (ADR 0039): the planner tries deterministic rules first and keeps their answer only for the cases below, when they are
     # sure and it is safe; everything else goes to the language model. Money, negotiation and commitments are never on the list.
-    tiering_enabled: bool = True
+    tiering_enabled: bool = False   # off by default (ADR 0066): the rules read only some languages by word lists; the model reads every language
     tiering_planner_intents: str = ""          # comma-separated intents the rules may decide alone; empty = the built-in safe list
     tiering_skip_check_when_low_risk: bool = True    # skip the optional model check for replies that state nothing risky (greetings, thanks, questions back)
     llm_provider: Literal["local", "anthropic", "openai_compat"] = "openai_compat"   # OpenRouter by default (the base URL below decides the vendor); `local` is the test stand-in only
@@ -202,6 +202,20 @@ class Settings(BaseSettings):
     client_email_bcc_updates: str = ""
     client_email_per_minute: int = Field(60, ge=1, le=1000, description="the most shop-owner mails sent per minute: a share of the provider's rate, so founder alerts always have room")
     site_url: str = Field("", description="the public address of the owner app, used in mail links. Empty = the first ALLOWED_ORIGINS entry")
+    # pictures (ADR 0064): product and business pictures, and the welcome picture sent at the start of a chat
+    media_storage: Literal["db", "s3"] = Field("db", description="where pictures are kept: s3 for real use (WhatsApp fetches them from a presigned link); db for local development")
+    s3_bucket: str = Field("", description="the S3 bucket for pictures (MEDIA_STORAGE=s3)")
+    s3_region: str = Field("", description="the bucket's AWS region, e.g. ap-south-1")
+    s3_access_key_id: str = Field("", description="AWS access key for the bucket; empty = the machine's IAM role. Web and gateway parts")
+    s3_secret_access_key: str = Field("", description="secret for S3_ACCESS_KEY_ID. Web and gateway parts")
+    s3_endpoint_url: str = Field("", description="only for an S3-compatible store that is not AWS (e.g. Cloudflare R2, MinIO)")
+    s3_prefix: str = Field("pictures", description="folder inside the bucket")
+    media_public_url: str = Field("", description="MEDIA_STORAGE=db only: the address the phone simulator reaches the API on. Empty = SITE_URL")
+    # picture understanding (ADR 0065): optional; without a key pictures are still sent, described only by the business's own words
+    vision_provider: Literal["none", "openai_compat"] = Field("openai_compat", description="who reads the pictures; none = off")
+    vision_base_url: str = Field("https://openrouter.ai/api/v1", description="an OpenAI-compatible endpoint that accepts image input")
+    vision_api_key: str = Field("", description="key for VISION_BASE_URL; empty = picture understanding is off. Agent part")
+    vision_model: str = Field("google/gemini-2.5-flash-lite", description="a vision-capable model at VISION_BASE_URL")
     smtp_host: str = ""
     smtp_port: int = Field(587, ge=1, le=65535)
     smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
@@ -315,6 +329,8 @@ class Settings(BaseSettings):
             v = getattr(self, name)
             if v and len(v) < minimum:
                 raise ValueError(f"{name.upper()} must be at least {minimum} characters")
+        if self.media_storage == "s3" and not (self.s3_bucket and self.s3_region):
+            raise ValueError("MEDIA_STORAGE=s3 needs S3_BUCKET and S3_REGION")
         if self.role == "admin" and self.otp_channel != "simulator":        # the console sends its own sign-in code emails, so it needs a way to send them
             if self.email_transport == "ses" and not self.ses_region:
                 raise ValueError("SES_REGION is required for the console's sign-in code emails when EMAIL_TRANSPORT=ses")

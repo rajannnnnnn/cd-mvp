@@ -30,6 +30,14 @@ Five parts, each its own folder under `deploy/` with its own `.env` and its own 
 powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -PgContainer chatdeal-pg -SuperPassword devpass
 ```
 
+**A database of your own** (a server, or a cloud database such as RDS or Supabase): the one command asks for it on the first run, or reads it
+from `CHATDEAL_DATABASE_URL` (an admin login, e.g. `postgresql://postgres:PASSWORD@db.example.com:5432/postgres?sslmode=require`). Press Enter
+at the question to keep the database container on this computer. psql runs in a throwaway Docker container, so nothing else is needed on the
+PC. The admin password is used for that setup only and never saved; the app parts get their own limited logins (with the same `sslmode`).
+By hand: `scripts\setup-db.ps1 -ViaDocker -PgHost db.example.com -PgPort 5432 -SuperUser postgres -SuperPassword ... -SslMode require -AppDbHost db.example.com`.
+The admin login must be able to create roles with `BYPASSRLS` (the system login needs it); some managed databases allow that only to their
+own admin role.
+
 The manual steps below are what it does, and what to do on Linux.
 
 **If Docker on Windows says "error getting credentials ... logon session does not exist"**, run any command through the helper `scripts\nocreds.ps1`, which hides Docker's saved-login helper for that one run: `.\scripts\nocreds.ps1 .\scripts\stack.ps1 db`. The lasting fix is to sign out of Windows and back in.

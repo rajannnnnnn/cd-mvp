@@ -11,7 +11,7 @@ import { usePublicConfig } from '@/api/hooks'
 import { cx } from '@/lib/format'
 import { tr } from '@/i18n/tr'
 
-const DEMO = [{ label: 'Demo shop owner', phone: '9999900001' }]
+const DEMO = [{ label: 'Demo business', phone: '9999900001' }]
 
 function OtpBoxes({ value, onChange, disabled, autoFocus }: { value: string; onChange: (v: string) => void; disabled?: boolean; autoFocus?: boolean }) {
   const refs = useRef<(HTMLInputElement | null)[]>([])
@@ -93,7 +93,7 @@ export default function LoginPage() {
         <div className="pointer-events-none absolute -bottom-24 right-10 h-72 w-72 rounded-full bg-accent/15 blur-3xl" />
         <div className="relative"><Logo /></div>
         <div className="relative max-w-lg">
-          <h1 className="font-display text-[42px] font-extrabold leading-[1.08]">{tr("Your shop’s best salesperson,")} <span className="text-brand-ink">{tr('on WhatsApp.')}</span></h1>
+          <h1 className="font-display text-[42px] font-extrabold leading-[1.08]">{tr("Your business’s best salesperson,")} <span className="text-brand-ink">{tr('on WhatsApp.')}</span></h1>
           <p className="mt-5 max-w-md text-[17px] leading-relaxed text-muted">{tr('Answers customers in your voice, quotes only the prices you allow, and brings you in when it matters, even while you are serving someone else.')}</p>
           <div className="mt-8 grid max-w-md gap-3 text-sm">
             {[[ShieldCheck, 'Never quotes a price you didn’t allow'], [MessageCircle, 'Runs from your phone: reply, pause or confirm on WhatsApp']].map(([I, s]: any, i) => (
@@ -124,12 +124,12 @@ export default function LoginPage() {
           {step === 'phone' && (
             <div className="animate-fadeUp">
               <h2 className="font-display text-[28px] font-extrabold leading-tight">{t('login.title', 'Sign in or create your account')}</h2>
-              <p className="mt-2 text-[15px] text-muted">{t('login.subtitle', 'Enter your WhatsApp number. New here? We’ll set up your shop in a few minutes. No password to remember.')}</p>
+              <p className="mt-2 text-[15px] text-muted">{t('login.subtitle', 'Enter your WhatsApp number. New here? We’ll set up your business in a few minutes. No password to remember.')}</p>
               <form className="mt-8" onSubmit={(e) => { e.preventDefault(); if (full) send() }}>
                 <label className="field-label" htmlFor="phone">{t('login.phone', 'Mobile number')}<span aria-hidden="true" className="ml-0.5 font-bold text-danger"> *</span></label>
                 <div className={cx('flex items-stretch overflow-hidden rounded-xl border bg-surface transition focus-within:border-brand focus-within:ring-4 focus-within:ring-brand/15', err ? 'border-danger' : 'border-line')}>
                   <span className="grid place-items-center border-r border-line bg-surface2 px-3.5 text-sm font-semibold">🇮🇳 +91</span>
-                  <input id="phone" autoFocus type="tel" inputMode="numeric" autoComplete="tel-national" placeholder={tr('Mobile number')} value={local} onChange={(e) => setLocal(cleanPhone(e.target.value))} maxLength={20} className="tnum min-w-0 flex-1 bg-transparent px-3.5 py-3.5 text-lg font-semibold outline-none placeholder:font-normal placeholder:text-muted/60" />
+                  <input id="phone" autoFocus type="tel" inputMode="numeric" autoComplete="tel-national" placeholder={tr('Mobile number')} value={local.length > 5 ? `${local.slice(0, 5)} ${local.slice(5)}` : local} onChange={(e) => setLocal(cleanPhone(e.target.value))} maxLength={20} className="tnum min-w-0 flex-1 bg-transparent px-3.5 py-3.5 text-lg font-semibold outline-none placeholder:font-normal placeholder:text-muted/60" />
                 </div>
                 {err && <p className="mt-2 text-sm font-medium text-danger">{err}</p>}
                 <button className="btn btn-primary btn-lg mt-5 w-full" disabled={!full || busy}>{busy ? <Spinner /> : <MessageCircle className="h-5 w-5" />}{t('login.send', 'Continue with WhatsApp')}</button>

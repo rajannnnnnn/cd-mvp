@@ -69,10 +69,20 @@ async def add_cloud_number(db: Database, vault: TokenVault, business_id: uuid.UU
                            waba_id: str, display_phone: str, access_token: str, coexistence: bool,
                            verified_name: str | None = None) -> uuid.UUID:
     token_enc = await vault.encrypt_token(business_id, access_token)
+    phone = normalize_phone(display_phone)
     async with db.tenant(business_id) as c:
+        # the same number connected again by the same business (after a disconnection, or signing up twice): reuse its row, never a second one
+        again = await (await c.execute("SELECT id FROM whatsapp_numbers WHERE display_phone=%s ORDER BY (status <> 'disconnected') DESC, created_at LIMIT 1",
+                                       (phone,))).fetchone()
+        if again is not None:
+            await c.execute(
+                """UPDATE whatsapp_numbers SET channel='whatsapp_cloud', phone_number_id=%s, waba_id=%s, verified_name=COALESCE(%s, verified_name),
+                                             access_token_enc=%s, coexistence=%s, status='connected', status_reason=NULL, removed_at=NULL, updated_at=now() WHERE id=%s""",
+                (phone_number_id, waba_id, verified_name, token_enc, coexistence, again["id"]))
+            return again["id"]  # type: ignore[no-any-return]
         row = await (await c.execute(
             """INSERT INTO whatsapp_numbers (business_id, channel, phone_number_id, waba_id, display_phone, verified_name,
                                              access_token_enc, coexistence)
                VALUES (%s,'whatsapp_cloud',%s,%s,%s,%s,%s,%s) RETURNING id""",
-            (business_id, phone_number_id, waba_id, normalize_phone(display_phone), verified_name, token_enc, coexistence))).fetchone()
+            (business_id, phone_number_id, waba_id, phone, verified_name, token_enc, coexistence))).fetchone()
     return row["id"]

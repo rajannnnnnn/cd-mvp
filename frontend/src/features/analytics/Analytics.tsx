@@ -53,7 +53,7 @@ export default function Analytics() {
                 <tbody>{a.deals_by_kind.map((r) => <tr key={r.kind} className="border-t border-line/60"><td className="py-2 font-semibold capitalize">{r.kind}</td><td className="tnum text-right">{r.n}</td><td className="tnum text-right">{r.confirmed}</td><td className="tnum text-right">{inr(r.value)}</td></tr>)}</tbody></table>)}
           </Panel>
         </div>
-        <Panel title={tr('When customers write')} sub={tr('Messages by hour of the day (your shop’s time)')}><Hours rows={a.busiest_hours} /></Panel>
+        <Panel title={tr('When customers write')} sub={tr('Messages by hour of the day (your business’s time)')}><Hours rows={a.busiest_hours} /></Panel>
         <p className="text-xs text-muted">{tr('The assistant handled {n} turns, answering in about {ms} ms of its own processing time.', { n: Number(a.ai.turns ?? 0), ms: Number(a.ai.avg_latency_ms ?? 0) })}</p>
       </>)}
     </div>

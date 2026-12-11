@@ -16,15 +16,36 @@ import { Field, focusFirstInvalid, Logo, Segmented, SignOutConfirm, Spinner, Swi
 import { tr } from '@/i18n/tr'
 import { FormSkeleton } from '@/ui/skeletons'
 import { clearDraftGroup, useDraft } from '@/lib/drafts'
+import { Pictures } from '@/features/catalog/Pictures'
 
 type Onb = Schemas['OnboardingOut']
 type StepKey = Onb['steps'][number]['key']
-const ORDER: StepKey[] = ['business', 'details', 'products', 'whatsapp', 'assistant', 'live']
+const ORDER: StepKey[] = ['business', 'details', 'products', 'whatsapp', 'live']
 const ICON: Record<StepKey, ReactNode> = {
   business: <Store className="h-4 w-4" />, details: <Tag className="h-4 w-4" />, products: <Tag className="h-4 w-4" />, whatsapp: <Phone className="h-4 w-4" />,
-  assistant: <Sparkles className="h-4 w-4" />, live: <Rocket className="h-4 w-4" />,
+  live: <Rocket className="h-4 w-4" />,
 }
-const SHORT: Record<StepKey, string> = { business: 'Your business', details: 'Shop details', products: 'Products', whatsapp: 'WhatsApp', assistant: 'Assistant', live: 'Go live' }
+const SHORT: Record<StepKey, string> = { business: 'Your business', details: 'Business details', products: 'What you offer', whatsapp: 'WhatsApp', live: 'Go live' }
+const NEEDED: Record<StepKey, boolean> = { business: true, details: false, products: true, whatsapp: false, live: true }
+type Offering = 'products' | 'services' | 'both'
+const OFFERING: { value: Offering; label: string }[] = [{ value: 'products', label: 'Products' }, { value: 'services', label: 'Services' }, { value: 'both', label: 'Both' }]
+const itemWord = (o: string | undefined) => (o === 'services' ? 'service' : o === 'products' ? 'product' : 'product or service')
+
+/** "Step 2 of 5 · Optional": every step says where it is and whether it can be skipped. */
+function StepHead({ k, title, sub }: { k: StepKey; title: string; sub: string }) {
+  const i = ORDER.indexOf(k)
+  return (
+    <div>
+      <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wide text-muted">
+        <span>{tr('Step')} {i + 1} {tr('of')} {ORDER.length}</span><span aria-hidden>·</span>
+        <span className={NEEDED[k] ? 'text-brand-ink' : ''}>{NEEDED[k] ? tr('Required') : tr('Optional')}</span>
+      </div>
+      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-surface2"><div className="h-full rounded-full bg-brand transition-all" style={{ width: `${((i + 1) / ORDER.length) * 100}%` }} /></div>
+      <h2 className="mt-5 font-display text-[26px] font-extrabold leading-tight">{title}</h2>
+      <p className="mt-1.5 text-[15px] text-muted">{sub}</p>
+    </div>
+  )
+}
 
 function useOnboarding() { return useQuery({ queryKey: ['onboarding'], queryFn: () => ok(api.GET('/api/v1/onboarding')) }) }
 
@@ -44,7 +65,7 @@ function BusinessStep({ onLeave }: { onLeave: () => void }) {
   const { adopt } = useAuth(); const toast = useToast()
   const cats = useQuery({ queryKey: ['ob-cats'], queryFn: () => ok(api.GET('/api/v1/onboarding/categories')), staleTime: Infinity })
   const [name, setName] = useDraft('setup.name', ''); const [owner, setOwner] = useDraft('setup.owner', ''); const [category, setCategory] = useDraft('setup.category', ''); const [city, setCity] = useDraft('setup.city', '')
-  const [language, setLanguage] = useDraft<'en' | 'hi' | 'hinglish'>('setup.language', 'hinglish')
+  const [offering, setOffering] = useDraft<Offering | ''>('setup.offering', '')
   const [slug, setSlug] = useState(''); const [slugTouched, setSlugTouched] = useState(false)
   const [check, setCheck] = useState<Schemas['SlugCheck'] | null>(null)
   useEffect(() => { if (!slugTouched) setSlug(name.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 34)) }, [name, slugTouched])
@@ -55,7 +76,7 @@ function BusinessStep({ onLeave }: { onLeave: () => void }) {
   }, [slug])
   const create = useMutation({
     mutationFn: async () => {
-      const r = await ok(api.POST('/api/v1/onboarding/business', { body: { name: name.trim(), owner_name: owner.trim(), category: category || null, city: city.trim() || null, slug: check?.available ? check.slug : (check?.suggestion ?? null), language } }))
+      const r = await ok(api.POST('/api/v1/onboarding/business', { body: { name: name.trim(), owner_name: owner.trim(), category: category || null, city: city.trim() || null, slug: check?.available ? check.slug : (check?.suggestion ?? null), offering: offering || null } }))
       clearDraftGroup('setup.')
       await adopt(r)
       const me = await ok(api.GET('/api/v1/auth/me'))
@@ -74,19 +95,15 @@ function BusinessStep({ onLeave }: { onLeave: () => void }) {
   const go = () => { setTried(true); if (!valid) { setTimeout(() => focusFirstInvalid(form.current), 30); return } create.mutate() }
   return (
     <form ref={form} onSubmit={(e) => { e.preventDefault(); go() }}>
-      <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('Tell us about your business')}</h2>
-      <p className="mt-1.5 text-[15px] text-muted">{tr('This takes about five minutes. You can change everything later.')}</p>
+      <StepHead k="business" title={tr('Tell us about your business')} sub={tr('For any business: a store, a pharmacy, a clinic, a salon, a coaching centre, an online seller or a service provider. It takes about five minutes, and what you type is saved as you go, so you can stop and pick up where you left off.')} />
       <div className="mt-6 space-y-4">
-        
         <Field label={tr('Business name')} hint={tr('The name your customers know')} required error={tried ? errs.name : undefined}><input maxLength={80} className="input" autoFocus autoComplete="organization" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Business name')} /></Field>
         <Field label={tr('Your name')} required error={tried ? errs.owner : undefined}><input maxLength={80} className="input" autoComplete="name" value={owner} onChange={(e) => setOwner(e.target.value)} placeholder={tr('Your name')} /></Field>
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label={tr('What do you sell?')}><select className="select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">{tr('Choose…')}</option>{cats.data?.map((c) => <option key={c}>{c}</option>)}</select></Field>
+          <Field label={tr('Type of business')}><select className="select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="" disabled hidden>{tr('Choose…')}</option>{cats.data?.map((c) => <option key={c}>{c}</option>)}</select></Field>
           <Field label={tr('City')}><input maxLength={80} className="input" autoComplete="address-level2" value={city} onChange={(e) => setCity(e.target.value)} placeholder={tr('City')} /></Field>
         </div>
-        <Field label={tr('How do your customers talk?')} hint={tr('The assistant still follows each customer’s own language')}>
-          <Segmented value={language} onChange={setLanguage} options={[{ value: 'hinglish', label: 'Hinglish' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]} />
-        </Field>
+        <Field label={tr('Do you sell products, offer services, or both?')}><Segmented value={offering as Offering} onChange={setOffering} options={OFFERING.map((o) => ({ ...o, label: tr(o.label) }))} /></Field>
         <Field label={tr('Your web address')} hint={check && !check.available ? (check.reason ?? undefined) : undefined} required error={tried ? errs.slug : undefined}>
           <div className="flex items-stretch overflow-hidden rounded-xl border border-line bg-surface focus-within:border-brand focus-within:ring-4 focus-within:ring-brand/15">
             <span className="grid place-items-center border-r border-line bg-surface2 px-3 text-sm text-muted">{window.location.host}/</span>
@@ -96,7 +113,7 @@ function BusinessStep({ onLeave }: { onLeave: () => void }) {
           {check && !check.available && <p className="mt-1.5 text-xs text-muted">{tr('We’ll use')} <b>{check.suggestion}</b> {tr('unless you change it.')}</p>}
         </Field>
       </div>
-      <Nav next={go} busy={create.isPending} nextLabel={tr('Create my shop')} />
+      <Nav next={go} busy={create.isPending} nextLabel={tr('Create my business')} />
       <div className="mt-5 text-center"><button type="button" className="text-sm font-semibold text-muted underline hover:text-ink" onClick={onLeave}>{tr('Cancel and sign out')}</button></div>
     </form>
   )
@@ -109,16 +126,16 @@ function BusinessEdit({ onNext }: { onNext: () => void }) {
   const cats = useQuery({ queryKey: ['ob-cats'], queryFn: () => ok(api.GET('/api/v1/onboarding/categories')), staleTime: Infinity })
   const biz = useQuery({ queryKey: ['business'], queryFn: () => ok(api.GET('/api/v1/business')) })
   const [name, setName] = useState(''); const [category, setCategory] = useState(''); const [city, setCity] = useState('')
-  const [language, setLanguage] = useState<'en' | 'hi' | 'hinglish'>('hinglish'); const [seeded, setSeeded] = useState(false); const [tried, setTried] = useState(false)
+  const [offering, setOffering] = useState<Offering | ''>(''); const [seeded, setSeeded] = useState(false); const [tried, setTried] = useState(false)
   useEffect(() => {
     if (biz.data && !seeded) {
-      const p = (biz.data.profile ?? {}) as Record<string, any>; const s = (biz.data.sales_settings ?? {}) as Record<string, any>
-      setName(biz.data.name); setCategory(p.category ?? ''); setCity(p.city ?? ''); setLanguage(s.language_default ?? 'hinglish'); setSeeded(true)
+      const p = (biz.data.profile ?? {}) as Record<string, any>
+      setName(biz.data.name); setCategory(p.category ?? ''); setCity(p.city ?? ''); setOffering(p.offering ?? ''); setSeeded(true)
     }
   }, [biz.data])   // eslint-disable-line react-hooks/exhaustive-deps
   const save = useMutation({
     mutationFn: async () => {
-      await ok(api.PATCH('/api/v1/business', { body: { name: name.trim(), profile: { category: category || null, city: city.trim() || null }, sales_settings: { language_default: language } } as any }))
+      await ok(api.PATCH('/api/v1/business', { body: { name: name.trim(), profile: { category: category || null, city: city.trim() || null, offering: offering || null } } as any }))
       await qc.invalidateQueries({ queryKey: ['business'] }); await qc.invalidateQueries({ queryKey: ['onboarding'] })
     },
     onSuccess: onNext, onError: (e) => toast((e as Error).message, 'error'),
@@ -127,18 +144,15 @@ function BusinessEdit({ onNext }: { onNext: () => void }) {
   const press = () => { setTried(true); if (!nameErr) save.mutate() }
   return (
     <form onSubmit={(e) => { e.preventDefault(); press() }}>
-      <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('Tell us about your business')}</h2>
-      <p className="mt-1.5 text-[15px] text-muted">{tr('This takes about five minutes. You can change everything later.')}</p>
+      <StepHead k="business" title={tr('Tell us about your business')} sub={tr('You can change all of this later in Settings.')} />
       {biz.isLoading ? <FormSkeleton fields={4} /> : (
         <div className="mt-6 space-y-4">
           <Field label={tr('Business name')} hint={tr('The name your customers know')} required error={tried ? nameErr : undefined}><input maxLength={80} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Business name')} /></Field>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={tr('What do you sell?')}><select className="select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">{tr('Choose…')}</option>{cats.data?.map((c) => <option key={c}>{c}</option>)}</select></Field>
+            <Field label={tr('Type of business')}><select className="select" value={category} onChange={(e) => setCategory(e.target.value)}><option value="" disabled hidden>{tr('Choose…')}</option>{cats.data?.map((c) => <option key={c}>{c}</option>)}</select></Field>
             <Field label={tr('City')}><input maxLength={80} className="input" value={city} onChange={(e) => setCity(e.target.value)} placeholder={tr('City')} /></Field>
           </div>
-          <Field label={tr('How do your customers talk?')} hint={tr('The assistant still follows each customer’s own language')}>
-            <Segmented value={language} onChange={setLanguage} options={[{ value: 'hinglish', label: 'Hinglish' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]} />
-          </Field>
+          <Field label={tr('Do you sell products, offer services, or both?')}><Segmented value={offering as Offering} onChange={setOffering} options={OFFERING.map((o) => ({ ...o, label: tr(o.label) }))} /></Field>
           <Field label={tr('Your web address')} hint={tr('Change it in Settings')}>
             <div className="flex items-stretch overflow-hidden rounded-xl border border-line bg-surface2/60"><span className="grid place-items-center border-r border-line px-3 text-sm text-muted">{window.location.host}/</span><span className="min-w-0 flex-1 px-3 py-3 font-semibold">{biz.data?.slug}</span></div>
           </Field>
@@ -152,31 +166,33 @@ function DetailsStep({ onDone, onBack }: { onDone: () => void; onBack: () => voi
   const toast = useToast(); const qc = useQueryClient()
   const biz = useQuery({ queryKey: ['business'], queryFn: () => ok(api.GET('/api/v1/business')) })
   const p = (biz.data?.profile ?? {}) as Record<string, any>
-  const [address, setAddress] = useState(''); const [hours, setHours] = useState(''); const [delivery, setDelivery] = useState(''); const [returns, setReturns] = useState('')
-  const [pay, setPay] = useState<string[]>([]); const [about, setAbout] = useState(''); const [seeded, setSeeded] = useState(false)
-  useEffect(() => { if (biz.data && !seeded) { setAddress(p.address ?? ''); setHours(typeof p.hours === 'string' ? p.hours : ''); setDelivery(p.delivery ?? ''); setReturns(p.returns ?? ''); setPay(p.payment_modes ?? []); setAbout(p.about ?? ''); setSeeded(true) } }, [biz.data])   // eslint-disable-line react-hooks/exhaustive-deps
+  // What is typed is kept on this device (drafts) until it is saved, so a reload or a closed tab loses nothing. Saved values fill in only fields with no draft.
+  const [address, setAddress] = useDraft('onb.details.address', ''); const [hours, setHours] = useDraft('onb.details.hours', ''); const [delivery, setDelivery] = useDraft('onb.details.delivery', ''); const [returns, setReturns] = useDraft('onb.details.returns', '')
+  const [pay, setPay] = useDraft<string[]>('onb.details.pay', []); const [about, setAbout] = useDraft('onb.details.about', ''); const [seeded, setSeeded] = useState(false)
+  useEffect(() => { if (biz.data && !seeded) { setAddress((v) => v || (p.address ?? '')); setHours((v) => v || (typeof p.hours === 'string' ? p.hours : '')); setDelivery((v) => v || (p.delivery ?? '')); setReturns((v) => v || (p.returns ?? '')); setPay((v) => (v.length ? v : p.payment_modes ?? [])); setAbout((v) => v || (p.about ?? '')); setSeeded(true) } }, [biz.data])   // eslint-disable-line react-hooks/exhaustive-deps
   const save = useMutation({
     mutationFn: async () => {
       await ok(api.PATCH('/api/v1/business', { body: { profile: { address: address.trim() || null, hours: hours.trim() || null, delivery: delivery.trim() || null, returns: returns.trim() || null, payment_modes: pay, about: about.trim() || null } } }))
-      await qc.invalidateQueries({ queryKey: ['onboarding'] })
+      clearDraftGroup('onb.details.')
+      await qc.invalidateQueries({ queryKey: ['onboarding'] }); await qc.invalidateQueries({ queryKey: ['business'] })
     },
     onSuccess: onDone, onError: (e) => toast((e as Error).message, 'error'),
   })
   const skip = useMutation({ mutationFn: () => ok(api.POST('/api/v1/onboarding/steps', { body: { step: 'details', action: 'skip' } })), onSuccess: () => { qc.invalidateQueries({ queryKey: ['onboarding'] }); onDone() } })
-  const MODES = ['UPI', 'Cash', 'Cards', 'Bank transfer', 'Cash on delivery']
+  const MODES = ['UPI', 'Cash', 'Cards', 'Bank transfer', 'Payment link', 'Cash on delivery', 'EMI']
   return (
     <div>
-      <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('Shop details')}</h2>
-      <p className="mt-1.5 text-[15px] text-muted">{tr('The assistant only states facts that are written here or in your products. Skip anything you’d rather answer yourself.')}</p>
+      <StepHead k="details" title={tr('Business details')} sub={tr('The assistant only states facts written here or in what you offer. Fill in what applies to you and leave the rest empty.')} />
       <div className="mt-6 space-y-4">
-        <Field label={tr('About your shop')} hint={tr('One or two lines in your own words')}><textarea maxLength={600} className="textarea min-h-[70px]" value={about} onChange={(e) => setAbout(e.target.value)} placeholder={tr('A short description of your shop')} /></Field>
-        <Field label={tr('Address')}><textarea maxLength={500} className="textarea min-h-[70px]" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={tr('Full address')} /></Field>
-        <Field label={tr('Opening hours')}><input maxLength={200} className="input" value={hours} onChange={(e) => setHours(e.target.value)} placeholder={tr('Opening days and hours')} /></Field>
+        <Field label={tr('About your business')} hint={tr('One or two lines in your own words')}><textarea maxLength={600} className="textarea min-h-[70px]" value={about} onChange={(e) => setAbout(e.target.value)} placeholder={tr('What you do and for whom')} /></Field>
+        <Field label={tr('Address')} hint={tr('Leave empty if you work only online')}><textarea maxLength={500} className="textarea min-h-[70px]" value={address} onChange={(e) => setAddress(e.target.value)} placeholder={tr('Full address')} /></Field>
+        <Field label={tr('Working hours')}><input maxLength={200} className="input" value={hours} onChange={(e) => setHours(e.target.value)} placeholder={tr('Days and hours you are open or take appointments')} /></Field>
         <Field label={tr('How customers can pay')}>
           <div className="flex flex-wrap gap-2">{MODES.map((m) => <button type="button" key={m} className={cx('chip', pay.includes(m) && 'chip-active')} onClick={() => setPay((a) => (a.includes(m) ? a.filter((x) => x !== m) : [...a, m]))}>{pay.includes(m) && <Check className="mr-1 inline h-3.5 w-3.5" />}{m}</button>)}</div>
         </Field>
-        <Field label={tr('Delivery')}><input maxLength={1000} className="input" value={delivery} onChange={(e) => setDelivery(e.target.value)} placeholder={tr('Delivery details')} /></Field>
-        <Field label={tr('Returns and exchange')}><input maxLength={1500} className="input" value={returns} onChange={(e) => setReturns(e.target.value)} placeholder={tr('Returns and exchange policy')} /></Field>
+        <Field label={tr('Delivery or service area')}><input maxLength={1000} className="input" value={delivery} onChange={(e) => setDelivery(e.target.value)} placeholder={tr('Where you deliver or serve, and how long it takes')} /></Field>
+        <Field label={tr('Pictures of your business')} hint={tr('Optional. Up to 3; one can be sent as a welcome to every new customer.')}><Pictures /></Field>
+        <Field label={tr('Returns, refunds or cancellation')}><input maxLength={1500} className="input" value={returns} onChange={(e) => setReturns(e.target.value)} placeholder={tr('Your policy, if you have one')} /></Field>
       </div>
       <Nav back={onBack} next={() => save.mutate()} busy={save.isPending} skip={() => skip.mutate()} />
     </div>
@@ -187,48 +203,57 @@ function DetailsStep({ onDone, onBack }: { onDone: () => void; onBack: () => voi
 function ProductsStep({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
   const toast = useToast(); const qc = useQueryClient()
   const list = useQuery({ queryKey: ['products'], queryFn: () => ok(api.GET('/api/v1/products', { params: { query: { limit: 100 } } })) })
-  const [name, setName] = useState(''); const [category, setCategory] = useState('')
-  const [d, setD] = useState<Draft>({ ...blank(true), negotiable: false })
+  const biz = useQuery({ queryKey: ['business'], queryFn: () => ok(api.GET('/api/v1/business')) })
+  const word = itemWord(((biz.data?.profile ?? {}) as Record<string, any>).offering)
+  // Kept on this device until added; the private lowest price is never stored (dropped before the draft is written).
+  const [name, setName] = useDraft('onb.item.name', ''); const [category, setCategory] = useDraft('onb.item.category', '')
+  const [d, setD] = useDraft<Draft>('onb.item.draft', { ...blank(true), negotiable: false }, (x) => ({ ...x, floor_price: '' }))
   const set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }))
   const [tried, setTried] = useState(false)
   const card = useRef<HTMLDivElement>(null)
   const draft = { ...d, ai_may_negotiate: d.negotiable }
   const found = fieldErrors(draft)
-  const nameErr = name.trim() ? undefined : tr('Give the product a name')
+  const nameErr = name.trim() ? undefined : tr('Give it a name')
+  const priced = d.disclosure === 'fixed' || d.disclosure === 'starts_from'
   const problems = (nameErr ? 1 : 0) + Object.keys(found).length
   const press = () => { setTried(true); if (problems > 0) { setTimeout(() => focusFirstInvalid(card.current), 30); return } add.mutate() }
   const add = useMutation({
     mutationFn: async () => {
       await ok(api.POST('/api/v1/products', { body: { name: name.trim(), category: category.trim() || null, description: null, active: true, attributes: {}, variants: [{ name: 'Standard', availability: d.availability as any, stock_qty: null, is_default: true, active: true, attributes: {}, policy: toPolicy(draft) }] } as any }))
     },
-    onSuccess: () => { setTried(false); setName(''); setD({ ...blank(true), negotiable: false }); qc.invalidateQueries({ queryKey: ['products'] }); qc.invalidateQueries({ queryKey: ['onboarding'] }); toast(tr('Product added')) },
+    onSuccess: () => { setTried(false); clearDraftGroup('onb.item.'); setName(''); setCategory(''); setD({ ...blank(true), negotiable: false }); qc.invalidateQueries({ queryKey: ['products'] }); qc.invalidateQueries({ queryKey: ['onboarding'] }); toast(tr('Added')) },
     onError: (e) => toast((e as Error).message, 'error'),
   })
   const items = list.data?.items ?? []
   return (
     <div>
-      <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('What do you sell?')}</h2>
-      <p className="mt-1.5 text-[15px] text-muted">{tr('Add a few products or services now; you can add the rest, with variants, from the Products page later.')}</p>
+      <StepHead k="products" title={tr('What do you offer?')} sub={tr('Add at least one product or service. A price is not required: choose “Price on request” if it depends. Add the rest later from the Catalogue page.')} />
       {items.length > 0 && (
         <ul className="mt-5 divide-y divide-line/60 rounded-2xl border border-line/70 bg-surface">
           {items.map((p) => <li key={p.id} className="flex items-center gap-3 px-4 py-3"><CheckCircle2 className="h-4 w-4 text-brand" /><span className="flex-1 font-semibold">{p.name}</span><span className="text-xs text-muted">{p.category ?? ''}</span></li>)}
         </ul>)}
       <div className="mt-5 rounded-2xl border border-line/70 bg-surface2/50 p-4" ref={card}>
-        <div className="mb-3 flex items-center justify-between gap-3"><span className="text-sm font-bold">{items.length ? tr('Add another') : tr('Add your first product')}</span></div>
+        <div className="mb-3 flex items-center justify-between gap-3"><span className="text-sm font-bold">{items.length ? tr('Add another') : tr('Add your first') + ' ' + tr(word)}</span></div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label={tr('Product or service name')} required error={tried ? nameErr : undefined}><input maxLength={120} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Product name')} /></Field>
+          <Field label={tr('Name')} required error={tried ? nameErr : undefined}><input maxLength={120} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={word === 'service' ? tr('e.g. Home cleaning, Consultation') : tr('Name')} /></Field>
           <Field label={tr('Category')} hint={tr('Optional')}><CategoryField value={category} onChange={setCategory} options={categoriesOf(items)} placeholder={tr('Category')} /></Field>
-          <Field label={tr('Price (₹)')} required error={tried ? found.list_price : undefined}><MoneyInput value={d.list_price} onChange={(v) => set({ list_price: v })} placeholder={tr('Price in ₹')} /></Field>
+          <Field label={tr('How is it priced?')}><select className="select" value={d.disclosure} onChange={(e) => { const v = e.target.value as Draft['disclosure']; set({ disclosure: v, ...(v === 'range' || v === 'on_request' ? { negotiable: false } : {}) }) }}>
+            <option value="fixed">{tr('Fixed price')}</option><option value="starts_from">{tr('Starting from')}</option><option value="range">{tr('Price range')}</option><option value="on_request">{tr('Price on request')}</option></select></Field>
+          {priced && <Field label={d.disclosure === 'starts_from' ? tr('Starting price (₹)') : tr('Price (₹)')} required error={tried ? found.list_price : undefined}><MoneyInput value={d.list_price} onChange={(v) => set({ list_price: v })} placeholder={tr('Price in ₹')} /></Field>}
+          {d.disclosure === 'range' && <div className="grid grid-cols-2 gap-3">
+            <Field label={tr('From (₹)')} required error={tried ? found.range_min : undefined}><MoneyInput value={d.range_min} onChange={(v) => set({ range_min: v })} placeholder="₹" /></Field>
+            <Field label={tr('To (₹)')} required error={tried ? found.range_max : undefined}><MoneyInput value={d.range_max} onChange={(v) => set({ range_max: v })} placeholder="₹" /></Field></div>}
+          {d.disclosure === 'on_request' && <p className="self-end pb-3 text-xs text-muted">{tr('The assistant will not quote a price; it collects what the customer needs and tells you.')}</p>}
           <Field label={tr('Availability')}><select className="select" value={d.availability} onChange={(e) => set({ availability: e.target.value })}><option value="in_stock">{tr('In stock')}</option><option value="limited">{tr('Limited')}</option><option value="made_to_order">{tr('Made to order')}</option><option value="out_of_stock">{tr('Out of stock')}</option></select></Field>
         </div>
-        <div className="mt-3 flex items-center gap-3 rounded-xl bg-surface p-3">
+        {priced && <div className="mt-3 flex items-center gap-3 rounded-xl bg-surface p-3">
           <Switch checked={d.negotiable} onChange={(v) => set({ negotiable: v })} label={tr('Customers may bargain')} />
-          <div className="flex-1 text-sm"><b>{tr('Customers may bargain')}</b><div className="text-xs text-muted">{tr('The assistant comes down in small steps, never below your lowest price.')}</div></div>
-        </div>
-        {d.negotiable && (
+          <div className="flex-1 text-sm"><b>{tr('Customers may bargain')}</b><div className="text-xs text-muted">{tr('Optional. Off means the price is the price. On: the assistant comes down in small steps, never below your lowest price.')}</div></div>
+        </div>}
+        {priced && d.negotiable && (
           <Field className="mt-3" label={tr('Lowest price you’ll accept (₹)')} hint={tr('Private')} required error={tried ? found.floor_price : undefined}><MoneyInput value={d.floor_price} onChange={(v) => set({ floor_price: v })} placeholder={tr('Lowest price in ₹')} />
             <p className="mt-1.5 text-xs text-muted">{tr('Your lowest price is stored separately and is never shown again, not even to you. The assistant can’t see it either; only the pricing engine can, and it never goes below it.')}</p></Field>)}
-        <button type="button" className="btn btn-outline mt-4" disabled={add.isPending} onClick={press}>{add.isPending ? <Spinner /> : <Plus className="h-4 w-4" />} {tr('Add product')}</button>
+        <button type="button" className="btn btn-outline mt-4" disabled={add.isPending} onClick={press}>{add.isPending ? <Spinner /> : <Plus className="h-4 w-4" />} {tr('Add')}</button>
       </div>
       <Nav back={onBack} next={onDone} nextDisabled={items.length === 0} />
       {items.length === 0 && <p className="mt-2 text-right text-xs text-muted">{tr('Add at least one product or service to continue.')}</p>}
@@ -258,8 +283,7 @@ function WhatsAppStep({ onDone, onBack }: { onDone: () => void; onBack: () => vo
   const skip = useMutation({ mutationFn: () => ok(api.POST('/api/v1/onboarding/steps', { body: { step: 'whatsapp', action: 'skip' } })), onSuccess: () => { qc.invalidateQueries({ queryKey: ['onboarding'] }); onDone() } })
   return (
     <div>
-      <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('Connect your WhatsApp number')}</h2>
-      <p className="mt-1.5 text-[15px] text-muted">{tr('Your own WhatsApp Business app keeps working next to the assistant. You stay in control.')}</p>
+      <StepHead k="whatsapp" title={tr('Connect your WhatsApp number')} sub={tr('Your own WhatsApp Business app keeps working next to the assistant. You can skip this and connect later.')} />
       {numbers.length > 0 && (
         <ul className="mt-5 space-y-2">{numbers.map((n) => <li key={n.id} className="flex items-center gap-3 rounded-2xl border border-brand/40 bg-brand-soft/50 p-4"><CheckCircle2 className="h-5 w-5 text-brand" /><div className="flex-1"><b className="tnum">{n.display_phone}</b><div className="text-xs text-muted">{n.channel === 'simulator' ? tr('Test number') : tr('WhatsApp Business')} · {n.status}</div></div></li>)}</ul>)}
       <div className="mt-5 grid gap-3 sm:grid-cols-2">
@@ -280,48 +304,7 @@ function WhatsAppStep({ onDone, onBack }: { onDone: () => void; onBack: () => vo
   )
 }
 
-/* ------------------------------------------------------------------ 5. the assistant's preferences */
-function AssistantStep({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
-  const toast = useToast(); const qc = useQueryClient()
-  const biz = useQuery({ queryKey: ['business'], queryFn: () => ok(api.GET('/api/v1/business')) })
-  const s = (biz.data?.sales_settings ?? {}) as Record<string, any>
-  const [lang, setLang] = useState<'en' | 'hi' | 'hinglish'>('hinglish'); const [pro, setPro] = useState<'low' | 'medium' | 'high'>('medium')
-  const [offers, setOffers] = useState(true); const [honorific, setHonorific] = useState('ji'); const [seeded, setSeeded] = useState(false)
-  const [disc, setDisc] = useState<'no' | 'little'>('no')
-  useEffect(() => { if (biz.data && !seeded) { setLang(s.language_default ?? 'hinglish'); setPro(s.proactiveness ?? 'medium'); setOffers(s.may_mention_offers ?? true); setHonorific(s.honorific ?? 'ji'); setDisc(s.discount_default ?? 'no'); setSeeded(true) } }, [biz.data])   // eslint-disable-line react-hooks/exhaustive-deps
-  const save = useMutation({
-    mutationFn: async () => {
-      await ok(api.PATCH('/api/v1/business', { body: { sales_settings: { language_default: lang, proactiveness: pro, may_mention_offers: offers, honorific: honorific.trim() || null, discount_default: disc } } }))
-      await ok(api.POST('/api/v1/onboarding/steps', { body: { step: 'assistant', action: 'done' } }))
-      await qc.invalidateQueries({ queryKey: ['onboarding'] }); await qc.invalidateQueries({ queryKey: ['business'] })
-    },
-    onSuccess: onDone, onError: (e) => toast((e as Error).message, 'error'),
-  })
-  return (
-    <div>
-      <h2 className="font-display text-[26px] font-extrabold leading-tight">{tr('How should your assistant behave?')}</h2>
-      <p className="mt-1.5 text-[15px] text-muted">{tr('Sensible defaults are already set. Everything here can be changed later in Settings.')}</p>
-      <div className="mt-6 space-y-5">
-        <Field label={tr('Default language')} hint={tr('The assistant still follows the customer’s own language.')}>
-          <Segmented value={lang} onChange={setLang} options={[{ value: 'hinglish', label: 'Hinglish' }, { value: 'hi', label: 'हिन्दी' }, { value: 'en', label: 'English' }]} />
-        </Field>
-        <Field label={tr('Can you usually give a discount?')} hint={tr('New products start with this answer. You can change it for any product.')}>
-          <Segmented value={disc} onChange={setDisc} options={[{ value: 'no', label: tr('No') }, { value: 'little', label: tr('Yes, a little') }]} />
-        </Field>
-        <Field label={tr('How proactive should it be?')}>
-          <Segmented value={pro} onChange={setPro} options={[{ value: 'low', label: tr('Answer only') }, { value: 'medium', label: tr('Balanced') }, { value: 'high', label: tr('Go for the sale') }]} />
-        </Field>
-        <Field label={tr('How should the assistant address customers?')} hint={tr('Added after their name, e.g. “ji”')}><input className="input max-w-[200px]" value={honorific} onChange={(e) => setHonorific(e.target.value)} maxLength={12} /></Field>
-        <div className="flex items-center gap-3 rounded-xl border border-line/70 bg-surface p-3.5">
-          <Switch checked={offers} onChange={setOffers} label={tr('Mention offers')} /><div className="flex-1 text-sm"><b>{tr('Mention offers')}</b><div className="text-xs text-muted">{tr('Let the assistant bring up your active offers.')}</div></div>
-        </div>
-      </div>
-      <Nav back={onBack} next={() => save.mutate()} busy={save.isPending} />
-    </div>
-  )
-}
-
-/* ------------------------------------------------------------------ 6. go live */
+/* ------------------------------------------------------------------ 5. go live */
 function LiveStep({ data, onBack, goto }: { data: Onb; onBack: () => void; goto: (k: StepKey) => void }) {
   const toast = useToast(); const qc = useQueryClient(); const nav = useNavigate()
   const live = useMutation({
@@ -333,9 +316,7 @@ function LiveStep({ data, onBack, goto }: { data: Onb; onBack: () => void; goto:
   const noNumber = !data.steps.find((s) => s.key === 'whatsapp')?.done
   return (
     <div>
-      <div className="grid h-14 w-14 place-items-center rounded-2xl bg-brand-soft text-brand-ink"><PartyPopper className="h-7 w-7" /></div>
-      <h2 className="mt-4 font-display text-[26px] font-extrabold leading-tight">{tr('Ready when you are')}</h2>
-      <p className="mt-1.5 text-[15px] text-muted">{tr('Your 14-day free trial starts now. No card needed, and you can pause the assistant any time.')}</p>
+      <StepHead k="live" title={tr('Ready when you are')} sub={tr('Your 14-day free trial starts now. No card needed, and you can pause the assistant any time. How the assistant talks, sells and bargains is in Settings → Assistant.')} />
       <ul className="mt-6 divide-y divide-line/60 rounded-2xl border border-line/70 bg-surface">
         {rows.map((s) => (
           <li key={s.key} className="flex items-center gap-3 px-4 py-3">
@@ -390,7 +371,7 @@ export default function Onboarding() {
                   <button type="button" disabled={locked} onClick={() => go(k)} aria-current={here ? 'step' : undefined}
                     className={cx('flex w-full items-center gap-3 whitespace-nowrap rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition', here ? 'bg-brand-soft text-brand-ink' : 'text-muted hover:bg-surface2', locked && 'opacity-50')}>
                     <span className={cx('grid h-6 w-6 shrink-0 place-items-center rounded-full text-[11px] font-bold', done ? 'bg-brand text-white' : here ? 'bg-brand-ink text-white' : 'bg-surface2')}>{done ? <Check className="h-3.5 w-3.5" /> : i + 1}</span>
-                    {tr(SHORT[k])}{st?.skipped && !done && <X className="h-3 w-3 opacity-50" />}
+                    <span className="flex-1">{tr(SHORT[k])}</span>{!NEEDED[k] && !done && <span className="text-[10px] font-medium uppercase opacity-60">{tr('Optional')}</span>}{st?.skipped && !done && <X className="h-3 w-3 opacity-50" />}
                   </button>
                 </li>)
             })}
@@ -403,7 +384,6 @@ export default function Onboarding() {
           {data && active === 'details' && <DetailsStep onDone={next} onBack={back} />}
           {data && active === 'products' && <ProductsStep onDone={next} onBack={() => go('details')} />}
           {data && active === 'whatsapp' && <WhatsAppStep onDone={next} onBack={back} />}
-          {data && active === 'assistant' && <AssistantStep onDone={next} onBack={back} />}
           {data && active === 'live' && <LiveStep data={data} onBack={back} goto={go} />}
         </main>
       </div>

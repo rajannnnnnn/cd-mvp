@@ -14,6 +14,7 @@ import { DockPanel, SelectToggle, Tick, useView, ViewToggle } from './shared'
 import { categoriesOf } from './category'
 import { CardGridSkeleton } from '@/ui/skeletons'
 import { clearDraftGroup, useDraft } from '@/lib/drafts'
+import { Pictures } from '@/features/catalog/Pictures'
 
 type Product = Schemas['ProductOut']
 type Variant = Schemas['VariantOut']
@@ -292,6 +293,8 @@ function ProductPanel({ product, categories, onClose }: { product: Product | 'ne
         <Field label={tr('Product name')} required error={tried ? nameErr : undefined}><input maxLength={120} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Product name')} autoFocus={isNew} /></Field>
         <Field label={tr('Category')} hint={tr('Type a new one or pick yours')}><CategoryField value={category} onChange={setCategory} options={categories} placeholder={tr('Category')} /></Field>
         <Field label={tr('Description')} hint={tr('What the assistant can say about it')}><textarea maxLength={1000} className="textarea min-h-[84px]" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr('Description')} /></Field>
+        <div><h3 className="font-display text-base font-bold">{tr('Pictures')}</h3>
+          <div className="mt-2">{isNew ? <p className="text-sm text-muted">{tr('Save the product first, then add up to 2 pictures.')}</p> : <Pictures productId={(product as Product).id} />}</div></div>
 
         <label className="flex items-center justify-between gap-4 rounded-xl border border-line px-3.5 py-3 text-sm font-semibold"><span>{tr('For sale')}<span className="block text-[13px] font-normal text-muted">{tr('When hidden, the assistant will not offer it')}</span></span><Switch checked={active} onChange={setActiveFlag} label={tr('For sale')} /></label>
 

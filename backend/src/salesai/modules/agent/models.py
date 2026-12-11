@@ -71,6 +71,7 @@ class PlannerOutput(_M):
     sincere_identity_question: bool = False
     wants_human: bool = False
     complaint: bool = False
+    show_picture: bool = False         # a product picture would genuinely help right now (ADR 0064)
     selling_stopped: bool = False
     reaction_emoji: str | None = None
     handoff_reason: Literal["unknown_answer", "on_request_price", "below_floor", "customer_asked_human",

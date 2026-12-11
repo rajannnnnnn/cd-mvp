@@ -90,7 +90,7 @@ function Test-Deployment([string]$part, [string[]]$base) {
   if ($part -eq 'db') { docker @base run --rm migrate doctor migrate --deploy }
   else {
     $w = Wait-Part $base
-    if (-not $w.ok) { throw "DEPLOYMENT NOT DONE: [$part] $($w.why). See: scripts\stack.ps1 $part -Action logs" }
+    if (-not $w.ok) { docker @base stop 2>&1 | Out-Null; throw "DEPLOYMENT NOT DONE: [$part] $($w.why). It was stopped, so it does not run half-working. See: scripts\stack.ps1 $part -Action logs" }
     # (service, role) pairs: the web part is checked twice, the API for the database and the timers for the alert destination
     $pairs = @{ web = @(@('api', 'api'), @('scheduler', 'scheduler')); gateway = @(,@('send', 'worker')); agent = @(,@('agent', 'worker')); admin = @(,@('api', 'admin')) }[$part]
     foreach ($pair in $pairs) {
@@ -98,7 +98,11 @@ function Test-Deployment([string]$part, [string[]]$base) {
       if ($LASTEXITCODE -ne 0) { break }
     }
   }
-  if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [$part] a check failed (above). Fix what it says and run this again; nothing is deployed until every check is OK." }
+  if ($LASTEXITCODE -ne 0) {
+    # a part that failed its real-call check is stopped: a model that cannot be reached would otherwise hand every customer over, and a half-working part is worse than a stopped one (messages wait and are answered once it is fixed)
+    if ($part -ne 'db') { docker @base stop 2>&1 | Out-Null }
+    throw "DEPLOYMENT NOT DONE: [$part] a check failed (above). The part was stopped. Fix what it says and run this again; nothing is deployed until every check is OK."
+  }
   Write-Host "[$part] verified." -ForegroundColor Green
 }
 

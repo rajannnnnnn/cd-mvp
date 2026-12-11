@@ -75,7 +75,7 @@ async def test_negotiation_never_below_floor_and_hands_off_when_customer_insists
     [h] = await world.q(shop, "SELECT reason, status FROM handoffs")
     assert h["reason"] == "below_floor" and h["status"] == "open"
     conv = await world.conv(shop, phone)
-    assert conv["ai_paused_until"] is not None and conv["ai_paused_reason"] == "handoff"
+    assert conv["ai_paused_until"] is None                  # the owner is pinged, the AI is not paused (ADR 0061)
     assert conv["lead_stage"] == "negotiating"
 
 
@@ -290,7 +290,7 @@ async def test_invented_price_is_caught_regenerated_then_clean(world):
     assert len(t["decision"]["checks"]["attempts"]) == 2 and not t["decision"]["checks"]["attempts"][0]["ok"]
 
 
-async def test_persistently_bad_writer_falls_back_to_holding_message_and_handoff(world):
+async def test_persistently_bad_writer_sends_nothing_unchecked_and_pings_the_owner(world):
     shop, _ = await shop_with_catalog(world)
     old = install_llm(world, Recorder(LocalRulesProvider(), HallucinatingWriter(always=True).script))
     try:
@@ -298,10 +298,11 @@ async def test_persistently_bad_writer_falls_back_to_holding_message_and_handoff
         texts = await settle(world, shop, "+919700000023")
     finally:
         world.rt.agent.llm = old
-    joined = " ".join(texts)
-    assert texts and "499" not in joined and "₹" not in joined and "owner" in joined.lower()
+    assert not texts or ("499" not in " ".join(texts) and "₹" not in " ".join(texts))             # nothing that failed the checks is ever sent, and no fixed message is added
     [h] = await world.q(shop, "SELECT reason FROM handoffs")
-    assert h["reason"] == "system_failure"
+    assert h["reason"] == "other"                                                                  # the owner is pinged
+    [cv] = await world.q(shop, "SELECT ai_paused_until FROM conversations")
+    assert cv["ai_paused_until"] is None                                                           # and the AI is not paused: it answers the next message
 
 
 class DownProvider:
@@ -311,7 +312,7 @@ class DownProvider:
         raise LLMError("provider is down")
 
 
-async def test_provider_outage_sends_holding_message_and_hands_off(world):
+async def test_provider_outage_sends_no_fixed_message_hands_nothing_over_and_keeps_the_message_for_a_retry(world):
     shop, _ = await shop_with_catalog(world)
     old = install_llm(world, DownProvider())
     try:
@@ -319,9 +320,24 @@ async def test_provider_outage_sends_holding_message_and_hands_off(world):
         texts = await settle(world, shop, "+919700000024")
     finally:
         world.rt.agent.llm = old
-    assert texts and "owner" in " ".join(texts).lower()
-    [h] = await world.q(shop, "SELECT reason FROM handoffs")
-    assert h["reason"] == "system_failure"                                  # INV-12: never silent
+    assert texts == []                                                                             # no "please hold on": the AI does not pretend, the owner is not pulled in
+    assert [h["reason"] for h in await world.q(shop, "SELECT reason FROM handoffs")] in ([], ["system_failure"])        # at most a ping once the retries ran out; never a pause
+    assert (await world.q(shop, "SELECT ai_paused_until FROM conversations"))[0]["ai_paused_until"] is None
+    assert [h["reason"] for h in await world.q(shop, "SELECT reason FROM handoffs")] == ["system_failure"]       # once the retries ran out the owner is pinged (not a pause): a customer message must not vanish quietly
+
+
+async def test_a_handoff_pings_the_owner_and_the_ai_keeps_talking(world):
+    shop, _ = await shop_with_catalog(world)
+    phone = "+919800040001"
+    await world.customer_says(shop, phone, "I want to talk to the owner")
+    await settle(world, shop, phone)
+    assert await world.q(shop, "SELECT 1 FROM handoffs WHERE reason='customer_asked_human' AND status='open'")       # the owner is pinged
+    assert (await world.q(shop, "SELECT ai_paused_until FROM conversations"))[0]["ai_paused_until"] is None          # the AI is not paused
+    before = (await world.q(shop, "SELECT count(*) AS n FROM turns"))[0]["n"]
+    await world.customer_says(shop, phone, "silk saree price?")
+    await world.drain_for(3.0)
+    assert (await world.q(shop, "SELECT count(*) AS n FROM turns"))[0]["n"] > before                               # a new turn ran: the AI was not blocked
+    assert (await world.q(shop, "SELECT ai_paused_until FROM conversations"))[0]["ai_paused_until"] is None
 
 
 # ------------------------------------------------------------------ INV-1 end to end

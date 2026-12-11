@@ -110,7 +110,7 @@ export default function BillingPage() {
       const w = window.open('', '_blank'); if (w) { w.document.open(); w.document.write(r.data as string); w.document.close() }
     } catch (e) { toast((e as Error).message, 'error') }
   }
-  if (role !== 'owner') return <div className="mx-auto max-w-xl px-4 py-16"><div className="card"><EmptyState icon={<CreditCard className="h-6 w-6" />} title={tr('Billing is for the owner')} body={tr('Ask the shop owner to open Billing.')} /></div></div>
+  if (role !== 'owner') return <div className="mx-auto max-w-xl px-4 py-16"><div className="card"><EmptyState icon={<CreditCard className="h-6 w-6" />} title={tr('Billing is for account owners')} body={tr('Ask an account owner to open Billing.')} /></div></div>
   const d = b.data
   const plans = catalogue.plans as Plan[]
   const choose = () => document.getElementById('plans')?.scrollIntoView({ behavior: 'smooth' })

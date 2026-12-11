@@ -30,7 +30,7 @@ def test_the_window_is_the_newest_messages_that_fit_and_never_fewer_than_four():
 
 
 def test_the_default_is_a_token_budget_and_the_message_count_setting_is_gone():
-    assert CONVERSATION_SETTINGS["history_tokens"] >= 4000 and "history_messages" not in CONVERSATION_SETTINGS
+    assert CONVERSATION_SETTINGS["history_tokens"] == 1500 and "history_messages" not in CONVERSATION_SETTINGS   # the founder's small window (ADR 0062)
 
 
 async def _add_history(world, shop, cid, rows):

@@ -13,7 +13,7 @@ from typing import Any
 @dataclass(frozen=True)
 class PlannedAction:
     delay_ms: int
-    action: str                 # mark_read | typing | send_text | send_reaction
+    action: str                 # mark_read | typing | send_text | send_reaction (a part may carry a picture: one message, ADR 0064)
     text: str | None = None
     emoji: str | None = None
     part_index: int | None = None

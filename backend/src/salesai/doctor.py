@@ -61,6 +61,86 @@ async def _migrations(s: Settings) -> Check:
     return Check("migrations", "ok", f"{len(want)} applied")
 
 
+async def _tables(s: Settings) -> Check:
+    """Every table and view each of this part's logins may read, read for real: once as the login, and once inside a shop's scope
+    (app.business_id set, so every row-level policy runs). A table that is broken, a policy that errors or a grant that went missing
+    fails the deployment here instead of in a customer's chat."""
+    logins = [("app_user", s.database_url), ("app_system", s.system_database_url), ("app_pricing", s.pricing_database_url), ("app_console", s.console_database_url)]
+    read, problems = 0, []
+    for name, url in logins:
+        if not url:
+            continue
+        try:
+            async with await _connect(url) as c:
+                rels = [r[0] for r in await (await c.execute(
+                    """SELECT quote_ident(c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'p', 'm') AND has_table_privilege(current_user, c.oid, 'SELECT')
+                       ORDER BY 1""")).fetchall()]
+                for rel in rels:
+                    try:
+                        async with c.transaction():
+                            await c.execute("SELECT set_config('app.business_id', '00000000-0000-0000-0000-000000000000', true)")
+                            await c.execute(f"SELECT * FROM {rel} LIMIT 1")     # noqa: S608 (names come from the catalog, quoted)
+                        await c.execute(f"SELECT * FROM {rel} LIMIT 1")         # noqa: S608
+                        read += 1
+                    except Exception as e:  # noqa: BLE001
+                        problems.append(f"{name} cannot read {rel}: {type(e).__name__}: {str(e).splitlines()[0][:90]}")
+                if not rels:
+                    problems.append(f"{name} can read no table at all")
+        except Exception as e:  # noqa: BLE001
+            problems.append(f"{name} cannot log in: {type(e).__name__}")
+    if problems:
+        return Check("tables", "fail", "; ".join(problems[:4]) + (f" (+{len(problems) - 4} more)" if len(problems) > 4 else ""),
+                     "Re-run the migrations (deploy/db) so every table and grant is in place; if a table is named, its migration or grant is broken.")
+    return Check("tables", "ok", f"{read} table reads across this part's logins, each also inside a shop's scope")
+
+
+async def _media(s: Settings) -> Check:
+    """Pictures (ADR 0064): with S3, a real write, read back and delete in the bucket. Kept in the database, fine for local work only:
+    WhatsApp cannot fetch a picture from a server it cannot reach."""
+    from salesai.media import MediaStore
+    store = MediaStore(s)
+    if store.backend != "s3":
+        return Check("pictures", "skip" if s.env == "dev" else "fail", "pictures are kept in the database (MEDIA_STORAGE=db): fine for local testing only",
+                     "Set MEDIA_STORAGE=s3 with S3_BUCKET, S3_REGION and the keys, so WhatsApp can fetch the pictures.")
+    problem = await store.check_reachable()
+    if problem:
+        return Check("pictures", "fail", f"the S3 bucket {s.s3_bucket} could not be written and read: {problem}",
+                     "Check S3_BUCKET, S3_REGION and the access keys (they need s3:PutObject, s3:GetObject and s3:DeleteObject on the bucket).")
+    return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written, read back and cleaned up")
+
+
+def _probe_png() -> bytes:
+    """A small grey square, made here so the check needs no file."""
+    import struct
+    import zlib
+    w = h = 32
+    raw = b"".join(b"\x00" + b"\x80\x80\x80" * w for _ in range(h))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+
+async def _vision(s: Settings) -> Check:
+    """Picture reading (ADR 0065) is optional and never blocks a deployment: this check only reports. Without a key it is off; with
+    one, a real picture is read so a wrong key or a model without image input shows up here, not in the logs."""
+    from salesai.vision import VisionError, make_describer
+    d = make_describer(s)
+    if not d.enabled:
+        return Check("picture reading", "skip", "off (no VISION_API_KEY): pictures are described by the business's own words only",
+                     "Optional. Set VISION_API_KEY (and VISION_MODEL) on the agent part to let the AI read what each picture shows.")
+    try:
+        got = await d.describe(_probe_png(), "image/png", kind="business", product=None, note="a plain grey square")
+    except VisionError as e:
+        return Check("picture reading", "skip", f"the vision model could not read a test picture ({e}); pictures still go out, described by the business",
+                     "Check VISION_API_KEY, VISION_BASE_URL and that VISION_MODEL accepts images.")
+    finally:
+        if hasattr(d, "aclose"):
+            await d.aclose()
+    return Check("picture reading", "ok", f"{got.model} read a test picture in {got.latency_ms} ms")
+
+
 async def _separation(s: Settings) -> Check:
     problems = await check_separation(s)
     if problems:
@@ -136,7 +216,7 @@ async def _model_probe(s: Settings) -> Check:
         return Check("model", "fail", f"the model settings are not usable: {e}", "Fix LLM_PROVIDER / LLM_MODEL_* / LLM_PRICES (a model needs a price: [input, output, cached, cache-write] USD per 1M tokens).")
     now = "2026-12-03T10:30:00+05:30"
     cand = _probe_candidates()
-    history = [{"sender": "customer", "kind": "text", "body": "Hi"}, {"sender": "ai", "kind": "text", "body": "Hello! Welcome to Probe Sarees. How can I help you today?"}]
+    history = [{"who": "customer", "sender": "customer", "kind": "text", "body": "Hi"}, {"who": "assistant (you, the AI)", "sender": "ai", "kind": "text", "body": "Hello! Welcome to Probe Sarees. How can I help you today?"}]
     business = {"name": "Probe Sarees", "profile": {"about": "A small saree shop.", "hours": "10am to 8pm, every day", "delivery": "Free delivery within the city"}, "sales": {}}
     cases = [  # (customer words, language label, script label): English, and an Indian script so that a re-encoding host or proxy shows up
         ("Do you have a green cotton saree? What is the price?", "en", "latin"),
@@ -267,13 +347,16 @@ async def verify(s: Settings) -> list[Check]:
     role, queues = s.role, s.queues
     agent = role == "all" or (role == "worker" and "conversation.turns" in queues)
     gateway = role in ("ingress", "all") or (role == "worker" and "outbound.actions" in queues)
-    out = [await _database(s), await _migrations(s)]
+    out = [await _database(s), await _migrations(s), await _tables(s)]
     if role in ("api", "admin", "all"):
         out.append(await _separation(s))
+    if role in ("api", "all") or gateway:
+        out.append(await _media(s))
     if role in ("scheduler", "all"):
         out.append(await _alerts(s))
     if agent:
         out.append(await _model_probe(s))
+        out.append(await _vision(s))                # reports only: picture reading never blocks (ADR 0065)
     if gateway:
         out.append(await _meta_reach(s))
         if s.platform_wa_access_token:

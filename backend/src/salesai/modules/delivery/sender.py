@@ -26,8 +26,8 @@ class TransientSendError(Exception):
 
 
 class OutboundSender:
-    def __init__(self, db: Database, channels: ChannelRegistry, *, rate_per_s: float = 5.0, burst: float = 5.0):
-        self.db, self.channels = db, channels
+    def __init__(self, db: Database, channels: ChannelRegistry, media: Any = None, *, rate_per_s: float = 5.0, burst: float = 5.0):
+        self.db, self.channels, self.media = db, channels, media          # media: the picture store (ADR 0064), for send_image
         self.rate_per_s, self.burst = rate_per_s, burst
 
     async def execute(self, job: Job) -> None:
@@ -84,6 +84,14 @@ class OutboundSender:
                 return
             if action == "send_reaction":
                 res = await channel.send_reaction(ref, cust["wa_id"], p["inbound_wa_id"], p["emoji"])
+            elif msg is not None and msg["kind"] == "image":            # a reply part carrying a picture: ONE message, the text is its caption (ADR 0064)
+                async with self.db.tenant(bid) as c:
+                    pic = await (await c.execute("SELECT id, storage, object_key FROM media_images WHERE id=%s",
+                                                 ((msg["payload"] or {}).get("media_id"),))).fetchone()
+                if pic is None or self.media is None:                    # the picture was removed after the reply was planned: the words still go
+                    res = await channel.send_text(ref, cust["wa_id"], msg["body"])
+                else:
+                    res = await channel.send_image(ref, cust["wa_id"], await self.media.link(pic), msg["body"] or None)
             else:
                 res = await channel.send_text(ref, cust["wa_id"], msg["body"])
             await self._record(bid, cid, msg, res, num["id"], last=bool(p.get("last_part")) or action == "send_reaction", version=p["version"] if not human else conv["version"])

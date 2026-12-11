@@ -32,7 +32,8 @@ if (-not $NoPull) {
 
 # First time on this computer (no settings files, or no database container): the whole first-time setup, which keeps any key already saved and asks for one only if there is none.
 $names = @(docker ps -a --format '{{.Names}}')
-if (-not (Test-Path 'deploy\agent\.env') -or ($names -notcontains 'chatdeal-pg')) {
+$ownDb = (Test-Path 'deploy\db\.env') -and (Select-String -Path 'deploy\db\.env' -Pattern '^CHATDEAL_DB_MODE=external' -Quiet)
+if (-not (Test-Path 'deploy\agent\.env') -or (-not $ownDb -and ($names -notcontains 'chatdeal-pg'))) {
   Write-Host '== First time here: full setup' -ForegroundColor Cyan
   $args2 = @(); if ($LlmKey) { $args2 += @('-LlmKey', $LlmKey) }
   if (Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue) { $args2 += @('-PgPort', '5440'); Write-Host 'Port 5432 is used by another program: the database will use 5440.' -ForegroundColor Yellow }
@@ -89,6 +90,11 @@ function Needs-Build([string]$part) {
 }
 
 $notDone = @(); $done = @()
+if (Test-Path 'tools\meta-sim\.env') {
+  Write-Host "`n== Phones simulator" -ForegroundColor Cyan
+  Push-Location 'tools\meta-sim'
+  try { if ($null -eq $changed -or (Changed-In @('tools/meta-sim/'))) { docker compose --env-file .env up -d --build } else { docker compose --env-file .env up -d } } finally { Pop-Location }
+
 foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') {
   if ($p -eq 'admin' -and -not (Founder-Ready)) { Write-Host "`n== admin: skipped (the founder's four settings are not filled in: FOUNDER_PHONE, FOUNDER_EMAIL, FOUNDER_TOTP_SECRET, ADMIN_EMAIL_FROM)" -ForegroundColor Yellow; continue }
   Write-Host "`n== $p" -ForegroundColor Cyan
@@ -105,10 +111,19 @@ foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') {
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
 }
 
+}
+
+# Do messages reach the product? The simulator's own "verify webhook" is the real thing Meta does when a callback address is saved: the simulator calls the gateway, signs it, and the gateway must answer.
 if (Test-Path 'tools\meta-sim\.env') {
-  Write-Host "`n== Phones simulator" -ForegroundColor Cyan
-  Push-Location 'tools\meta-sim'
-  try { if ($null -eq $changed -or (Changed-In @('tools/meta-sim/'))) { docker compose --env-file .env up -d --build } else { docker compose --env-file .env up -d } } finally { Pop-Location }
+  $simPort = 9100; foreach ($l in Get-Content 'tools\meta-sim\.env') { if ($l -match '^SIM_PORT=(\d+)') { $simPort = [int]$Matches[1] } }
+  Write-Host "`n== Messages from the phones to the product" -ForegroundColor Cyan
+  $ok = $false; $why = ''
+  for ($i = 0; $i -lt 5 -and -not $ok; $i++) {
+    try { $r = Invoke-RestMethod -Method Post -Uri "http://localhost:$simPort/sim/api/webhook/verify" -TimeoutSec 20; if ($r.ok) { $ok = $true } else { $why = "the product answered '$($r.got)' (status $($r.status)), the secret or token differs from the simulator's" ; if ($r.error) { $why = $r.error } } } catch { $why = $_.Exception.Message }
+    if (-not $ok) { Start-Sleep 4 }
+  }
+  if ($ok) { Write-Host '[OK  ] a message sent from a phone reaches the product (the callback address answers and the secrets match)' -ForegroundColor Green }
+  else { Write-Host "[FAIL] messages from the phones do NOT reach the product: $why. Check that the gateway is running and that RECEIVE_PORT in deploy\gateway\.env is the address in tools\meta-sim\.env (SIM_WEBHOOK_URL)." -ForegroundColor Red; $notDone += 'message path' }
 }
 
 Write-Host "`n== Where things are:" -ForegroundColor Cyan

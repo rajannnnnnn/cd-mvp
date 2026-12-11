@@ -1,0 +1,122 @@
+"""Pictures (ADR 0064): product pictures (up to 2 each), the business's own pictures (up to 3, one of them the welcome picture).
+
+Where the bytes live is a seam:
+- `s3`: an S3 bucket (or any S3-compatible store). WhatsApp fetches a picture from a short-lived presigned link.
+- `db`: the bytes stay in the database (media_images.data). For local development and the simulator only: the link points at this
+  API's /api/v1/media/{id} with an HMAC signature, which a real WhatsApp server cannot reach when the API is on localhost.
+
+Only JPEG and PNG up to 5 MB are accepted: those are what WhatsApp sends as an image message. The real file type is read from the
+bytes, never trusted from the upload's name or header."""
+from __future__ import annotations
+
+import asyncio
+import base64
+import hashlib
+import hmac
+import time
+import uuid
+from typing import Any
+
+MAX_BYTES = 5 * 1024 * 1024
+PRODUCT_PICTURES = 2
+BUSINESS_PICTURES = 3
+LINK_SECONDS = 6 * 3600              # long enough for WhatsApp to fetch it after a delayed send
+
+
+class MediaError(ValueError):
+    pass
+
+
+def sniff(data: bytes) -> str:
+    """The real type from the first bytes. Anything that is not a JPEG or PNG is refused."""
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    raise MediaError("Only JPEG or PNG pictures can be sent on WhatsApp. Please choose a photo in one of those formats.")
+
+
+def check(data: bytes) -> str:
+    if not data:
+        raise MediaError("The picture is empty.")
+    if len(data) > MAX_BYTES:
+        raise MediaError("The picture is larger than 5 MB. Please choose a smaller one.")
+    return sniff(data)
+
+
+def _sign_key(settings: Any) -> bytes:
+    return hashlib.sha256(b"media-link:" + str(settings.master_key or "dev-media-key").encode()).digest()
+
+
+def signature(settings: Any, media_id: uuid.UUID, expires: int) -> str:
+    mac = hmac.new(_sign_key(settings), f"{media_id}:{expires}".encode(), hashlib.sha256).digest()
+    return base64.urlsafe_b64encode(mac[:18]).decode().rstrip("=")
+
+
+def valid_signature(settings: Any, media_id: uuid.UUID, expires: int, sig: str) -> bool:
+    return expires >= int(time.time()) and hmac.compare_digest(signature(settings, media_id, expires), sig)
+
+
+class MediaStore:
+    """Puts, links and deletes picture bytes. One instance per process."""
+
+    def __init__(self, settings: Any):
+        self.s = settings
+        self._client: Any = None
+
+    @property
+    def backend(self) -> str:
+        return "s3" if self.s.media_storage == "s3" else "db"
+
+    def _s3(self) -> Any:
+        if self._client is None:
+            import boto3
+            kw: dict[str, Any] = {"region_name": self.s.s3_region or None}
+            if self.s.s3_endpoint_url:
+                kw["endpoint_url"] = self.s.s3_endpoint_url
+            if self.s.s3_access_key_id:
+                kw["aws_access_key_id"], kw["aws_secret_access_key"] = self.s.s3_access_key_id, self.s.s3_secret_access_key
+            self._client = boto3.client("s3", **kw)
+        return self._client
+
+    def key_for(self, business_id: uuid.UUID, media_id: uuid.UUID, content_type: str) -> str:
+        ext = "png" if content_type == "image/png" else "jpg"
+        prefix = (self.s.s3_prefix or "").strip("/")
+        return f"{prefix + '/' if prefix else ''}{business_id}/{media_id}.{ext}"
+
+    async def put(self, key: str, data: bytes, content_type: str) -> None:
+        await asyncio.to_thread(self._s3().put_object, Bucket=self.s.s3_bucket, Key=key, Body=data, ContentType=content_type,
+                                CacheControl="private, max-age=86400")
+
+    async def delete(self, key: str) -> None:
+        await asyncio.to_thread(self._s3().delete_object, Bucket=self.s.s3_bucket, Key=key)
+
+    async def read(self, row: dict[str, Any]) -> bytes:
+        """The picture's bytes, wherever they are kept (for picture understanding, ADR 0065)."""
+        if row["storage"] == "s3":
+            got = await asyncio.to_thread(self._s3().get_object, Bucket=self.s.s3_bucket, Key=row["object_key"])
+            return await asyncio.to_thread(got["Body"].read)  # type: ignore[no-any-return]
+        return bytes(row["data"])
+
+    async def link(self, row: dict[str, Any]) -> str:
+        """A link WhatsApp (or the app) can fetch the picture from, valid for LINK_SECONDS."""
+        if row["storage"] == "s3":
+            return await asyncio.to_thread(self._s3().generate_presigned_url, "get_object",
+                                           Params={"Bucket": self.s.s3_bucket, "Key": row["object_key"]}, ExpiresIn=LINK_SECONDS)
+        expires = int(time.time()) + LINK_SECONDS
+        base = (self.s.media_public_url or self.s.owner_site_url).rstrip("/")
+        return f"{base}/api/v1/media/{row['id']}?e={expires}&s={signature(self.s, row['id'], expires)}"
+
+    async def check_reachable(self) -> str | None:
+        """For the deployment check: None when the bucket can be written and read, else what is wrong."""
+        if self.backend != "s3":
+            return None
+        probe = f"{(self.s.s3_prefix or '').strip('/')}/_deploy_check/{uuid.uuid4()}.txt".lstrip("/")
+        try:
+            await asyncio.to_thread(self._s3().put_object, Bucket=self.s.s3_bucket, Key=probe, Body=b"ok", ContentType="text/plain")
+            got = await asyncio.to_thread(self._s3().get_object, Bucket=self.s.s3_bucket, Key=probe)
+            body = await asyncio.to_thread(got["Body"].read)
+            await asyncio.to_thread(self._s3().delete_object, Bucket=self.s.s3_bucket, Key=probe)
+            return None if body == b"ok" else "read back something different"
+        except Exception as e:  # noqa: BLE001
+            return f"{type(e).__name__}: {str(e)[:160]}"

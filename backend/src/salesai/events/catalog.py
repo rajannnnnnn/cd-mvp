@@ -114,6 +114,10 @@ class NumberStatusChanged(_P):
     status: str
 
 
+class PictureAdded(_P):
+    media_id: uuid.UUID                    # a picture to read (ADR 0065); only the id travels
+
+
 @dataclass(frozen=True)
 class Subscription:
     queue: str
@@ -151,4 +155,5 @@ CATALOG: dict[str, EventSpec] = {s.name: s for s in [
     _e("owner.message_requested", OwnerMessageRequested, ("outbound.actions", "send_owner_message")),   # the agent decides, the gateway sends   # the web asks, the gateway performs            # the web asks, the gateway sends
     _e("platform.account_update", AccountUpdate, ("platform.events", "account_update")),
     _e("number.status_changed", NumberStatusChanged, ("platform.events", "number_status")),
+    _e("picture.added", PictureAdded, ("owner.notifications", "describe_picture")),   # the agent part holds the model keys
 ]}

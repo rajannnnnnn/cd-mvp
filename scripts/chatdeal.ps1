@@ -45,6 +45,24 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Could not download ChatDeal (git clone failed). Check the internet connection, a VPN or proxy, and run the same command again.' }
   }
   Set-Location $root
+  # a second copy of ChatDeal on the same computer shares the same Docker containers and database, and setting it up would break the first one: say so and stop
+  $running = (docker inspect chatdeal-web-api-1 2>$null | Out-String)
+  if ($running.Trim()) {
+    $wd = ''; try { $wd = [string](($running | ConvertFrom-Json)[0].Config.Labels.'com.docker.compose.project.working_dir') } catch {}
+    $mine = (Join-Path $root 'deploy\web').TrimEnd('\').Replace('/', '\')
+    # The same folder can be spelled differently (C: or c:, a short 8.3 name, / or \): drop a marker here and look for it there
+    $same = $true
+    if ($wd -and (Test-Path $wd) -and (Test-Path $mine)) {
+      $probe = ".same-folder-$([guid]::NewGuid().ToString('N'))"
+      try { New-Item -ItemType File -Path (Join-Path $mine $probe) -Force | Out-Null; $same = Test-Path (Join-Path $wd $probe) }
+      finally { Remove-Item (Join-Path $mine $probe) -ErrorAction SilentlyContinue }
+    } elseif ($wd -and -not (Test-Path $wd)) {
+      Say "ChatDeal was last started from a folder that no longer exists ($wd); this folder takes over." 'Yellow'
+    }
+    if (-not $same) {
+      throw "ChatDeal is already running on this computer from another folder:`n  $($wd -replace '\\deploy\\web$', '')`nTwo copies on one computer share the same database and would break each other. Run this command in that folder instead, or stop the other one first (Docker Desktop, Containers, delete the chatdeal group)."
+    }
+  }
   # always on the branch that gets the pushes (a computer set up from another branch is moved over)
   $cur = (git rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
   if ($cur -and $cur -ne $Branch) {

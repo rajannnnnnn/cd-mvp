@@ -37,7 +37,7 @@ PLANS: dict[str, Plan] = {p.code: p for p in [
     Plan("scale", "Scale", "For several counters or branches", 599_900, 5_999_000, 6_000, 3, None, 15,
          ["Up to 3 WhatsApp numbers", "6,000 AI conversations a month", "Unlimited products", "15 team members", "Analytics and downloadable reports", "Onboarding help from our team", "Priority support"]),
     # pilot: shops run by hand for the founder (no charge, no limits). Not offered on the pricing page.
-    Plan("pilot", "Pilot", "Founder-run pilot", 0, 0, None, None, None, None, ["No charge during the pilot"], public=False),
+    Plan("pilot", "Pilot", "Founder-run pilot", 0, 0, None, 3, None, None, ["No charge during the pilot"], public=False),     # numbers capped like Scale: no shop has unlimited numbers
 ]}
 
 

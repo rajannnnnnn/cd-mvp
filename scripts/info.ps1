@@ -87,7 +87,7 @@ if ($prov) {
   $url = Get-EnvValue 'deploy\agent\.env' 'OPENAI_COMPAT_BASE_URL'
   $hostName = if ($url -match '^https?://([^/]+)') { $Matches[1] } else { '' }
   $key = if ($prov -eq 'anthropic') { Get-EnvValue 'deploy\agent\.env' 'ANTHROPIC_API_KEY' } else { Get-EnvValue 'deploy\agent\.env' 'OPENAI_COMPAT_API_KEY' }
-  $keyState = if ($prov -eq 'local') { 'no key needed (built-in stand-in, NOT for real customers)' } elseif ($key) { 'key is set' } else { 'KEY IS MISSING: customers get the safe holding message' }
+  $keyState = if ($prov -eq 'local') { 'no key needed (built-in stand-in, NOT for real customers)' } elseif ($key) { 'key is set' } else { 'KEY IS MISSING: the assistant does not reply until it is set' }
   Write-Host ("  provider {0} {1}  planner {2}  writer {3}  check {4}" -f $prov, $(if ($hostName) { "($hostName)" } else { '' }), (Get-EnvValue 'deploy\agent\.env' 'LLM_MODEL_PLANNER'), (Get-EnvValue 'deploy\agent\.env' 'LLM_MODEL_WRITER'), (Get-EnvValue 'deploy\agent\.env' 'LLM_MODEL_CHECK'))
   Write-Host "  $keyState" -ForegroundColor $(if ($key -or $prov -eq 'local') { 'Gray' } else { 'Red' })
 } else { Write-Host '  not set up yet (deploy\agent\.env has no LLM_PROVIDER)' -ForegroundColor Yellow }

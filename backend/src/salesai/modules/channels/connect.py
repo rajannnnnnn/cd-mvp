@@ -52,6 +52,10 @@ class NumberConnector:
             async with self.db.system_tx() as c:
                 await self._fail(c, rid, 409, None, None)
             return
+        except pgerr.CheckViolation:                                    # the database ceiling on live numbers (migration 0043)
+            async with self.db.system_tx() as c:
+                await self._fail(c, rid, 402, "plan_limit", "This business already has the most WhatsApp numbers allowed. Disconnect one first.")
+            return
         async with self.db.tenant(req["business_id"]) as c:
             if res.quality_rating:
                 await c.execute("UPDATE whatsapp_numbers SET quality_rating=%s WHERE id=%s", (res.quality_rating, nid))

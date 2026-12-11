@@ -72,12 +72,12 @@ verify_part() {
     "$@" run --rm migrate doctor migrate --deploy || { echo "DEPLOYMENT NOT DONE: [$p] a check failed (above). Fix what it says and run this again." >&2; exit 1; }
   else
     local why pair svc role pairs
-    why="$(wait_part "$@")" || { echo "DEPLOYMENT NOT DONE: [$p] $why. See: scripts/stack.sh $p logs" >&2; exit 1; }
+    why="$(wait_part "$@")" || { "$@" stop >/dev/null 2>&1; echo "DEPLOYMENT NOT DONE: [$p] $why. It was stopped. See: scripts/stack.sh $p logs" >&2; exit 1; }
     # service:role pairs: the web part is checked twice, the API for the database and the timers for the alert destination
     case "$p" in web) pairs="api:api scheduler:scheduler" ;; gateway) pairs="send:worker" ;; agent) pairs="agent:worker" ;; admin) pairs="api:admin" ;; esac
     for pair in $pairs; do
       svc="${pair%%:*}"; role="${pair##*:}"
-      "$@" exec -T "$svc" python -m salesai doctor "$role" --deploy || { echo "DEPLOYMENT NOT DONE: [$p] a check failed (above). Fix what it says and run this again; nothing is deployed until every check is OK." >&2; exit 1; }
+      "$@" exec -T "$svc" python -m salesai doctor "$role" --deploy || { "$@" stop >/dev/null 2>&1; echo "DEPLOYMENT NOT DONE: [$p] a check failed (above). The part was stopped. Fix what it says and run this again; nothing is deployed until every check is OK." >&2; exit 1; }
     done
   fi
   echo "[$p] verified."
