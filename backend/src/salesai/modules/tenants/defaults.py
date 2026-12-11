@@ -11,24 +11,23 @@ CONVERSATION_SETTINGS: dict[str, Any] = {
     "min_quiet_incomplete_ms": 3500,     # ... when it looks unfinished
     "default_gap_ms": 4000,              # assumed customer gap until history exists
     "owner_pause_minutes": 120,          # AI pause after the owner replies manually (FR-CV-9)
-    "business_hours_behavior": "reply_normally",   # reply_normally | slower | wait_for_open
+    "business_hours_behavior": "reply_normally",   # always: replies are never slowed or held for opening hours (ADR 0068)
     "nudge_after_minutes": 240,          # one in-window nudge after the customer goes quiet (FR-SL-8)
     "history_tokens": 1500,              # how much of the chat every model call is given, by length (estimated tokens), within the 48-hour hard cap
-    # reply shape (ADR 0026): one message unless the answer is long or the customer writes in short bursts
-    "max_reply_parts": 3,                # ceiling on messages per reply; a safety valve, not a target
-    "split_over_chars": 320,             # a reply longer than this may go as several messages
+    # reply shape (ADR 0069): a longer answer goes as a few short messages, the way people text
+    "max_reply_parts": 3,                # ceiling on messages per reply
+    "split_over_chars": 160,             # a single part longer than this is cut at sentence ends into messages of about this length
     "burst_message_chars": 80,           # several customer messages this short in one turn = writing in bursts
 }
 
 TIMING_PARAMS: dict[str, Any] = {
     # log-normal priors (ms); replaced per business as owner echo data accumulates
-    # No human-like pacing (ADR 0057): the model and the wait for the end of the customer's turn are already the delay. Read ticks and typing do not wait on purpose;
-    # only the messages of ONE reply are spaced, one to two seconds apart.
+    # No deliberate delay anywhere (ADR 0057, ADR 0068): read ticks and typing do not wait, and the messages of ONE reply go out back to back,
+    # a third of a second apart only so WhatsApp shows them in order.
     "read_delay": {"mu": 0.0, "sigma": 0.01, "min_ms": 0, "max_ms": 0},
     "typing_ms_per_char": {"mu": 0.0, "sigma": 0.01, "min_ms": 0, "max_ms": 0},
-    "part_gap": {"mu": 7.31, "sigma": 0.25, "min_ms": 1000, "max_ms": 2000},
+    "part_gap": {"mu": 5.7, "sigma": 0.01, "min_ms": 300, "max_ms": 300},
     "max_total_delay_ms": 8000,          # pacing never costs a sale
-    "slower_multiplier": 2.5,
 }
 
 SALES_SETTINGS: dict[str, Any] = {

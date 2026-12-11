@@ -53,7 +53,6 @@ class ConversationSettingsIn(BaseModel):
     min_quiet_incomplete_ms: int | None = Field(default=None, ge=500, le=20_000)
     default_gap_ms: int | None = Field(default=None, ge=500, le=30_000)
     owner_pause_minutes: int | None = Field(default=None, ge=1, le=1440)
-    business_hours_behavior: Literal["reply_normally", "slower", "wait_for_open"] | None = None
     nudge_after_minutes: int | None = Field(default=None, ge=30, le=1380)
     history_tokens: int | None = Field(default=None, ge=500, le=5_000, description="how much of the chat every model call is given, by length (estimated tokens); never older than 48 hours")
 
@@ -72,14 +71,15 @@ class TimingIn(BaseModel):
     typing_ms_per_char: Dist | None = None
     part_gap: Dist | None = None
     max_total_delay_ms: int | None = Field(default=None, ge=1000, le=60_000)
-    slower_multiplier: float | None = Field(default=None, ge=1, le=6)
 
 
 class ProfileIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     category: str | None = Field(default=None, max_length=60)
     city: str | None = Field(default=None, max_length=80)
+    offering: Literal["products", "services", "both"] | None = Field(default=None, description="Sells things, does work for people, or both")
     about: str | None = Field(default=None, max_length=600)
+    details: str | None = Field(default=None, max_length=8000, description="Everything else customers should know, in the business's own words; given to the assistant as written")
     address: str | None = Field(default=None, max_length=500)
     hours: str | dict[str, Any] | None = None
     delivery: str | None = Field(default=None, max_length=1000)

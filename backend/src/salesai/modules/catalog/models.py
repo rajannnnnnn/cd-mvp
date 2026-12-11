@@ -13,6 +13,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, field_valida
 
 Disclosure = Literal["fixed", "range", "starts_from", "after_qualifying", "on_request"]
 Availability = Literal["in_stock", "limited", "made_to_order", "out_of_stock"]
+ItemKind = Literal["product", "service"]
 _MONEY = re.compile(r"^[0-9]{1,10}(\.[0-9]{1,2})?$")
 
 
@@ -96,6 +97,7 @@ class VariantIn(BaseModel):
     attributes: dict[str, Any] = {}
     availability: Availability = "in_stock"
     stock_qty: int | None = Field(default=None, ge=0)
+    duration_min: int | None = Field(default=None, ge=5, le=10080, description="Services only: how long it takes, in minutes")
     is_default: bool = False
     active: bool = True
     policy: PolicyIn
@@ -107,6 +109,7 @@ class VariantOut(BaseModel):
     attributes: dict[str, Any]
     availability: Availability
     stock_qty: int | None
+    duration_min: int | None = None
     is_default: bool
     active: bool
     policy: PolicyOut | None
@@ -114,6 +117,7 @@ class VariantOut(BaseModel):
 
 class ProductIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    kind: ItemKind = "product"
     name: str = Field(min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=4000)
     category: str | None = Field(default=None, max_length=120)
@@ -128,9 +132,26 @@ class ProductIn(BaseModel):
             v[0].is_default = True
         return v
 
+    @model_validator(mode="after")
+    def _kind_fields(self) -> Self:
+        for v in self.variants:
+            fit_kind(self.kind, v)
+        return self
+
+
+def fit_kind(kind: str, v: "VariantIn") -> None:
+    """A service has no stock or availability; a product has no duration (ADR 0067). Stock sent for a service is an error, not dropped."""
+    if kind == "service":
+        if v.stock_qty is not None:
+            raise ValueError("a service has no stock count")
+        v.availability = "in_stock"
+    elif v.duration_min is not None:
+        raise ValueError("only a service has a duration")
+
 
 class ProductPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    kind: ItemKind | None = None
     name: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
     category: str | None = None
@@ -140,6 +161,7 @@ class ProductPatch(BaseModel):
 
 class ProductOut(BaseModel):
     id: uuid.UUID
+    kind: ItemKind = "product"
     name: str
     description: str | None
     category: str | None

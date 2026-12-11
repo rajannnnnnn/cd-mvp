@@ -71,7 +71,10 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0064](0064-pictures.md) | Pictures: 2 per product, 3 per business, one welcome picture; sent with the reply as one message, chosen before writing, never repeated |
 | [0065](0065-picture-reading.md) | Every picture has the business's description plus an optional, non-blocking AI reading done in the background; welcome picture again after 3 days |
 | [0066](0066-rules-shortcut-off-by-default.md) | The planner's word-list rules shortcut is off by default: the model reads every message in every language |
+| [0067](0067-products-and-services.md) | Every item is a product or a service; the business describes itself in its own words, stored as typed |
+| [0068](0068-no-deliberate-delays.md) | No deliberate delay in replies: parts 300 ms apart for order only, no after-hours slowing |
+| [0069](0069-short-messages.md) | A longer reply goes as 2–3 short messages: the writer splits, and a long single part is cut at sentence ends |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0064**.
+reserved as noted. New ADRs continue from **0070**.

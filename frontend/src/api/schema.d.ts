@@ -2441,9 +2441,17 @@ export interface components {
         };
         /** BusinessCreate */
         BusinessCreate: {
+            /**
+             * Address
+             * @description The full address, with a landmark if it helps
+             */
+            address?: string | null;
             /** Category */
             category?: string | null;
-            /** City */
+            /**
+             * City
+             * @description Older clients; new ones send the full address
+             */
             city?: string | null;
             /**
              * Name
@@ -3909,6 +3917,12 @@ export interface components {
             category?: string | null;
             /** Description */
             description?: string | null;
+            /**
+             * Kind
+             * @default product
+             * @enum {string}
+             */
+            kind: "product" | "service";
             /** Name */
             name: string;
             /** Variants */
@@ -3943,6 +3957,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Kind
+             * @default product
+             * @enum {string}
+             */
+            kind: "product" | "service";
             /** Name */
             name: string;
             /** Variants */
@@ -3960,6 +3980,8 @@ export interface components {
             category?: string | null;
             /** Description */
             description?: string | null;
+            /** Kind */
+            kind?: ("product" | "service") | null;
             /** Name */
             name?: string | null;
         };
@@ -3982,12 +4004,22 @@ export interface components {
             delivery?: string | null;
             /** Delivery Areas */
             delivery_areas?: string[] | null;
+            /**
+             * Details
+             * @description Everything else customers should know, in the business's own words; given to the assistant as written
+             */
+            details?: string | null;
             /** Facts */
             facts?: string[] | null;
             /** Hours */
             hours?: string | {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Offering
+             * @description Sells things, does work for people, or both
+             */
+            offering?: ("products" | "services" | "both") | null;
             /** Payment Modes */
             payment_modes?: string[] | null;
             /** Phone */
@@ -4759,6 +4791,11 @@ export interface components {
              */
             availability: "in_stock" | "limited" | "made_to_order" | "out_of_stock";
             /**
+             * Duration Min
+             * @description Services only: how long it takes, in minutes
+             */
+            duration_min?: number | null;
+            /**
              * Is Default
              * @default false
              */
@@ -4785,6 +4822,8 @@ export interface components {
              * @enum {string}
              */
             availability: "in_stock" | "limited" | "made_to_order" | "out_of_stock";
+            /** Duration Min */
+            duration_min?: number | null;
             /**
              * Id
              * Format: uuid
@@ -4808,6 +4847,11 @@ export interface components {
             } | null;
             /** Availability */
             availability?: string | null;
+            /**
+             * Duration Min
+             * @description Services only: how long it takes, in minutes
+             */
+            duration_min?: number | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Name */

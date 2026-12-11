@@ -32,7 +32,8 @@ class BusinessCreate(BaseModel):
     name: str = Field(min_length=2, max_length=80, description="The shop or business name customers know")
     owner_name: str = Field(min_length=1, max_length=80)
     category: str | None = Field(default=None, max_length=60)
-    city: str | None = Field(default=None, max_length=80)
+    city: str | None = Field(default=None, max_length=80, description="Older clients; new ones send the full address")
+    address: str | None = Field(default=None, max_length=500, description="The full address, with a landmark if it helps")
     slug: str | None = Field(default=None, max_length=40, description="Preferred web address; adjusted if taken")
     offering: Literal["products", "services", "both"] | None = Field(default=None, description="Sells things, does work for people, or both")
 
@@ -93,7 +94,7 @@ async def create(body: BusinessCreate, request: Request, rt: RT, p: Setup) -> To
         hint = None
     async with rt.db.system_tx() as c:
         src = await (await c.execute("SELECT signup_source FROM accounts WHERE id=%s", (p.account_id,))).fetchone()
-    profile = {k: v for k, v in {"category": body.category, "city": body.city, "offering": body.offering}.items() if v}
+    profile = {k: v for k, v in {"category": body.category, "city": body.city, "address": body.address, "offering": body.offering}.items() if v}
     cb = await create_business(rt.db, rt.settings.master_key_or_none, name=body.name.strip(), owner_phone=p.phone, owner_name=body.owner_name.strip(),
                                plan="trial", language="en", profile=profile, ai_enabled=False, signup_source=src["signup_source"] if src else None,
                                actor="owner", slug_hint=hint)
@@ -105,7 +106,7 @@ async def create(body: BusinessCreate, request: Request, rt: RT, p: Setup) -> To
 
 async def _state(rt: Any, p: Any) -> OnboardingOut:
     if p.business_id is None:
-        steps = [Step(key="business", title="Your business", hint="Name, type and city", done=False, skipped=False, required=True)]
+        steps = [Step(key="business", title="Your business", hint="Name, type and address", done=False, skipped=False, required=True)]
         return OnboardingOut(has_business=False, business=None, steps=steps, ready_to_go_live=False, complete=False)
     async with tx(rt, p) as c:
         b = required(await (await c.execute("SELECT id, name, slug, status, profile, onboarding FROM businesses WHERE id=%s", (p.bid,))).fetchone(), "business")
@@ -117,8 +118,8 @@ async def _state(rt: Any, p: Any) -> OnboardingOut:
     live = b["status"] == "active"           # shops added by hand are active from the start
     steps = [
         Step(key="business", title="Your business", hint="Name, what kind of business and where", done=True, skipped=False, required=True),
-        Step(key="details", title="Shop details", hint="Address, opening hours, delivery, payment modes and returns: facts the assistant may state",
-             done=bool(prof.get("address") or prof.get("hours") or prof.get("delivery")), skipped="details" in skipped, required=False),
+        Step(key="details", title="All about your business", hint="A short description, everything else customers should know, working hours and payment",
+             done=bool(prof.get("about") or prof.get("details") or prof.get("hours")), skipped="details" in skipped, required=False),
         Step(key="products", title="What you offer", hint="Products, services or both, and how each is priced. Your lowest price stays private",
              done=products > 0, skipped=False, required=True),
         Step(key="whatsapp", title="Connect WhatsApp", hint="Connect your business number so the assistant can answer customers",

@@ -19,11 +19,11 @@ import Support from '@/features/support/Support'
 import { TryButton } from '@/app/SectionTabs'
 import { CardListSkeleton, FormSkeleton } from '@/ui/skeletons'
 import { Pictures } from '@/features/catalog/Pictures'
+import { AboutFields, DAYS, HoursEditor, hoursErrors, hoursPayload, parseHours, PayChips, type DayHours } from './business-fields'
 
 type Tab = 'shop' | 'assistant' | 'team' | 'numbers' | 'devices' | 'support'
 const TABS: Tab[] = ['shop', 'assistant', 'team', 'numbers', 'devices', 'support']
 const OLD_TABS: Record<string, Tab> = { voice: 'assistant', pacing: 'assistant' }      // links from before voice and speed moved into Assistant
-const DAYS = [['mon', 'Monday'], ['tue', 'Tuesday'], ['wed', 'Wednesday'], ['thu', 'Thursday'], ['fri', 'Friday'], ['sat', 'Saturday'], ['sun', 'Sunday']] as const
 
 function Section({ title, sub, children, footer, action }: { title: string; sub?: string; children: ReactNode; footer?: ReactNode; action?: ReactNode }) {
   return <section className="card"><div className="flex items-start justify-between gap-3 border-b border-line/60 px-5 py-4"><div className="min-w-0"><h2 className="font-display text-lg font-bold">{title}</h2>{sub && <p className="text-[13.5px] text-muted">{sub}</p>}</div>{action}</div><div className="space-y-4 px-5 py-5">{children}</div>{footer && <div className="flex justify-end gap-2 border-t border-line/60 px-5 py-3.5">{footer}</div>}</section>
@@ -66,50 +66,6 @@ function Chips({ values, onChange, placeholder, disabled }: { values: string[]; 
 }
 
 /* ------------------------------------------------------------------ Shop */
-function parseHours(h: unknown): Record<string, { open: boolean; from: string; to: string }> {
-  const o = (h && typeof h === 'object' ? h : {}) as Record<string, string>
-  return Object.fromEntries(DAYS.map(([k]) => { const v = o[k] ?? '10:00-20:00'; const m = /^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(v); return [k, { open: v !== 'closed' && !!m, from: m?.[1] ?? '10:00', to: m?.[2] ?? '20:00' }] }))
-}
-type DayHours = Record<string, { open: boolean; from: string; to: string }>
-const PRESETS: { label: string; open: readonly string[] }[] = [
-  { label: 'Every day', open: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'] },
-  { label: 'Mon–Sat', open: ['mon', 'tue', 'wed', 'thu', 'fri', 'sat'] },
-  { label: 'Mon–Fri', open: ['mon', 'tue', 'wed', 'thu', 'fri'] },
-]
-/** Opening hours: presets for the common week, steady rows (a closed day dims instead of changing shape), and copy-to-all. */
-function HoursEditor({ hours, setHours, errs, canEdit }: { hours: DayHours; setHours: (f: (h: DayHours) => DayHours) => void; errs: Record<string, string | undefined>; canEdit: boolean }) {
-  const set = (k: string, patch: Partial<DayHours[string]>) => setHours((h) => ({ ...h, [k]: { ...h[k], ...patch } }))
-  const firstOpen = DAYS.map(([k]) => hours[k]).find((d) => d.open) ?? hours.mon
-  const usePreset = (open: readonly string[]) => setHours((h) => Object.fromEntries(DAYS.map(([k]) => [k, { ...h[k], open: open.includes(k), ...(open.includes(k) ? { from: firstOpen.from, to: firstOpen.to } : {}) }])) as DayHours)
-  const copyToAll = (k: string) => setHours((h) => Object.fromEntries(DAYS.map(([d]) => [d, h[d].open ? { ...h[d], from: h[k].from, to: h[k].to } : h[d]])) as DayHours)
-  const same = DAYS.every(([k]) => !hours[k].open || (hours[k].from === firstOpen.from && hours[k].to === firstOpen.to))
-  return (
-    <div>
-      {canEdit && <div className="mb-3 flex flex-wrap items-center gap-2"><span className="text-[13px] font-semibold text-muted">{tr('Quick set')}</span>{PRESETS.map((p) => <button key={p.label} type="button" className="chip" onClick={() => usePreset(p.open)}>{tr(p.label)}</button>)}</div>}
-      <ul className="divide-y divide-line/60">
-        {DAYS.map(([k, label]) => {
-          const d = hours[k]
-          return (
-            <li key={k} className="py-3">
-              <div className="grid grid-cols-[1fr_auto] items-center gap-x-3 gap-y-2 sm:grid-cols-[112px_auto_1fr_auto]">
-                <div className={cx('text-sm font-semibold transition-colors', !d.open && 'text-muted')}>{tr(label)}</div>
-                <Switch checked={d.open} onChange={(v) => set(k, { open: v })} label={tr('{label} open', { label })} disabled={!canEdit} />
-                <div className={cx('col-span-2 flex items-center gap-2 transition-opacity duration-200 sm:col-span-1', !d.open && 'pointer-events-none opacity-40')} aria-hidden={!d.open}>
-                  <input type="time" className="input min-w-0 flex-1 sm:!w-[132px] sm:flex-none" value={d.from} disabled={!canEdit || !d.open} aria-label={tr('{label} opens', { label })} onChange={(e) => set(k, { from: e.target.value })} />
-                  <span className="text-muted">{tr('to')}</span>
-                  <input type="time" className="input min-w-0 flex-1 sm:!w-[132px] sm:flex-none" value={d.to} disabled={!canEdit || !d.open} aria-label={tr('{label} closes', { label })} onChange={(e) => set(k, { to: e.target.value })} />
-                </div>
-                <div className="hidden w-9 justify-end sm:flex">{canEdit && d.open && !same && <button type="button" className="btn btn-ghost btn-icon" title={tr('Use these times on every open day')} aria-label={tr('Use {label} times on every open day', { label })} onClick={() => copyToAll(k)}><Copy className="h-4 w-4" /></button>}</div>
-              </div>
-              {!d.open && <div className="mt-1 text-[13px] text-muted">{tr('Closed')}</div>}
-              {errs[k] && <p role="alert" className="mt-1.5 text-sm font-medium text-danger">{errs[k]}</p>}
-            </li>)
-        })}
-      </ul>
-    </div>
-  )
-}
-
 /** One line of the read-only shop details: the label on the left, the value on the right (stacked on a phone). */
 function Row({ label, tip, children }: { label: string; tip?: string; children?: ReactNode }) {
   return (
@@ -153,43 +109,44 @@ function BillingEmailSection({ b, canEdit }: { b: Schemas['BusinessOut']; canEdi
 
 function ShopTab({ b, canEdit }: { b: Schemas['BusinessOut']; canEdit: boolean }) {
   const p = b.profile as any
-  type ShopForm = { address: string; shopPhone: string; delivery: string; returns: string; pay: string[]; areas: string[]; facts: string[] }
-  const shopFromServer = (): ShopForm => ({ address: p.address ?? '', shopPhone: p.phone ?? '', delivery: p.delivery ?? '', returns: p.returns ?? '', pay: p.payment_modes ?? [], areas: p.delivery_areas ?? [], facts: p.facts ?? [] })
-  const [keptShop, setKeptShop] = useDraft<ShopForm | null>(canEdit ? 'settings.shop' : null, null)          // an edit that was not saved is picked up again
+  // Older businesses wrote delivery, returns, areas and facts in separate boxes: they open inside "everything else", as written, and move there on save.
+  const legacy = [p.delivery && `${tr('Delivery')}: ${p.delivery}`, p.delivery_areas?.length && `${tr('Delivery areas')}: ${p.delivery_areas.join(', ')}`, p.returns && `${tr('Returns & exchange')}: ${p.returns}`, ...(p.facts ?? [])].filter(Boolean).join('\n\n')
+  type ShopForm = { address: string; shopPhone: string; about: string; details: string; pay: string[] }
+  const shopFromServer = (): ShopForm => ({ address: p.address ?? '', shopPhone: p.phone ?? '', about: p.about ?? '', details: [p.details, legacy].filter(Boolean).join('\n\n'), pay: p.payment_modes ?? [] })
+  const [keptShop, setKeptShop] = useDraft<ShopForm | null>(canEdit ? 'settings.shop2' : null, null)          // an edit that was not saved is picked up again
   const [keptHours, setKeptHours] = useDraft<DayHours | null>(canEdit ? 'settings.hours' : null, null)
-  const [address, setAddress] = useState<string>(keptShop?.address ?? p.address ?? '')
-  const [shopPhone, setShopPhone] = useState<string>(keptShop?.shopPhone ?? p.phone ?? '')
-  const [delivery, setDelivery] = useState<string>(keptShop?.delivery ?? p.delivery ?? '')
-  const [returns, setReturns] = useState<string>(keptShop?.returns ?? p.returns ?? '')
-  const [pay, setPay] = useState<string[]>(keptShop?.pay ?? p.payment_modes ?? [])
-  const [areas, setAreas] = useState<string[]>(keptShop?.areas ?? p.delivery_areas ?? [])
-  const [facts, setFacts] = useState<string[]>(keptShop?.facts ?? p.facts ?? [])
+  const s0 = keptShop ?? shopFromServer()
+  const [address, setAddress] = useState<string>(s0.address)
+  const [shopPhone, setShopPhone] = useState<string>(s0.shopPhone)
+  const [about, setAbout] = useState<string>(s0.about)
+  const [details, setDetails] = useState<string>(s0.details)
+  const [pay, setPay] = useState<string[]>(s0.pay)
   const [hours, setHours] = useState<DayHours>(() => keptHours ?? parseHours(p.hours))
+  const [byAppointment, setByAppointment] = useState<boolean>(!!p.hours?.appointment_only)
   const [editShop, setEditShop] = useState(!!keptShop && canEdit && JSON.stringify(keptShop) !== JSON.stringify(shopFromServer()))
   const [editHours, setEditHours] = useState(!!keptHours && canEdit && JSON.stringify(keptHours) !== JSON.stringify(parseHours(p.hours)))
   const save = useSaveBusiness()
-  const form: ShopForm = { address, shopPhone, delivery, returns, pay, areas, facts }
+  const form: ShopForm = { address, shopPhone, about, details, pay }
   const shopBl = useBaseline(form, shopFromServer())
-  const hoursBl = useBaseline(hours, parseHours(p.hours))
+  const hoursBl = useBaseline({ hours, byAppointment }, { hours: parseHours(p.hours), byAppointment: !!p.hours?.appointment_only })
   const formKey = JSON.stringify(form); const hoursKey = JSON.stringify(hours)
   useEffect(() => { setKeptShop(editShop && shopBl.dirty ? form : null) }, [editShop, formKey])      // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setKeptHours(editHours && hoursBl.dirty ? hours : null) }, [editHours, hoursKey])  // eslint-disable-line react-hooks/exhaustive-deps
-  // an open day needs both times, and it must close after it opens
-  const hoursErr: Record<string, string | undefined> = Object.fromEntries(DAYS.map(([k]) => [k, !hours[k].open ? undefined : !hours[k].from || !hours[k].to ? tr('Set both times') : hours[k].to <= hours[k].from ? tr('Closing time must be after opening time') : undefined]))
+  const hoursErr = hoursErrors(hours)
   const hoursBad = Object.values(hoursErr).some(Boolean)
-  const hoursPayload = (h: DayHours) => Object.fromEntries(DAYS.map(([k]) => [k, h[k].open ? `${h[k].from}-${h[k].to}` : 'closed']))
-  // each part saves on its own: the other part is sent as it is stored, so an unsaved edit in one never goes out with the other
-  const saveShop = () => save.mutate({ profile: { address, phone: shopPhone, delivery, returns, payment_modes: pay, delivery_areas: areas, facts, hours: p.hours ?? hoursPayload(parseHours(p.hours)) } }, { onSuccess: () => { clearDraftGroup('settings.shop'); shopBl.commit(); setEditShop(false) } })
-  const saveHours = () => { if (!hoursBad) save.mutate({ profile: { address: p.address ?? '', phone: p.phone ?? '', delivery: p.delivery ?? '', returns: p.returns ?? '', payment_modes: p.payment_modes ?? [], delivery_areas: p.delivery_areas ?? [], facts: p.facts ?? [], hours: hoursPayload(hours) } }, { onSuccess: () => { clearDraftGroup('settings.hours'); hoursBl.commit(); setEditHours(false) } }) }
-  const cancelShop = () => { const s0 = shopFromServer(); setAddress(s0.address); setShopPhone(s0.shopPhone); setDelivery(s0.delivery); setReturns(s0.returns); setPay(s0.pay); setAreas(s0.areas); setFacts(s0.facts); setEditShop(false) }
-  const cancelHours = () => { setHours(parseHours(p.hours)); setEditHours(false) }
+  // each part saves on its own (the server merges): an unsaved edit in one never goes out with the other
+  const saveShop = () => save.mutate({ profile: { address: address.trim() || null, phone: shopPhone, about: about.trim() || null, details: details.trim() || null, payment_modes: pay,
+    ...(legacy ? { delivery: null, returns: null, delivery_areas: [], facts: [] } : {}) } }, { onSuccess: () => { clearDraftGroup('settings.shop2'); shopBl.commit(); setEditShop(false) } })
+  const saveHours = () => { if (!hoursBad) save.mutate({ profile: { hours: hoursPayload(hours, byAppointment) } }, { onSuccess: () => { clearDraftGroup('settings.hours'); hoursBl.commit(); setEditHours(false) } }) }
+  const cancelShop = () => { const f = shopFromServer(); setAddress(f.address); setShopPhone(f.shopPhone); setAbout(f.about); setDetails(f.details); setPay(f.pay); setEditShop(false) }
+  const cancelHours = () => { setHours(parseHours(p.hours)); setByAppointment(!!p.hours?.appointment_only); setEditHours(false) }
   const menu = (on: boolean, start: () => void, what: string) => (canEdit && !on ? <KebabMenu label={tr('More actions for {what}', { what })} items={[{ label: tr('Edit'), icon: <Pencil className="h-4 w-4" />, onClick: start }]} /> : undefined)
   const url = `${window.location.origin}/app/${b.slug}`
   const none = <span className="text-muted">{tr('Not added')}</span>
   const chips = (items: string[]) => (items.length ? <div className="flex flex-wrap gap-2">{items.map((v) => <span key={v} className="rounded-full bg-surface2 px-3 py-1 text-sm font-medium">{v}</span>)}</div> : none)
   return (
     <div className="space-y-5">
-      <Section title={tr('Your business')} sub={tr('The assistant only states facts that are written here or in your products.')} action={menu(editShop, () => setEditShop(true), tr('your business details'))}
+      <Section title={tr('Your business')} sub={tr('The assistant answers customers only from what is written here and in what you offer.')} action={menu(editShop, () => setEditShop(true), tr('your business details'))}
         footer={canEdit && editShop && <><button className="btn btn-outline" onClick={cancelShop} disabled={save.isPending}>{tr('Cancel')}</button><SaveButton dirty={shopBl.dirty} busy={save.isPending} onClick={saveShop} label={tr('Save changes')} /></>}>
         {!editShop ? (
           <dl className="-my-2 divide-y divide-line/60">
@@ -197,11 +154,9 @@ function ShopTab({ b, canEdit }: { b: Schemas['BusinessOut']; canEdit: boolean }
             <Row label={tr('Web address')} tip={tr('Where you sign in to your business. To change it, contact support.')}><div className="flex items-center gap-1"><span className="min-w-0 break-all font-semibold">{url}</span><CopyLink url={url} /></div></Row>
             <Row label={tr('Business phone')}>{shopPhone ? fmtPhone(shopPhone) : none}</Row>
             <Row label={tr('Address')}>{address ? <span className="whitespace-pre-line">{address}</span> : none}</Row>
-            <Row label={tr('Delivery')}>{delivery ? <span className="whitespace-pre-line">{delivery}</span> : none}</Row>
-            <Row label={tr('Returns & exchange')}>{returns ? <span className="whitespace-pre-line">{returns}</span> : none}</Row>
+            <Row label={tr('About your business')}>{about ? <span className="whitespace-pre-line">{about}</span> : none}</Row>
+            <Row label={tr('Everything else customers should know')}>{details ? <span className="line-clamp-6 whitespace-pre-line">{details}</span> : none}</Row>
             <Row label={tr('Payment modes')}>{chips(pay)}</Row>
-            <Row label={tr('Delivery areas')}>{chips(areas)}</Row>
-            <Row label={tr('Things customers often ask')}>{chips(facts)}</Row>
           </dl>
         ) : (
           <>
@@ -210,26 +165,21 @@ function ShopTab({ b, canEdit }: { b: Schemas['BusinessOut']; canEdit: boolean }
               <Field label={tr('Web address')} hint={tr('Where you sign in to your business. To change it, contact support.')}><div className="flex items-center gap-1 py-0.5"><p className="min-w-0 flex-1 break-all text-[15px] font-semibold">{url}</p><Lock className="h-3.5 w-3.5 shrink-0 text-muted" aria-label={tr('Cannot be changed here')} /></div></Field>
               <Field label={tr('Business phone')} hint={tr('Shown to customers who ask')}><PhoneInput value={shopPhone} onChange={setShopPhone} /></Field>
             </div>
-            <Field label={tr('Address')}><textarea maxLength={500} autoComplete="street-address" className="textarea min-h-[70px]" value={address} onChange={(e) => setAddress(e.target.value)} /></Field>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={tr('Delivery')}><textarea maxLength={1000} className="textarea min-h-[84px]" value={delivery} onChange={(e) => setDelivery(e.target.value)} placeholder={tr('Delivery details')} /></Field>
-              <Field label={tr('Returns & exchange')}><textarea maxLength={1500} className="textarea min-h-[84px]" value={returns} onChange={(e) => setReturns(e.target.value)} /></Field>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={tr('Payment modes')}><Chips values={pay} onChange={setPay} placeholder={tr('Add a payment method')} /></Field>
-              <Field label={tr('Delivery areas')}><Chips values={areas} onChange={setAreas} placeholder={tr('Add a city or area')} /></Field>
-            </div>
-            <Field label={tr('Things customers often ask')} hint={tr('One fact at a time, in plain words')}><Chips values={facts} onChange={setFacts} placeholder={tr('Add a fact about your business')} /></Field>
+            <Field label={tr('Address')} hint={tr('Your full address, with a landmark if it helps people find you')}><textarea maxLength={500} autoComplete="street-address" className="textarea min-h-[70px]" value={address} onChange={(e) => setAddress(e.target.value)} /></Field>
+            <AboutFields about={about} setAbout={setAbout} details={details} setDetails={setDetails} />
+            <Field label={tr('Payment modes')}><PayChips value={pay} onChange={setPay} /></Field>
           </>
         )}
       </Section>
       <Section title={tr('Pictures of your business')} sub={tr('Pictures the assistant can send. Describe each one so you remember what it shows.')}>
         <Pictures canEdit={canEdit} />
       </Section>
-      <Section title={tr('Opening hours')} sub={tr('Used for “are you open?” answers and for the after-hours behaviour you choose in Assistant settings.')} action={menu(editHours, () => setEditHours(true), tr('opening hours'))}
+      <Section title={tr('Working hours')} sub={tr('Used when customers ask whether you are open.')} action={menu(editHours, () => setEditHours(true), tr('working hours'))}
         footer={canEdit && editHours && <><button className="btn btn-outline" onClick={cancelHours} disabled={save.isPending}>{tr('Cancel')}</button><SaveButton dirty={hoursBl.dirty} busy={save.isPending} disabled={hoursBad} onClick={saveHours} label={tr('Save changes')} /></>}>
-        {editHours ? <HoursEditor hours={hours} setHours={setHours} errs={hoursErr} canEdit />
-          : <dl className="-my-2 divide-y divide-line/60">{groupHours(hours).map((g) => <Row key={g.label} label={g.label}><span className={g.open ? 'font-medium' : 'text-muted'}>{g.text}</span></Row>)}</dl>}
+        {editHours ? <><HoursEditor hours={hours} setHours={setHours} errs={hoursErr} canEdit />
+            <label className="mt-3 flex items-center gap-3 text-sm font-semibold"><Switch checked={byAppointment} onChange={setByAppointment} label={tr('By appointment only')} />{tr('By appointment only')}</label></>
+          : <dl className="-my-2 divide-y divide-line/60">{groupHours(hours).map((g) => <Row key={g.label} label={g.label}><span className={g.open ? 'font-medium' : 'text-muted'}>{g.text}</span></Row>)}
+              {byAppointment && <Row label={tr('Visits')}>{tr('By appointment only')}</Row>}</dl>}
       </Section>
       <BillingEmailSection b={b} canEdit={canEdit} />
     </div>
@@ -249,7 +199,6 @@ const WAIT_CHOICES = [{ v: 15, l: '15 minutes' }, { v: 30, l: '30 minutes' }, { 
 const NUDGE_CHOICES = [{ v: 30, l: 'After 30 minutes' }, { v: 60, l: 'After 1 hour' }, { v: 120, l: 'After 2 hours' }, { v: 240, l: 'After 4 hours' }, { v: 480, l: 'After 8 hours' }, { v: 1380, l: 'The next day' }]
 const nearest = (list: { v: number }[], x: number) => list.reduce((p, c) => (Math.abs(c.v - x) < Math.abs(p.v - x) ? c : p)).v
 const SELL_NAME: Record<string, string> = { low: 'Just answers questions', medium: 'Answers and suggests', high: 'Actively closes the sale' }
-const CLOSED_NAME: Record<string, string> = { reply_normally: 'Replies as usual', slower: 'Replies a little slower', wait_for_open: 'Waits until you open' }
 
 function AssistantTab({ b, canEdit, goTo }: { b: Schemas['BusinessOut']; canEdit: boolean; goTo: (t: Tab) => void }) {
   const live = b.numbers.some((n) => n.status === 'connected' || n.status === 'active')
@@ -258,12 +207,11 @@ function AssistantTab({ b, canEdit, goTo }: { b: Schemas['BusinessOut']; canEdit
   const [offers, setOffers] = useState<boolean>(s.may_mention_offers ?? true)
   const [thr, setThr] = useState<string>(s.handoff_value_threshold ? String(+s.handoff_value_threshold) : '')
   const [handover, setHandover] = useState<string>(s.handover_instructions ?? '')
-  const [hb, setHb] = useState<string>(c.business_hours_behavior ?? 'reply_normally')
   const [pause, setPause] = useState<number>(nearest(WAIT_CHOICES, +(c.owner_pause_minutes ?? 120)))
   const [nudge, setNudge] = useState<number>(nearest(NUDGE_CHOICES, +(c.nudge_after_minutes ?? 240)))
   const [editSell, setEditSell] = useState(false); const [editHand, setEditHand] = useState(false); const [editStep, setEditStep] = useState(false)
   const save = useSaveBusiness()
-  const sellBl = useBaseline({ pro, offers }); const handBl = useBaseline({ thr, handover }); const stepBl = useBaseline({ hb, pause, nudge })
+  const sellBl = useBaseline({ pro, offers }); const handBl = useBaseline({ thr, handover }); const stepBl = useBaseline({ pause, nudge })
   const menu = (on: boolean, start: () => void, what: string) => (canEdit && !on ? <KebabMenu label={tr('More actions for {what}', { what })} items={[{ label: tr('Edit'), icon: <Pencil className="h-4 w-4" />, onClick: start }]} /> : undefined)
   const none = <span className="text-muted">{tr('Not set')}</span>
   const bar = (cancel: () => void, bl: { dirty: boolean }, send: () => void, disabled?: boolean) => <><button className="btn btn-outline" onClick={cancel} disabled={save.isPending}>{tr('Cancel')}</button><SaveButton dirty={bl.dirty} busy={save.isPending} disabled={disabled} onClick={send} label={tr('Save changes')} /></>
@@ -306,16 +254,14 @@ function AssistantTab({ b, canEdit, goTo }: { b: Schemas['BusinessOut']; canEdit
       </Section>
 
       <Section title={tr('Timing')} action={menu(editStep, () => setEditStep(true), tr('timing'))}
-        footer={canEdit && editStep && bar(reset(() => { setHb(c.business_hours_behavior ?? 'reply_normally'); setPause(nearest(WAIT_CHOICES, +(c.owner_pause_minutes ?? 120))); setNudge(nearest(NUDGE_CHOICES, +(c.nudge_after_minutes ?? 240))) }, setEditStep), stepBl,
-          () => save.mutate({ conversation_settings: { business_hours_behavior: hb as any, owner_pause_minutes: pause, nudge_after_minutes: nudge } }, { onSuccess: () => { stepBl.commit(); setEditStep(false) } }))}>
+        footer={canEdit && editStep && bar(reset(() => { setPause(nearest(WAIT_CHOICES, +(c.owner_pause_minutes ?? 120))); setNudge(nearest(NUDGE_CHOICES, +(c.nudge_after_minutes ?? 240))) }, setEditStep), stepBl,
+          () => save.mutate({ conversation_settings: { owner_pause_minutes: pause, nudge_after_minutes: nudge } }, { onSuccess: () => { stepBl.commit(); setEditStep(false) } }))}>
         {!editStep ? (
           <dl className="-my-2 divide-y divide-line/60">
-            <Row label={tr('When you are closed')}>{tr(CLOSED_NAME[hb] ?? hb)}</Row>
             <Row label={tr('After you reply yourself, it stays quiet for')} tip={tr('So you and the assistant never talk over each other. After that, if the customer is still waiting, it answers.')}>{label(WAIT_CHOICES, pause)}</Row>
             <Row label={tr('Follows up a customer who went quiet')}>{label(NUDGE_CHOICES, nudge)}</Row>
           </dl>
         ) : (<>
-          <Field label={tr('When you are closed')}><Segmented className="w-full sm:w-auto" value={hb} onChange={setHb} options={[{ value: 'reply_normally', label: tr('Reply as usual') }, { value: 'slower', label: tr('Reply a little slower') }, { value: 'wait_for_open', label: tr('Wait until we open') }]} /></Field>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label={tr('After I reply myself, stay quiet for')} hint={tr('So you and the assistant never talk over each other.')}><select className="select" value={pause} onChange={(e) => setPause(+e.target.value)}>{WAIT_CHOICES.map((o) => <option key={o.v} value={o.v}>{tr(o.l)}</option>)}</select></Field>
             <Field label={tr('Follow up a customer who went quiet')} hint={tr('One friendly follow-up, never more.')}><select className="select" value={nudge} onChange={(e) => setNudge(+e.target.value)}>{NUDGE_CHOICES.map((o) => <option key={o.v} value={o.v}>{tr(o.l)}</option>)}</select></Field>
@@ -544,7 +490,7 @@ export default function Settings() {
     { value: 'support', label: <span className="inline-flex items-center gap-1.5"><LifeBuoy className="h-4 w-4" />{tr('Support')}</span> },
   ]
   return (
-    <div className="mx-auto max-w-[900px] space-y-5 px-4 py-6 lg:px-8 lg:py-8">
+    <div className="page page-form">
       <div><h1 className="text-[28px] font-extrabold">{t('nav.settings', 'Settings')}</h1><p className="text-[15px] text-muted">{canEdit ? tr('Everything about how your business and assistant work.') : tr('You can view settings. Only owners can change them.')}</p></div>
       <div className="-mx-4 overflow-x-auto px-4"><Segmented value={tab} onChange={setTab} options={tabs} className="w-max" /></div>
       {biz.error && <ErrorNote error={biz.error} retry={() => biz.refetch()} />}

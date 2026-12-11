@@ -17,6 +17,7 @@ from salesai.modules.catalog.models import (
     ProductPatch,
     VariantIn,
     VariantOut,
+    fit_kind,
 )
 
 STOP = {"the", "and", "for", "you", "any", "can", "have", "has", "with", "this", "that", "what", "which", "show", "your",
@@ -56,8 +57,8 @@ async def _write_policy(c: Conn, bid: uuid.UUID, variant_id: uuid.UUID, p: Polic
 
 async def create_product(c: Conn, bid: uuid.UUID, data: ProductIn, *, actor: uuid.UUID | None = None) -> uuid.UUID:
     row = await (await c.execute(
-        "INSERT INTO products (business_id, name, description, category, attributes, active) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id",
-        (bid, data.name, data.description, data.category, jsonb(data.attributes), data.active))).fetchone()
+        "INSERT INTO products (business_id, kind, name, description, category, attributes, active) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+        (bid, data.kind, data.name, data.description, data.category, jsonb(data.attributes), data.active))).fetchone()
     pid = row["id"]
     for v in data.variants:
         await add_variant(c, bid, pid, v)
@@ -66,10 +67,14 @@ async def create_product(c: Conn, bid: uuid.UUID, data: ProductIn, *, actor: uui
 
 
 async def add_variant(c: Conn, bid: uuid.UUID, product_id: uuid.UUID, v: VariantIn, *, actor: uuid.UUID | None = None) -> uuid.UUID:
+    k = await (await c.execute("SELECT kind FROM products WHERE id=%s", (product_id,))).fetchone()
+    if k is None:
+        raise LookupError("product not found")
+    fit_kind(k["kind"], v)
     row = await (await c.execute(
-        """INSERT INTO product_variants (business_id, product_id, name, attributes, availability, stock_qty, is_default, active)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
-        (bid, product_id, v.name, jsonb(v.attributes), v.availability, v.stock_qty, v.is_default, v.active))).fetchone()
+        """INSERT INTO product_variants (business_id, product_id, name, attributes, availability, stock_qty, duration_min, is_default, active)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+        (bid, product_id, v.name, jsonb(v.attributes), v.availability, v.stock_qty, v.duration_min, v.is_default, v.active))).fetchone()
     await _write_policy(c, bid, row["id"], v.policy)
     await audit(c, bid, actor, "owner", "pricing.updated", "variant", str(row["id"]),
                 {"disclosure": v.policy.disclosure, "floor": "changed" if (v.policy.floor_price is not None or v.policy.clear_floor) else "unchanged"})
@@ -87,7 +92,7 @@ async def set_policy(c: Conn, bid: uuid.UUID, variant_id: uuid.UUID, p: PolicyIn
 
 
 async def update_variant(c: Conn, bid: uuid.UUID, variant_id: uuid.UUID, fields: dict[str, Any], *, actor: uuid.UUID | None = None) -> None:
-    allowed = {"name", "attributes", "availability", "stock_qty", "is_default", "active"}
+    allowed = {"name", "attributes", "availability", "stock_qty", "duration_min", "is_default", "active"}
     sets, args = [], []
     for k, v in fields.items():
         if k in allowed:
@@ -140,8 +145,8 @@ async def _hydrate(c: Conn, products: list[dict[str, Any]]) -> list[ProductOut]:
     for r in vrows:
         by_prod.setdefault(r["product_id"], []).append(VariantOut(
             id=r["id"], name=r["name"], attributes=r["attributes"], availability=r["availability"], stock_qty=r["stock_qty"],
-            is_default=r["is_default"], active=r["active"], policy=_policy_out(r, r["floor_set"]) if r["has_policy"] else None))
-    return [ProductOut(id=p["id"], name=p["name"], description=p["description"], category=p["category"], attributes=p["attributes"],
+            duration_min=r["duration_min"], is_default=r["is_default"], active=r["active"], policy=_policy_out(r, r["floor_set"]) if r["has_policy"] else None))
+    return [ProductOut(id=p["id"], kind=p["kind"], name=p["name"], description=p["description"], category=p["category"], attributes=p["attributes"],
                        active=p["active"], variants=by_prod.get(p["id"], []), created_at=p["created_at"]) for p in products]
 
 

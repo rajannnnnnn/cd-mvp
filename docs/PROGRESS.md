@@ -483,13 +483,27 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
       - all other files run so far passed: admin auth 24, boards 10, writer context 2, alert email 19, SES 9, alert routing 6, analytics 4.
     - The suite from `test_api.py` onward has not run.
     - `test_mid_turn.py` now pins the 1,500 default; it has not run since.
-    **Pending, in order:**
-    1. Rerun the suite from `test_api.py` onward, on a quiet machine.
-    2. Rerun each failure on its own, with the evaluations at `EVAL_TIMEOUT_S=90`; fix the real ones.
-    3. Run the frontend unit tests (type-check passes).
-    4. Local deployment test with the one command: migrations 0041 to 0045 on the existing database, `doctor`, a chat with a picture in
-       the simulator, the own-database option and the second-copy guard.
-    5. Ask the founder which GitHub account to push with, then push to `chatdeal-mvp-launch-ready` (on hold by the founder).
-    **Machine state:** at the founder's request all running containers were stopped and removed. Data volumes were kept, so the
-    one command brings ChatDeal back with its data. The test database container `chatdeal-bench-pg` is stopped, not removed.
+    **Later the same day (live on this computer, committed locally, NOT pushed):**
+    - Deploy fixes found by going live: migrations 0040 and 0041 had changed nothing on existing businesses (`businesses` is FORCE ROW
+      LEVEL SECURITY, so the owner login saw no rows); 0046 applies both again. 0043 lifts row security around its clean-up. `update.ps1`
+      starts a stopped local database. The support reply box had a duplicate attribute that broke the site build.
+    - Onboarding rebuilt with the founder (ADR 0067): full address instead of city; "About your business" plus a large "Everything else
+      customers should know" box, stored as typed (no AI rewrite) and given to the assistant when a question is not in the fixed fields;
+      working hours per day with time pickers and "by appointment only"; payment chips; pictures chosen first, then described; no
+      "optional" or "skip" wording; every item is a product or a service (a service has no stock and may say how long it takes, enforced
+      in the database); price never required. Settings and the Catalogue editor ask the same way (shared `business-fields.tsx`).
+    - One page frame for every page (`.page`, 1,200 px; forms keep a 760 px column).
+    - No deliberate delays (ADR 0068): reply parts 300 ms apart for order only; the after-hours "slower" / "wait until open" choice removed.
+    - Migrations 0047 (kinds), 0048 (no delays), 0049 (kind guards run as the caller). Clicked through onboarding end to end on the live
+      app with a test number: business, details, a service with no price, WhatsApp, go-live summary.
+    - The founder's rule: never run full test suites; only targeted tests, after asking; ship changes live by rebuilding only the part that changed.
+    **Open:**
+    - `whatsapp_numbers_plan_limit` (0043) is SECURITY DEFINER under forced row security like the 0047 guards were: outside a business's
+      session it may not see the plan; check and switch to the caller if so.
+    - When a business wrote "everything else", questions not in the fixed fields no longer ping the business (the writer answers from the
+      text or says it will check); a gap the text does not cover is not recorded. Revisit if owners miss questions.
+    - Targeted tests for the changed areas (catalog kinds, onboarding API, delivery planner, policy) not run yet: ask the founder first.
+    - Push: on hold; confirm the GitHub account first.
+    **Machine state:** ChatDeal runs locally (app http://localhost:8085, test phones http://localhost:9100). datacortex containers were
+    removed (their volumes kept). `chatdeal-bench-pg` is running for targeted tests.
 

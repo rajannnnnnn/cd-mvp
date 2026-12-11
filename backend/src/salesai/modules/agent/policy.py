@@ -194,7 +194,13 @@ async def build_plan(ctx: ctxmod.TurnContext, out: PlannerOutput, pricing: Prici
                 answered += 1
             else:
                 missing.append(topic)
-        if missing:
+        own = ctxmod.own_words(profile) if missing else None
+        if own:
+            # Not one of the fixed fields: the business's own description of everything else, as written (no AI rewrite). The writer answers
+            # only from what it says; the hand-over ping is kept for questions with nothing at all to go on.
+            D.append({"type": "info", "topic": "in_the_business_own_words", "text": own})
+            plan.allowed_texts.append(own)
+        elif missing:
             q = " ".join(m["body"] or "" for m in ctx.unanswered)[:400]
             plan.gaps.append(q)
             handoff("unknown_answer", f"Missing business info: {', '.join(missing)}", notice=True)
@@ -206,7 +212,7 @@ async def build_plan(ctx: ctxmod.TurnContext, out: PlannerOutput, pricing: Prici
                 focus(ref)
                 D.append({"type": "availability" if intent == "availability" else "product_info", "product": cand["product_name"],
                           "variant": cand["variant_name"] if cand.get("variant_count", 2) > 1 else None, "description": cand.get("description"),
-                          "availability": cand["availability"], "attributes": cand.get("attributes") or {}, "also_in": _others(ctx, ref)})
+                          **ctxmod.kind_facts(cand), "attributes": cand.get("attributes") or {}, "also_in": _others(ctx, ref)})
                 plan.allowed_texts += [str(cand.get("description") or ""), str(cand.get("attributes") or ""), cand["product_name"]]
         else:
             names = list(dict.fromkeys(c["product_name"] for c in ctx.candidates))[:6]

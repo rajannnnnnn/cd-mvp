@@ -40,8 +40,8 @@ def plan_delivery(parts: list[str], reaction: str | None, timing: dict[str, Any]
     t = sample(timing["read_delay"], rng, multiplier) if include_read else 0.0
     acts: list[PlannedAction] = [PlannedAction(round(t), "mark_read")] if include_read else []
     if reaction:
-        acts.append(PlannedAction(round(t + 250), "send_reaction", emoji=reaction))
-        t += 450
+        acts.append(PlannedAction(round(t), "send_reaction", emoji=reaction))
+        t += 300                                                        # only so the reaction shows before the reply
     keepalive: list[PlannedAction] = []
     for i, part in enumerate(parts):
         credit = 0

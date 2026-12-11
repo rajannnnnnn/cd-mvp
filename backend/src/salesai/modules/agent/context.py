@@ -14,7 +14,7 @@ from salesai.db import Database, required
 from salesai.modules.catalog import repo as catalog
 
 PLANNER_KEYS = ("variant_id", "product_id", "product_name", "variant_name", "description", "category",
-                "attributes", "product_attributes", "availability", "is_default", "variant_count")
+                "attributes", "product_attributes", "availability", "is_default", "variant_count", "kind", "duration_min")
 
 
 # Who said it, in words a model cannot mix up: the customer, this assistant, a person from the business typing by hand, or the system.
@@ -180,8 +180,25 @@ def hours_text(profile: dict[str, Any]) -> str | None:
             v = h.get(k)
             if v:
                 parts.append(f"{label} {v if isinstance(v, str) else ', '.join(v)}")
+        if h.get("appointment_only"):
+            parts.append("by appointment only")
         return "; ".join(parts) or None
     return None
+
+
+def kind_facts(cand: dict[str, Any]) -> dict[str, Any]:
+    """What a reply may say about an item by its kind (ADR 0067): a product's availability, or a service's duration. A service has no stock,
+    so availability is never given for one."""
+    if cand.get("kind") == "service":
+        d = cand.get("duration_min")
+        return {"kind": "service", **({"takes_minutes": d} if d else {})}
+    return {"kind": "product", "availability": cand.get("availability")}
+
+
+def own_words(profile: dict[str, Any]) -> str | None:
+    """The business's short description and its 'everything else customers should know', joined as written."""
+    parts = [str(profile.get(k)).strip() for k in ("about", "details") if profile.get(k)]
+    return "\n\n".join(p for p in parts if p) or None
 
 
 def topic_text(profile: dict[str, Any], topic: str) -> str | None:

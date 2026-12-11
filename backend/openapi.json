@@ -511,6 +511,19 @@
       "BusinessCreate": {
         "additionalProperties": false,
         "properties": {
+          "address": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The full address, with a landmark if it helps",
+            "title": "Address"
+          },
           "category": {
             "anyOf": [
               {
@@ -533,6 +546,7 @@
                 "type": "null"
               }
             ],
+            "description": "Older clients; new ones send the full address",
             "title": "City"
           },
           "name": {
@@ -4520,6 +4534,15 @@
             ],
             "title": "Description"
           },
+          "kind": {
+            "default": "product",
+            "enum": [
+              "product",
+              "service"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "name": {
             "maxLength": 200,
             "minLength": 1,
@@ -4606,6 +4629,15 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "default": "product",
+            "enum": [
+              "product",
+              "service"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -4678,6 +4710,21 @@
               }
             ],
             "title": "Description"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "product",
+                  "service"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind"
           },
           "name": {
             "anyOf": [
@@ -4792,6 +4839,19 @@
             ],
             "title": "Delivery Areas"
           },
+          "details": {
+            "anyOf": [
+              {
+                "maxLength": 8000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Everything else customers should know, in the business's own words; given to the assistant as written",
+            "title": "Details"
+          },
           "facts": {
             "anyOf": [
               {
@@ -4821,6 +4881,23 @@
               }
             ],
             "title": "Hours"
+          },
+          "offering": {
+            "anyOf": [
+              {
+                "enum": [
+                  "products",
+                  "services",
+                  "both"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sells things, does work for people, or both",
+            "title": "Offering"
           },
           "payment_modes": {
             "anyOf": [
@@ -6966,6 +7043,20 @@
             "title": "Availability",
             "type": "string"
           },
+          "duration_min": {
+            "anyOf": [
+              {
+                "maximum": 10080.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Services only: how long it takes, in minutes",
+            "title": "Duration Min"
+          },
           "is_default": {
             "default": false,
             "title": "Is Default",
@@ -7020,6 +7111,17 @@
             ],
             "title": "Availability",
             "type": "string"
+          },
+          "duration_min": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Duration Min"
           },
           "id": {
             "format": "uuid",
@@ -7105,6 +7207,20 @@
               }
             ],
             "title": "Availability"
+          },
+          "duration_min": {
+            "anyOf": [
+              {
+                "maximum": 10080.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Services only: how long it takes, in minutes",
+            "title": "Duration Min"
           },
           "is_default": {
             "anyOf": [

@@ -27,6 +27,10 @@
   --bubble-in: 28 44 37; --bubble-out: 20 76 55; --chat-bg: 12 22 18; color-scheme: dark;
 }
 @layer components {
+  /* ---- the page frame: every page has the same width, side padding and centring, so titles and left edges line up from page to page */
+  .page { @apply mx-auto w-full max-w-[1200px] space-y-5 px-4 py-6 sm:px-6 lg:px-8 lg:py-8; }
+  /* a page that is mostly a form: same frame, its blocks kept to a readable column on the left */
+  .page-form > * { @apply max-w-[760px]; }
   /* ---- surfaces */
   .card { @apply bg-surface rounded-xl2 border border-line/70 shadow-card; }
   .card-pad { @apply p-4 sm:p-5; }

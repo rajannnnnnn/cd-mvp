@@ -33,12 +33,12 @@ from salesai.modules.agent.llm.failure import alert_message, classify
 from salesai.modules.agent.models import CheckOutput, PlannerOutput, WriterOutput
 from salesai.modules.agent.shape import shape_reply
 from salesai.modules.agent.style import reply_hint
-from salesai.modules.delivery import is_open, next_open, plan_delivery
+from salesai.modules.delivery import plan_delivery
 from salesai.modules.handoffs import create_handoff, log_gap
 from salesai.modules.pricing import PricingService
 from salesai.modules.sales import capture_deal
 from salesai.obs import TURN_SECONDS, VALIDATOR_REJECTIONS, bind
-from salesai.rules import ai_block_reason, window_closes_at
+from salesai.rules import ai_block_reason
 
 log = logging.getLogger("salesai.agent")
 
@@ -521,18 +521,9 @@ class AgentService:
         # one message unless the answer is long or the customer writes in short bursts (ADR 0026); words never change
         parts = shape_reply(parts, [m["body"] or "" for m in ctx.unanswered if m.get("kind") == "text"],
                             max_parts=int(csettings.get("max_reply_parts", 3)),
-                            split_over_chars=int(csettings.get("split_over_chars", 320)),
+                            split_over_chars=int(csettings.get("split_over_chars", 160)),
                             burst_chars=int(csettings.get("burst_message_chars", 80)))
-        mult, offset = 1.0, 0
-        behavior = csettings.get("business_hours_behavior", "reply_normally")
-        if behavior != "reply_normally" and not is_open(ctx.business["profile"] or {}, ctx.business["timezone"], now):
-            if behavior == "slower":
-                mult = float(timing.get("slower_multiplier", 2.5))
-            elif behavior == "wait_for_open":
-                nxt = next_open(ctx.business["profile"] or {}, ctx.business["timezone"], now)
-                close = window_closes_at(ctx.conv["last_inbound_at"])
-                if nxt and close and nxt + timedelta(minutes=5) < close - timedelta(minutes=10):
-                    offset = int((nxt - now).total_seconds() * 1000)
+        mult, offset = 1.0, 0             # replies are never slowed down or held until opening time (ADR 0068)
         # the read receipt already went out when the customer stopped writing, and typing has been showing since the AI decided to reply:
         # that time counts towards the typing time, so the model's own latency is not added on top of a human-looking pause
         typing_for = None if typing_started is None else int((time.perf_counter() - typing_started) * 1000)

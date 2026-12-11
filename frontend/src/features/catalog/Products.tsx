@@ -6,7 +6,7 @@ import { useT } from '@/i18n'
 import { Badge, Confirm, EmptyState, ErrorNote, Field, focusFirstInvalid, KebabMenu, Modal, Segmented, Skeleton, Spinner, Switch, useToast } from '@/ui'
 import { MoneyInput, WholeInput } from '@/ui/inputs'
 import { cx, inr } from '@/lib/format'
-import { blank, fieldErrors, fromVariant, toPolicy, type Draft, type DraftField } from './draft'
+import { blank, DURATIONS, fieldErrors, fromVariant, toPolicy, variantFields, type Draft, type DraftField, type ItemKind } from './draft'
 import { applyDiscount, discountChoice, formatPrice, LITTLE_DISCOUNT_PERCENT, parsePrice, type Choice } from './simple'
 import { tr } from '@/i18n/tr'
 import { CategoryField } from './CategoryField'
@@ -82,10 +82,10 @@ FloorInput.fieldControl = true
 
 /** The two questions (ADR 0033): "What is the price?" typed the way you would say it, and "Can the assistant give a discount?". Everything else is derived;
  *  the old fields stay in the full editor behind "More options". */
-function SimplePricing({ d, set, setKind, errors, onParseError, showAll, startChoice }: {
+export function SimplePricing({ d, set, setKind, errors, onParseError, showAll, startChoice }: {
   startChoice?: Choice
   d: Draft; set: (p: Partial<Draft>) => void; setKind: (k: Disclosure) => void; errors: Partial<Record<DraftField, string>>
-  onParseError: (e: string | null) => void; showAll: () => void
+  onParseError: (e: string | null) => void; showAll?: () => void
 }) {
   const [text, setText] = useState(() => formatPrice(d))
   const [parseErr, setParseErr] = useState<string | null>(null)
@@ -93,7 +93,7 @@ function SimplePricing({ d, set, setKind, errors, onParseError, showAll, startCh
   const quotes = d.disclosure === 'range' || d.disclosure === 'on_request'               // bargaining from a price needs a price to start from
   const pick = (raw: string) => {
     setText(raw)
-    if (!raw.trim()) { setParseErr(null); onParseError(null); set({ list_price: '', range_min: '', range_max: '' }); return }
+    if (!raw.trim()) { setParseErr(null); onParseError(null); setKind('on_request'); set({ ...applyDiscount({ ...d, disclosure: 'on_request' }, 'no'), list_price: '', range_min: '', range_max: '' }); setChoice('no'); return }
     const r = parsePrice(raw)
     if (!r.ok) { setParseErr(r.error); onParseError(r.error); return }
     setParseErr(null); onParseError(null)
@@ -108,15 +108,15 @@ function SimplePricing({ d, set, setKind, errors, onParseError, showAll, startCh
     set(choice === 'little' && c === 'down_to' ? { ...next, floor_price: '' } : next)  // only "down to" asks for a number: do not carry the derived one over
     setChoice(c)
   }
-  const understood = !text.trim() || parseErr ? null
-    : d.disclosure === 'on_request' ? tr('You will quote this one yourself.')
+  const understood = parseErr ? null
+    : !text.trim() || d.disclosure === 'on_request' ? tr('No price: the assistant doesn’t quote one; it asks what the customer needs and tells you.')
     : d.disclosure === 'range' ? tr('Shown as a range, {a} to {b}.', { a: inr(d.range_min), b: inr(d.range_max) })
     : d.disclosure === 'starts_from' ? tr('Shown as “starts from {a}”.', { a: inr(d.list_price) })
     : tr('Shown as a fixed price, {a}.', { a: inr(d.list_price) })
   const priceErr = parseErr ?? errors.list_price ?? errors.range_min ?? errors.range_max
   return (
     <div className="mt-4 space-y-4">
-      <Field label={tr('What is the price?')} hint={tr('Type it the way you would tell a customer: 450, from 450, 450-600, or “ask me”.')} required error={priceErr}>
+      <Field label={tr('What is the price?')} hint={tr('Type it the way you would tell a customer: 450, from 450 or 450-600. Leave it empty if it depends.')} error={priceErr}>
         <input className="input" inputMode="text" maxLength={40} value={text} onChange={(e) => pick(e.target.value)} placeholder={tr('e.g. 450')} />
       </Field>
       {understood && <p className="-mt-2 text-[13px] text-muted">{understood}</p>}
@@ -133,12 +133,12 @@ function SimplePricing({ d, set, setKind, errors, onParseError, showAll, startCh
           <LadderPreview d={d} />
         </div>}
       </div>}
-      <button type="button" className="text-[13px] font-semibold text-brand-ink underline-offset-2 hover:underline" onClick={showAll}>{tr('More options')}</button>
+      {showAll && <button type="button" className="text-[13px] font-semibold text-brand-ink underline-offset-2 hover:underline" onClick={showAll}>{tr('More options')}</button>}
     </div>
   )
 }
 
-function VariantEditor({ d, kind, set, onRemove, canRemove, single, errors, simple }: { simple?: { setKind: (k: Disclosure) => void; onParseError: (e: string | null) => void; showAll: () => void; startChoice?: Choice }; d: Draft; kind: Disclosure; set: (p: Partial<Draft>) => void; onRemove?: () => void; canRemove: boolean; single: boolean; errors: Partial<Record<DraftField, string>> }) {
+function VariantEditor({ d, kind, item, set, onRemove, canRemove, single, errors, simple }: { item: ItemKind; simple?: { setKind: (k: Disclosure) => void; onParseError: (e: string | null) => void; showAll: () => void; startChoice?: Choice }; d: Draft; kind: Disclosure; set: (p: Partial<Draft>) => void; onRemove?: () => void; canRemove: boolean; single: boolean; errors: Partial<Record<DraftField, string>> }) {
   const avail = d.availability === 'out_of_stock' ? [...AVAIL, { value: 'out_of_stock', label: 'Out of stock' }] : AVAIL
   return (
     <div className="rounded-2xl border border-line/80 bg-surface p-4">
@@ -147,8 +147,12 @@ function VariantEditor({ d, kind, set, onRemove, canRemove, single, errors, simp
         {canRemove && <button className="btn btn-ghost btn-icon mt-6 text-danger" onClick={onRemove} aria-label={tr('Remove variant')}><Trash2 className="h-4 w-4" /></button>}
       </div>
       <div className={cx('grid gap-3 sm:grid-cols-2', !single && 'mt-3')}>
-        <Field label={tr('Availability')}><select className="select" value={d.availability} onChange={(e) => set({ availability: e.target.value })}>{avail.map((a) => <option key={a.value} value={a.value}>{tr(a.label)}</option>)}</select></Field>
-        <Field label={tr('Stock count')} hint={tr('Optional')}><WholeInput value={d.stock_qty} onChange={(v) => set({ stock_qty: v })} placeholder={tr('Number in stock')} /></Field>
+        {item === 'service'
+          ? <Field label={tr('How long it takes')}><select className="select" value={d.duration_min} onChange={(e) => set({ duration_min: e.target.value })}>{(DURATIONS.some((o) => o.value === d.duration_min) ? DURATIONS : [...DURATIONS, { value: d.duration_min, label: `${d.duration_min} min` }]).map((o) => <option key={o.value} value={o.value}>{tr(o.label)}</option>)}</select></Field>
+          : <>
+            <Field label={tr('Availability')}><select className="select" value={d.availability} onChange={(e) => set({ availability: e.target.value })}>{avail.map((a) => <option key={a.value} value={a.value}>{tr(a.label)}</option>)}</select></Field>
+            <Field label={tr('Stock count')}><WholeInput value={d.stock_qty} onChange={(v) => set({ stock_qty: v })} placeholder={tr('Number in stock')} /></Field>
+          </>}
       </div>
 
       {simple ? <SimplePricing d={d} set={set} errors={errors} setKind={simple.setKind} onParseError={simple.onParseError} showAll={simple.showAll} startChoice={simple.startChoice} /> : <>
@@ -211,6 +215,9 @@ function ProductPanel({ product, categories, onClose }: { product: Product | 'ne
   const [name, setName] = useDraft(isNew ? 'product.name' : null, isNew ? '' : product.name)
   const [category, setCategory] = useDraft(isNew ? 'product.category' : null, isNew ? '' : product.category ?? '')
   const [description, setDescription] = useDraft(isNew ? 'product.description' : null, isNew ? '' : product.description ?? '')
+  const offering = ((biz.data?.profile ?? {}) as Record<string, any>).offering
+  const [item, setItem] = useState<ItemKind>(isNew ? (offering === 'services' ? 'service' : 'product') : ((product.kind ?? 'product') as ItemKind))
+  const word = item === 'service' ? 'service' : 'product'
   const [active, setActiveFlag] = useState(isNew ? true : product.active)   // on or off lives in the editor; bulk on/off is in Select mode
   const [vs, setVs] = useDraft<Draft[]>(isNew ? 'product.variants' : null, isNew ? [shopDefault === 'little' ? applyDiscount(blank(true), 'little') : blank(true)] : product.variants.filter((v) => v.active).map(fromVariant), noFloor)   // the private lowest price is never kept as a draft
   const [kind, setKindState] = useState<Disclosure>(vs.find((v) => v.is_default)?.disclosure ?? vs[0]?.disclosure ?? 'fixed')   // one way of showing the price per product
@@ -228,7 +235,7 @@ function ProductPanel({ product, categories, onClose }: { product: Product | 'ne
   const cat = () => { const c = category.trim().replace(/\s+/g, ' '); return categories.find((x) => x.toLowerCase() === c.toLowerCase()) ?? c }   // reuse the spelling you already have
 
   const all = vs.map((v) => ({ ...v, disclosure: kind }))
-  const nameErr = !name.trim() ? 'Give the product a name' : undefined
+  const nameErr = !name.trim() ? tr('Give it a name') : undefined
   const simple = vs.length === 1 && !classic                         // one variant and nothing advanced: ask the two questions
   const found = all.map((v) => fieldErrors(v, multi))
   if (simple && found[0]?.list_price) delete found[0].floor_price      // a derived lowest price follows the price: one message, under the price
@@ -244,23 +251,23 @@ function ProductPanel({ product, categories, onClose }: { product: Product | 'ne
     mutationFn: async () => {
       const vars = all.map((v, i) => ({ ...v, name: multi ? v.name : v.name || 'Standard', is_default: v.is_default || (i === 0 && !all.some((x) => x.is_default)) }))
       if (isNew) {
-        const body = { name: name.trim(), category: cat() || null, description: description.trim() || null, active, variants: vars.map((v) => ({ name: v.name.trim(), availability: v.availability as any, stock_qty: v.stock_qty ? +v.stock_qty : null, is_default: v.is_default, active: v.active, policy: toPolicy(v), attributes: {} })) }
-        await ok(api.POST('/api/v1/products', { body: body as any }))
+        const body: Schemas['ProductIn'] = { kind: item, name: name.trim(), category: cat() || null, description: description.trim() || null, active, attributes: {}, variants: vars.map((v) => ({ name: v.name.trim(), ...variantFields(v, item), is_default: v.is_default, active: v.active, policy: toPolicy(v), attributes: {} })) }
+        await ok(api.POST('/api/v1/products', { body }))
         return
       }
       const pid = product.id
-      await ok(api.PATCH('/api/v1/products/{product_id}', { params: { path: { product_id: pid } }, body: { name: name.trim(), category: cat() || null, description: description.trim() || null, active } }))
+      await ok(api.PATCH('/api/v1/products/{product_id}', { params: { path: { product_id: pid } }, body: { kind: item, name: name.trim(), category: cat() || null, description: description.trim() || null, active } }))
       for (const v of vars) {
         if (v.id) {
-          await ok(api.PATCH('/api/v1/variants/{variant_id}', { params: { path: { variant_id: v.id } }, body: { name: v.name.trim(), availability: v.availability, stock_qty: v.stock_qty ? +v.stock_qty : null, is_default: v.is_default, active: v.active } }))
+          await ok(api.PATCH('/api/v1/variants/{variant_id}', { params: { path: { variant_id: v.id } }, body: { name: v.name.trim(), ...variantFields(v, item), is_default: v.is_default, active: v.active } }))
           await ok(api.PUT('/api/v1/variants/{variant_id}/policy', { params: { path: { variant_id: v.id } }, body: toPolicy(v) }))
         } else {
-          await ok(api.POST('/api/v1/products/{product_id}/variants', { params: { path: { product_id: pid } }, body: { name: v.name.trim(), availability: v.availability as any, stock_qty: v.stock_qty ? +v.stock_qty : null, is_default: v.is_default, active: v.active, policy: toPolicy(v), attributes: {} } as any }))
+          await ok(api.POST('/api/v1/products/{product_id}/variants', { params: { path: { product_id: pid } }, body: { name: v.name.trim(), ...variantFields(v, item), is_default: v.is_default, active: v.active, policy: toPolicy(v), attributes: {} } }))
         }
       }
       for (const id of removed) await ok(api.PATCH('/api/v1/variants/{variant_id}', { params: { path: { variant_id: id } }, body: { active: false } }))
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['products'] }); toast(isNew ? tr('Product added') : tr('Saved')); clearDraftGroup('product.'); onClose() },
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['products'] }); toast(isNew ? tr('Saved') : tr('Saved')); clearDraftGroup('product.'); onClose() },
     onError: (e) => {
       setError((e as Error).message)
       if (e instanceof ApiError && Array.isArray(e.details)) {           // the server names the field: put the message under it
@@ -281,20 +288,21 @@ function ProductPanel({ product, categories, onClose }: { product: Product | 'ne
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['products'] }); toast(tr('Product deleted')); onClose() }, onError: (e) => toast((e as Error).message, 'error'),
   })
 
-  const title = isNew ? tr('Add a product') : tr('Edit product')
+  const title = isNew ? tr('New item') : tr('Edit {what}', { what: tr(word) })
   return (
     <DockPanel title={title} onClose={onClose} footer={<>
       {!isNew && <button className="btn btn-ghost mr-auto text-danger" onClick={() => setConfirmDel(true)}><Trash2 className="h-4 w-4" /> {tr('Delete')}</button>}
       <button className="btn btn-ghost" onClick={() => { if (isNew) clearDraftGroup('product.'); onClose() }}>{tr('Cancel')}</button>
-      <button className="btn btn-primary" disabled={save.isPending} onClick={submit}>{save.isPending && <Spinner />} {isNew ? tr('Add product') : tr('Save changes')}</button></>}>
+      <button className="btn btn-primary" disabled={save.isPending} onClick={submit}>{save.isPending && <Spinner />} {isNew ? <><Check className="h-4 w-4" /> {item === 'service' ? tr('Save this service') : tr('Save this product')}</> : tr('Save changes')}</button></>}>
       <div className="space-y-4" ref={body}>
         
         {error && <div className="rounded-xl border border-danger/30 bg-danger-soft px-3.5 py-2.5 text-sm font-medium text-danger">{error}</div>}
-        <Field label={tr('Product name')} required error={tried ? nameErr : undefined}><input maxLength={120} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={tr('Product name')} autoFocus={isNew} /></Field>
+        <Field label={tr('Is it a product or a service?')}><Segmented value={item} onChange={(v) => setItem(v as ItemKind)} options={[{ value: 'product', label: tr('Product') }, { value: 'service', label: tr('Service') }]} /></Field>
+        <Field label={tr('Name')} required error={tried ? nameErr : undefined}><input maxLength={120} className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder={item === 'service' ? tr('e.g. Haircut, Home cleaning, Consultation') : tr('Name')} autoFocus={isNew} /></Field>
         <Field label={tr('Category')} hint={tr('Type a new one or pick yours')}><CategoryField value={category} onChange={setCategory} options={categories} placeholder={tr('Category')} /></Field>
         <Field label={tr('Description')} hint={tr('What the assistant can say about it')}><textarea maxLength={1000} className="textarea min-h-[84px]" value={description} onChange={(e) => setDescription(e.target.value)} placeholder={tr('Description')} /></Field>
         <div><h3 className="font-display text-base font-bold">{tr('Pictures')}</h3>
-          <div className="mt-2">{isNew ? <p className="text-sm text-muted">{tr('Save the product first, then add up to 2 pictures.')}</p> : <Pictures productId={(product as Product).id} />}</div></div>
+          <div className="mt-2">{isNew ? <p className="text-sm text-muted">{tr('Save it first, then add up to 2 pictures.')}</p> : <Pictures productId={(product as Product).id} />}</div></div>
 
         <label className="flex items-center justify-between gap-4 rounded-xl border border-line px-3.5 py-3 text-sm font-semibold"><span>{tr('For sale')}<span className="block text-[13px] font-normal text-muted">{tr('When hidden, the assistant will not offer it')}</span></span><Switch checked={active} onChange={setActiveFlag} label={tr('For sale')} /></label>
 
@@ -305,11 +313,11 @@ function ProductPanel({ product, categories, onClose }: { product: Product | 'ne
           </div></div>}
         {multi && <div className="flex items-center justify-between"><h3 className="font-display text-base font-bold">{tr('Variants')}</h3></div>}
         {vs.map((v, i) => (
-          <VariantEditor key={v.id ?? `n${i}`} d={v} kind={kind} single={!multi} set={(p) => setV(i, p)} canRemove={multi} errors={varErr(i)}
+          <VariantEditor key={v.id ?? `n${i}`} d={v} kind={kind} item={item} single={!multi} set={(p) => setV(i, p)} canRemove={multi} errors={varErr(i)}
             simple={simple ? { setKind, onParseError: setTextErr, showAll: () => setClassic(true), startChoice: isNew ? shopDefault : undefined } : undefined}
             onRemove={() => { if (v.id) setRemoved((r) => [...r, v.id!]); setVs((a) => a.filter((_, j) => j !== i)) }} />
         ))}
-        <button type="button" className="btn btn-soft btn-sm" onClick={() => setVs((a) => [...a, { ...blank(false), disclosure: kind }])}><Plus className="h-3.5 w-3.5" /> {tr('Add a variant (size, colour…)')}</button>
+        <button type="button" className="btn btn-soft btn-sm" onClick={() => setVs((a) => [...a, { ...blank(false), disclosure: kind }])}><Plus className="h-3.5 w-3.5" /> {item === 'service' ? tr('Add an option (e.g. Basic, Premium)') : tr('Add a variant (size, colour…)')}</button>
         <p className="flex items-start gap-2 rounded-xl bg-surface2 px-3.5 py-3 text-[12.5px] text-muted"><Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" />{tr('Your lowest price is stored separately and is never shown again, not even to you. The assistant can’t see it either; only the pricing engine can, and it never goes below it.')}</p>
       </div>
       <Confirm open={confirmDel} title={tr('Delete this product?')} body={tr('Existing conversations keep their history. The assistant will stop offering it.')} confirmLabel={tr('Delete')} danger busy={del.isPending} onClose={() => setConfirmDel(false)} onConfirm={() => del.mutate()} />
@@ -371,8 +379,10 @@ export default function Products() {
   const badges = (p: Product) => {
     const { def, neg, floor, ai } = summary(p)
     return (<>
-      {def?.availability === 'out_of_stock' && <Badge tone="red">{tr('Out of stock')}</Badge>}
-      {def?.availability === 'limited' && <Badge tone="amber">{tr('Limited')}</Badge>}
+      <Badge tone="gray">{p.kind === 'service' ? tr('Service') : tr('Product')}</Badge>
+      {p.kind !== 'service' && def?.availability === 'out_of_stock' && <Badge tone="red">{tr('Out of stock')}</Badge>}
+      {p.kind !== 'service' && def?.availability === 'limited' && <Badge tone="amber">{tr('Limited')}</Badge>}
+      {p.kind === 'service' && def?.duration_min && <Badge tone="gray">{DURATIONS.find((o) => o.value === String(def.duration_min))?.label ?? `${def.duration_min} min`}</Badge>}
       {neg ? <Badge tone="amber">{tr('Bargaining allowed')}</Badge> : <Badge tone="gray">{tr('Fixed price')}</Badge>}
       {floor && <Badge tone="green"><Lock className="h-3 w-3" /> {tr('Floor protected')}</Badge>}
       {ai && <Badge tone="blue">{tr('AI negotiates')}</Badge>}
@@ -387,7 +397,7 @@ export default function Products() {
   const docked = open !== null
 
   return (
-    <div className={cx('mx-auto space-y-5 px-4 py-6 lg:px-8 lg:py-8', docked ? 'max-w-[1560px]' : 'max-w-[1180px]')}>
+    <div className="page">
       <div><h1 className="text-[28px] font-extrabold">{t('nav.products', 'Products')}</h1><p className="text-[15px] text-muted">{tr('What the assistant can sell, and exactly how it may talk about price.')}</p></div>
 
       <div className="lg:flex lg:items-start lg:gap-6">

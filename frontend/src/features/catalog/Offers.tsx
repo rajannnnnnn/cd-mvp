@@ -206,7 +206,7 @@ export default function Offers() {
   const when = (o: Offer) => (o.starts_at || o.ends_at ? `${dateOnly(o.starts_at) || tr('now')} → ${dateOnly(o.ends_at) || tr('open-ended')}` : tr('No dates'))
 
   return (
-    <div className={cx('mx-auto space-y-5 px-4 py-6 lg:px-8 lg:py-8', docked ? 'max-w-[1560px]' : 'max-w-[1180px]')}>
+    <div className="page">
       <div><h1 className="text-[28px] font-extrabold">{t('nav.offers', 'Offers')}</h1><p className="text-[15px] text-muted">{tr('Deals the assistant may mention. It only uses offers you create here.')}</p></div>
 
       <div className="lg:flex lg:items-start lg:gap-6">

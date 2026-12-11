@@ -13,7 +13,7 @@ export default function Analytics() {
   const a = q.data
   const k = a?.kpis; const p = a?.previous
   return (
-    <div className="mx-auto max-w-[1100px] space-y-5 px-4 py-6 lg:px-8 lg:py-8">
+    <div className="page">
       <SectionTabs tabs={INSIGHT_TABS()} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div><h1 className="text-[28px] font-extrabold">{tr('Analytics')}</h1><p className="text-[15px] text-muted">{tr('How your WhatsApp sales are going, compared with the period before.')}</p></div>

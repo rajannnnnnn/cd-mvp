@@ -132,7 +132,7 @@ export default function Inbox() {
   }
   const label = (n: string, c: number) => <span className="inline-flex items-center gap-1.5">{n}{c > 0 && <span className="rounded-full bg-danger px-1.5 text-[11px] font-bold leading-4 text-white">{c}</span>}</span>
   return (
-    <div className="mx-auto max-w-[880px] space-y-5 px-4 py-6 lg:px-8 lg:py-8">
+    <div className="page">
       <div><h1 className="text-[28px] font-extrabold">{t('nav.inbox', 'For you')}</h1><p className="text-[15px] text-muted">{tr('Things only you can do. The assistant keeps everything else moving.')}</p></div>
       <Segmented value={tab} onChange={setTab} options={[{ value: 'handoffs', label: label('Customers waiting', counts.handoffs) }, { value: 'deals', label: label('To confirm', counts.deals) }, { value: 'gaps', label: label('Questions', counts.gaps) }]} />
       {tab === 'handoffs' && <Handoffs />}{tab === 'deals' && <Deals />}{tab === 'gaps' && <Gaps />}

@@ -110,12 +110,12 @@ export default function BillingPage() {
       const w = window.open('', '_blank'); if (w) { w.document.open(); w.document.write(r.data as string); w.document.close() }
     } catch (e) { toast((e as Error).message, 'error') }
   }
-  if (role !== 'owner') return <div className="mx-auto max-w-xl px-4 py-16"><div className="card"><EmptyState icon={<CreditCard className="h-6 w-6" />} title={tr('Billing is for account owners')} body={tr('Ask an account owner to open Billing.')} /></div></div>
+  if (role !== 'owner') return <div className="page page-form"><div className="card"><EmptyState icon={<CreditCard className="h-6 w-6" />} title={tr('Billing is for account owners')} body={tr('Ask an account owner to open Billing.')} /></div></div>
   const d = b.data
   const plans = catalogue.plans as Plan[]
   const choose = () => document.getElementById('plans')?.scrollIntoView({ behavior: 'smooth' })
   return (
-    <div className="mx-auto max-w-[1040px] space-y-6 px-4 py-6 lg:px-8 lg:py-8">
+    <div className="page">
       <div><h1 className="text-[28px] font-extrabold">{tr('Billing')}</h1><p className="text-[15px] text-muted">{tr('Your plan, usage and invoices.')}</p></div>
       {b.error && <ErrorNote error={b.error} retry={() => b.refetch()} />}
       {b.isLoading && <Skeleton className="h-40 rounded-2xl" />}

@@ -54,7 +54,7 @@ export default function Home() {
 
 
   return (
-    <div className="mx-auto max-w-[1180px] space-y-6 px-4 py-6 lg:px-8 lg:py-8">
+    <div className="page">
       {/* ------------- greeting */}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">

@@ -26,16 +26,16 @@ export function Pictures({ productId, canEdit = true }: { productId?: string; ca
   })
   const items = list.data ?? []
   const file = useRef<HTMLInputElement>(null)
-  const [desc, setDesc] = useState('')
+  const [fresh, setFresh] = useState<string | null>(null)          // the picture just added: its description box gets the cursor
   const refresh = () => qc.invalidateQueries({ queryKey: key })
 
   const add = useMutation({
     mutationFn: async (f: File) => {
-      const fd = new FormData(); fd.append('file', f); if (desc.trim()) fd.append('description', desc.trim())
+      const fd = new FormData(); fd.append('file', f)
       const opts = { body: fd as any, bodySerializer: (b: unknown) => b as FormData }
       return business ? ok(api.POST('/api/v1/business/pictures', opts as any)) : ok(api.POST('/api/v1/products/{product_id}/pictures', { params: { path: { product_id: productId! } }, ...opts } as any))
     },
-    onSuccess: () => { setDesc(''); refresh(); toast(tr('Picture added')) },
+    onSuccess: (p) => { setFresh((p as Picture)?.id ?? null); refresh() },
     onError: (e) => toast((e as Error).message, 'error'),
   })
   const pick = (f: File | undefined) => {
@@ -56,36 +56,36 @@ export function Pictures({ productId, canEdit = true }: { productId?: string; ca
     onSuccess: () => { refresh(); toast(tr('Picture removed')) }, onError: (e) => toast((e as Error).message, 'error'),
   })
 
+  // Pick a picture first; its description box appears next to it, with the cursor already there.
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-3">
+      {items.length > 0 && <ul className="space-y-3">
         {items.map((p) => (
-          <figure key={p.id} className={cx('relative w-[180px] overflow-hidden rounded-xl border bg-surface', p.is_welcome ? 'border-brand ring-2 ring-brand/20' : 'border-line', p.ai_unsuitable && 'opacity-70')}>
-            <img src={p.url} alt={p.description ?? p.ai_description ?? tr('Picture')} className="h-[120px] w-full object-cover" loading="lazy" />
-            <figcaption className="space-y-1.5 p-2">
-              <label className="block text-[11px] font-semibold text-muted">{tr('Your description')}
-                <textarea maxLength={300} rows={2} disabled={!canEdit} className="mt-0.5 w-full resize-none rounded-md bg-surface2/50 px-1.5 py-1 text-xs font-normal text-ink outline-none placeholder:text-muted focus:ring-1 focus:ring-brand"
-                  defaultValue={p.description ?? ''} placeholder={business ? tr('e.g. Our place on MG Road') : tr('e.g. Blue cotton kurta, front view')}
-                  onBlur={(e) => { const v = e.target.value.trim(); if (v !== (p.description ?? '')) edit.mutate({ id: p.id, body: { description: v || null } }) }} />
-              </label>
+          <li key={p.id} className={cx('grid grid-cols-[96px_minmax(0,1fr)] gap-3 rounded-xl border bg-surface p-2.5', p.is_welcome ? 'border-brand ring-2 ring-brand/20' : 'border-line', p.ai_unsuitable && 'opacity-70')}>
+            <img src={p.url} alt={p.description ?? p.ai_description ?? tr('Picture')} className="h-24 w-24 rounded-lg object-cover" loading="lazy" />
+            <div className="min-w-0 space-y-1.5">
+              <textarea maxLength={300} rows={2} disabled={!canEdit} autoFocus={p.id === fresh} aria-label={tr('What does this picture show?')}
+                className="textarea !min-h-0 text-sm" defaultValue={p.description ?? ''}
+                placeholder={business ? tr('What does this picture show? e.g. Our place on MG Road') : tr('What does this picture show? e.g. Blue cotton kurta, front view')}
+                onBlur={(e) => { const v = e.target.value.trim(); if (v !== (p.description ?? '')) edit.mutate({ id: p.id, body: { description: v || null } }) }} />
               <AiReading p={p} />
-              {business && <label className="flex items-center gap-2 text-[11px] font-semibold"><Switch checked={p.is_welcome} disabled={!canEdit || !!p.ai_unsuitable} onChange={(v) => edit.mutate({ id: p.id, body: { is_welcome: v } })} label={tr('Welcome picture')} /><Star className="h-3 w-3" />{tr('Welcome picture')}</label>}
-            </figcaption>
-            {canEdit && <button type="button" aria-label={tr('Remove picture')} className="absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-full bg-surface/90 text-danger shadow" disabled={remove.isPending} onClick={() => remove.mutate(p)}><Trash2 className="h-3.5 w-3.5" /></button>}
-          </figure>))}
-        {canEdit && items.length < max && (
-          <div className="flex w-[180px] flex-col gap-2">
-            <input maxLength={300} className="input !py-1.5 text-xs" value={desc} onChange={(e) => setDesc(e.target.value)}
-              placeholder={business ? tr('Describe it (e.g. our front entrance)') : tr('Describe it (e.g. front view)')} aria-label={tr('Description of the picture')} />
-            <button type="button" disabled={add.isPending} onClick={() => file.current?.click()} className="grid h-[120px] place-items-center rounded-xl border border-dashed border-line bg-surface2/50 text-sm font-semibold text-muted transition hover:border-brand hover:text-brand-ink">
-              {add.isPending ? <Spinner /> : <span className="grid place-items-center gap-1"><ImagePlus className="h-6 w-6" />{tr('Add a picture')}</span>}
-            </button>
-            <input ref={file} type="file" accept="image/jpeg,image/png" className="hidden" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
-          </div>)}
-      </div>
+              <div className="flex flex-wrap items-center gap-3">
+                {business && <label className="flex items-center gap-2 text-[12.5px] font-semibold"><Switch checked={p.is_welcome} disabled={!canEdit || !!p.ai_unsuitable} onChange={(v) => edit.mutate({ id: p.id, body: { is_welcome: v } })} label={tr('Send as a welcome to new customers')} /><Star className="h-3.5 w-3.5" />{tr('Send as a welcome to new customers')}</label>}
+                <span className="flex-1" />
+                {canEdit && <button type="button" className="btn btn-ghost btn-sm text-danger" disabled={remove.isPending} onClick={() => remove.mutate(p)}><Trash2 className="h-3.5 w-3.5" /> {tr('Remove')}</button>}
+              </div>
+            </div>
+          </li>))}
+      </ul>}
+      {canEdit && items.length < max && (<>
+        <button type="button" disabled={add.isPending} onClick={() => file.current?.click()} className="grid h-24 w-24 place-items-center rounded-xl border border-dashed border-line bg-surface2/50 text-muted transition hover:border-brand hover:text-brand-ink" aria-label={tr('Add a picture')} title={tr('Add a picture')}>
+          {add.isPending ? <Spinner /> : <ImagePlus className="h-6 w-6" />}
+        </button>
+        <input ref={file} type="file" accept="image/jpeg,image/png" className="hidden" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
+      </>)}
       <p className="text-xs text-muted">{business
-        ? tr('Up to 3 pictures of your business, such as your entrance, your work or your team. Turn on “Welcome picture” on one, and the assistant sends it with its first reply to a new customer.')
-        : tr('Up to 2 pictures. The assistant sends one when a customer wants to see this item.')} {tr('Describe each picture so the assistant knows what the customer is looking at. JPEG or PNG, up to 5 MB.')}</p>
+        ? tr('Up to 3 pictures, such as your entrance, your work or your team. One can be sent as a welcome to every new customer.')
+        : tr('Up to 2 pictures. The assistant sends one when a customer wants to see this item.')} {tr('JPEG or PNG, up to 5 MB.')}</p>
     </div>
   )
 }
