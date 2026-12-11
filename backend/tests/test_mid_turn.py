@@ -125,19 +125,19 @@ async def test_a_message_that_lands_while_the_send_is_being_prepared_cancels_it_
     assert await sim_texts(world, shop, phone) == before                                   # nothing reached the customer
 
 
-# ---------------------------------------------------------------- no human pacing; one to two seconds between the messages of one reply
+# ---------------------------------------------------------------- no deliberate delay; parts 300 ms apart only to keep their order (ADR 0068)
 
-def test_the_defaults_have_no_reading_or_typing_wait_and_a_one_to_two_second_gap_between_parts():
+def test_the_defaults_have_no_reading_or_typing_wait_and_a_300_ms_gap_between_parts():
     assert TIMING_PARAMS["read_delay"]["max_ms"] == 0 and TIMING_PARAMS["typing_ms_per_char"]["max_ms"] == 0
-    assert (TIMING_PARAMS["part_gap"]["min_ms"], TIMING_PARAMS["part_gap"]["max_ms"]) == (1000, 2000)
+    assert (TIMING_PARAMS["part_gap"]["min_ms"], TIMING_PARAMS["part_gap"]["max_ms"]) == (300, 300)
 
 
-def test_a_reply_leaves_at_once_and_its_parts_follow_one_to_two_seconds_apart():
+def test_a_reply_leaves_at_once_and_its_parts_follow_300_ms_apart():
     acts = plan_delivery(["first part", "second part", "third part"], None, TIMING_PARAMS)
     sends = [a for a in acts if a.action == "send_text"]
     assert [a.part_index for a in sends] == [0, 1, 2] and sends[0].delay_ms == 0 and acts[0].action == "mark_read" and acts[0].delay_ms == 0
     gaps = [sends[1].delay_ms - sends[0].delay_ms, sends[2].delay_ms - sends[1].delay_ms]
-    assert all(1000 <= g <= 2000 for g in gaps), gaps
+    assert all(g == 300 for g in gaps), gaps
     # the typing indicator was already showing while the words were written: the first part still leaves without an extra beat
     acts = plan_delivery(["only part"], None, TIMING_PARAMS, include_read=False, elapsed_ms=3000)
     assert [a for a in acts if a.action == "send_text"][0].delay_ms == 0

@@ -502,8 +502,15 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     - Same width on every page at every zoom: form pages use the full frame, Settings tabs line up, the scrollbar is always shown.
     - The plan's number limit was checked as the app's own login: it refuses a number over the limit. It sees nothing only inside
       migrations, which never add numbers, so it is left as is.
+    - The business's "everything else" text now answers questions that match no fixed field too (it was never consulted for those).
+      When it does not hold the answer, the writer says so (`not_in_own_words`) and the question goes to For you → Unanswered
+      questions with a hand-over, as before the text existed.
+    - Short answers stay one message; a customer writing in short bursts still gets short bursts (ADR 0026 kept, ADR 0069).
+    - The update script moves an existing computer's writer effort from the old default (medium) to low once.
+    - Tests (bench Postgres, targeted only): reply shape 16, own words and kinds 5 (new), onboarding 4, migrations 2 (new: a database
+      at 0040 with data updates to today), timing, timers, catalog, writer context, API, business-info flow: all pass. Evaluation
+      scenarios at low writer effort: 37 of 37 pass.
     **Open:**
-    - Answer quality at low writer effort: run the evaluation scenarios once (ask first).
     - When a business wrote "everything else", questions not in the fixed fields no longer ping the business (the writer answers from the
       text or says it will check); a gap the text does not cover is not recorded. Revisit if owners miss questions.
     - Targeted tests for the changed areas (catalog kinds, onboarding API, delivery planner, policy) not run yet: ask the founder first.

@@ -1,7 +1,7 @@
 """How a reply is split into WhatsApp messages (ADR 0026, revised by ADR 0069).
 
-People on WhatsApp send a longer answer as a few short messages, not one block. So: the writer's own parts are kept as it wrote them,
-and a single long part is cut at paragraph ends, then sentence ends, into messages of about `split_over_chars` characters, at most
+People on WhatsApp send a longer answer as a few short messages, not one block. A short answer is one message, unless the customer
+writes in short bursts (then the writer's parts are mirrored back). A longer answer keeps the writer's parts, and a single long part is cut at paragraph ends, then sentence ends, into messages of about `split_over_chars` characters, at most
 `max_parts` messages (overflow joins the last one, nothing is dropped). A short answer stays one message.
 
 Pure and deterministic: it only cuts at whitespace between the writer's sentences and never changes a word, so the price checks that
@@ -52,14 +52,16 @@ def split_long(text: str, limit: int, max_parts: int) -> list[str]:
 
 def shape_reply(parts: list[str], customer_texts: list[str], *, max_parts: int = 3, split_over_chars: int = 160,
                 burst_chars: int = 80) -> list[str]:
-    """`customer_texts` and `burst_chars` are kept for the call signature; the writer already mirrors the customer's rhythm."""
-    del customer_texts, burst_chars
     parts = [p.strip() for p in parts if p and p.strip()]
     if not parts:
         return []
     if max_parts <= 1:
         return [JOIN.join(parts)]
-    if len(parts) == 1:
+    said = [t.strip() for t in customer_texts if t and t.strip()]
+    bursty = len(said) >= 2 and all(len(t) <= burst_chars for t in said)    # a customer writing in short bursts gets short bursts back (ADR 0026)
+    if not bursty and sum(len(p) for p in parts) <= split_over_chars:     # a short answer is one message, however the writer cut it
+        return [JOIN.join(parts)]
+    if len(parts) == 1:                                                    # one long block: cut at sentence ends (ADR 0069)
         parts = split_long(parts[0], split_over_chars, max_parts)
     if len(parts) > max_parts:                       # the ceiling: overflow joins the last message, nothing is dropped
         parts = [*parts[: max_parts - 1], JOIN.join(parts[max_parts - 1:])]

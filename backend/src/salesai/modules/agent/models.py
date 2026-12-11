@@ -82,6 +82,7 @@ class PlannerOutput(_M):
 class WriterOutput(_M):
     parts: list[str] = Field(min_length=1, max_length=4)
     reaction_emoji: str | None = None
+    not_in_own_words: bool = False     # the business's own description did not say what was asked: the question is logged and the business pinged
 
 
 class CheckOutput(_M):

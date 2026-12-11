@@ -199,11 +199,12 @@ async def test_offers_and_style_examples(world, client):
 
 async def test_business_settings_validation_and_audit(world, client):
     shop, tok = await owner(world, client)
-    ok = await client.patch(f"{V1}/business", headers=hdr(tok), json={"conversation_settings": {"max_wait_ms": 9000, "business_hours_behavior": "slower"}, "profile": {"address": "New address"}})
+    ok = await client.patch(f"{V1}/business", headers=hdr(tok), json={"conversation_settings": {"max_wait_ms": 9000}, "profile": {"address": "New address"}})
     assert ok.status_code == 200 and ok.json()["conversation_settings"]["max_wait_ms"] == 9000 and ok.json()["profile"]["address"] == "New address"
     assert ok.json()["profile"]["hours"] == PROFILE["hours"]                       # patch, not replace
     for bad in ({"conversation_settings": {"max_wait_ms": 10}}, {"conversation_settings": {"nudge_after_minutes": 2000}},
-                {"timing_params": {"read_delay": {"mu": 3, "sigma": 0.2, "min_ms": 500, "max_ms": 100}}}, {"timezone": "Mars/Base"}, {"unknown": 1}):
+                {"timing_params": {"read_delay": {"mu": 3, "sigma": 0.2, "min_ms": 500, "max_ms": 100}}}, {"timezone": "Mars/Base"}, {"unknown": 1},
+                {"conversation_settings": {"business_hours_behavior": "slower"}}):          # no slowing down after hours (ADR 0068)
         assert (await client.patch(f"{V1}/business", headers=hdr(tok), json=bad)).status_code == 422, bad
     assert await world.q(shop, "SELECT 1 FROM audit_log WHERE action='conversation_settings.updated'")
 

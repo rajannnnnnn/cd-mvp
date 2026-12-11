@@ -450,6 +450,10 @@ class AgentService:
             usage.step("checks", "reply_checks", ok=result.ok, input={"parts": parts}, output=log["attempts"][-1])
             logging.getLogger("salesai.agent").info("reply checks: %s", "passed" if result.ok else "FAILED " + ", ".join(f"{f.check} ({f.detail[:60]})" for f in result.failures))
             if result.ok:
+                if res.output.not_in_own_words and plan.own_words_gap:     # the business's text did not answer it: log the question, ping the business
+                    q, note = plan.own_words_gap
+                    plan.gaps.append(q)
+                    plan.handoffs.append(("unknown_answer", note))
                 return parts, res.output.reaction_emoji or plan.reaction_emoji, log
             for name in result.checks():
                 VALIDATOR_REJECTIONS.labels(name).inc()

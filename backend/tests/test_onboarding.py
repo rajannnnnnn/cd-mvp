@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import uuid
 
+from salesai.modules.tenants.defaults import SALES_SETTINGS
 from tests.test_api import PRODUCT, V1, hdr, login
 
 NEW_PHONE = lambda: f"+9193{uuid.uuid4().int % 10**8:08d}"  # noqa: E731
@@ -34,7 +35,7 @@ async def test_new_number_creates_a_business_and_gets_owner_tokens(world, client
     assert (await client.get(f"{V1}/auth/me", headers=hdr(tok))).status_code == 401           # the setup session was ended
     b = (await client.get(f"{V1}/business", headers=hdr(owner))).json()
     assert b["status"] == "onboarding" and b["ai_enabled"] is False and b["plan"] == "trial"
-    assert b["profile"]["city"] == "Pune" and b["sales_settings"]["language_default"] == "hinglish"
+    assert b["profile"]["city"] == "Pune" and b["sales_settings"]["language_default"] == SALES_SETTINGS["language_default"]   # no one language preferred
     # a setup session cannot create a second business, an owner cannot use the setup call
     assert (await client.post(f"{V1}/onboarding/business", headers=hdr(owner), json={"name": "Another", "owner_name": "M"})).status_code == 403
 

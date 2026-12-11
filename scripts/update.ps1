@@ -63,6 +63,15 @@ if (-not $LlmKey -and -not (Has-Key)) { $LlmKey = Read-Key 'There is no AI key s
 # a key given on the command line is saved for good (the agent's settings file), so later runs never ask again
 if ($LlmKey) { Save-Key $LlmKey; Write-Host 'The model key was saved in deploy\agent\.env.' -ForegroundColor Green }
 
+# a default that changed (ADR 0070): the writer at medium effort was the old default and took 8-20 s a reply; low is about 1 s
+foreach ($f in @('deploy\agent\.env', 'deploy\all.env')) {
+  if ((Test-Path $f) -and (Select-String -Path $f -Pattern '^LLM_EFFORT_WRITER=medium\s*$' -Quiet)) {
+    $lines = @(Get-Content $f) | ForEach-Object { if ($_ -match '^LLM_EFFORT_WRITER=medium\s*$') { 'LLM_EFFORT_WRITER=low' } else { $_ } }
+    Set-Content -Path $f -Value $lines -Encoding UTF8
+    Write-Host "Faster replies: the writer's thinking effort was set to low in $f." -ForegroundColor Green
+  }
+}
+
 # the local database container may be stopped (Docker restarted, or someone stopped everything): start it and wait until it takes connections
 if (-not $ownDb -and -not (@(docker ps --format '{{.Names}}') -contains 'chatdeal-pg')) {
   Write-Host '== Starting the database' -ForegroundColor Cyan
