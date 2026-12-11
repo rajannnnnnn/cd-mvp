@@ -1,5 +1,5 @@
 # One-time setup, run with Postgres SUPERUSER credentials (never stored): creates the database, the five app roles (with fresh passwords),
-# writes the five deploy\<part>\.env files with the database URLs and the secrets you generate yourself, and runs the migrations (the tables).
+# writes the database URLs and the secrets you generate yourself into deploy\all.env (the one settings file, ADR 0071), and runs the migrations (the tables).
 # The app parts only ever get their own limited logins; the superuser is used here and nowhere else.
 #
 #   Postgres in Docker (no psql needed on this PC):
@@ -40,6 +40,8 @@ function Get-EnvValue([string]$part, [string]$key) {
   return $v
 }
 function Keep-Or-New([string]$key, [scriptblock]$make) {
+  $f = Join-Path $deploy 'all.env'
+  if (Test-Path $f) { $m = Select-String -Path $f -Pattern "^$key=(.+)$" | Select-Object -First 1; if ($m -and -not $m.Matches[0].Groups[1].Value.Trim().StartsWith('#')) { return $m.Matches[0].Groups[1].Value.Trim() } }
   foreach ($p in $parts) { $v = Get-EnvValue $p $key; if ($v) { return $v } }
   return (& $make)
 }
@@ -82,37 +84,24 @@ foreach ($r in 'owner', 'user', 'pricing', 'system', 'console') { $pw[$r] = New-
 $sql = Get-Content -Raw (Join-Path $root 'db\bootstrap_roles.sql')
 Invoke-Psql $Database @('-v', "owner_pw=$($pw.owner)", '-v', "user_pw=$($pw.user)", '-v', "pricing_pw=$($pw.pricing)", '-v', "system_pw=$($pw.system)", '-v', "console_pw=$($pw.console)") $sql
 
-Write-Host '3/4  Writing deploy\<part>\.env (existing secrets are kept) ...'
-$jwt = Keep-Or-New 'JWT_SECRET' { New-Hex 32 }
-$otp = Keep-Or-New 'OTP_SECRET' { New-Hex 32 }
-$adminJwt = Keep-Or-New 'ADMIN_JWT_SECRET' { New-Hex 32 }
-$master = Keep-Or-New 'MASTER_KEY' { New-Base64 32 }
-$verify = Keep-Or-New 'META_VERIFY_TOKEN' { New-Hex 16 }
+Write-Host '3/4  Writing the database logins into deploy\all.env (the one settings file; existing secrets are kept) ...'
 function Url([string]$role, [string]$pass) { "postgresql://app_${role}:$pass@${AppDbHost}:$AppDbPort/$Database" + $(if ($SslMode) { "?sslmode=$SslMode" } else { '' }) }
-$common = @{
-  DATABASE_URL = Url 'user' $pw.user; SYSTEM_DATABASE_URL = Url 'system' $pw.system
+$values = [ordered]@{
+  DATABASE_URL = Url 'user' $pw.user; SYSTEM_DATABASE_URL = Url 'system' $pw.system; PRICING_DATABASE_URL = Url 'pricing' $pw.pricing
+  CONSOLE_DATABASE_URL = Url 'console' $pw.console
+  MIGRATION_DATABASE_URL = Url 'owner' $pw.owner        # the schema owner's login: in the one file, but only the migration job's compose passes it on (ADR 0050)
+  JWT_SECRET = Keep-Or-New 'JWT_SECRET' { New-Hex 32 }; OTP_SECRET = Keep-Or-New 'OTP_SECRET' { New-Hex 32 }
+  ADMIN_JWT_SECRET = Keep-Or-New 'ADMIN_JWT_SECRET' { New-Hex 32 }; MASTER_KEY = Keep-Or-New 'MASTER_KEY' { New-Base64 32 }
+  META_VERIFY_TOKEN = Keep-Or-New 'META_VERIFY_TOKEN' { New-Hex 16 }
 }
-$extra = @{
-  web = @{ JWT_SECRET = $jwt; OTP_SECRET = $otp }
-  gateway = @{ MASTER_KEY = $master; META_VERIFY_TOKEN = $verify }
-  agent = @{ PRICING_DATABASE_URL = Url 'pricing' $pw.pricing }
-  admin = @{ CONSOLE_DATABASE_URL = Url 'console' $pw.console; JWT_SECRET = $jwt; OTP_SECRET = $otp; ADMIN_JWT_SECRET = $adminJwt; MASTER_KEY = $master }
-  db = @{ MIGRATION_DATABASE_URL = Url 'owner' $pw.owner }      # the schema owner's login: the migration job holds it and no other part (ADR 0050)
+$allFile = Join-Path $deploy 'all.env'
+$text = if (Test-Path $allFile) { [System.IO.File]::ReadAllText($allFile) } else { '' }
+foreach ($k in $values.Keys) {
+  $line = "$k=$($values[$k])"
+  if ($text -match "(?m)^$k=") { $text = [regex]::Replace($text, "(?m)^$k=.*$", { param($m) $line }) } else { $text = $text.TrimEnd() + "`r`n$line`r`n" }
 }
-foreach ($p in $parts) {
-  $dir = Join-Path $deploy $p
-  $envFile = Join-Path $dir '.env'
-  $text = if (Test-Path $envFile) { Get-Content -Raw $envFile } else { Get-Content -Raw (Join-Path $dir '.env.example') }
-  $values = @{}; foreach ($k in $common.Keys) { $values[$k] = $common[$k] }; foreach ($k in $extra[$p].Keys) { $values[$k] = $extra[$p][$k] }
-  foreach ($k in $values.Keys) {
-    $line = "$k=$($values[$k])"
-    if ($text -match "(?m)^$k=") { $text = [regex]::Replace($text, "(?m)^$k=.*$", { param($m) $line }) } else { $text = $text.TrimEnd() + "`r`n$line`r`n" }
-  }
-  if ($p -ne 'db') { $text = [regex]::Replace($text, '(?m)^MIGRATION_DATABASE_URL=.*?
-?', '') }      # an older run put the schema owner's login in every part: take it out again (ADR 0050)
-  [System.IO.File]::WriteAllText($envFile, $text, (New-Object System.Text.UTF8Encoding($false)))
-  Write-Host "     wrote deploy\$p\.env"
-}
+[System.IO.File]::WriteAllText($allFile, $text.TrimStart(), (New-Object System.Text.UTF8Encoding($false)))
+Write-Host '     wrote deploy\all.env'
 
 if ($SkipMigrate) { Write-Host '4/4  Skipped the migrations (-SkipMigrate).' }
 else {

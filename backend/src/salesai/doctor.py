@@ -96,13 +96,13 @@ async def _tables(s: Settings) -> Check:
 
 
 async def _media(s: Settings) -> Check:
-    """Pictures (ADR 0064): with S3, a real write, read back and delete in the bucket. Kept in the database, fine for local work only:
-    WhatsApp cannot fetch a picture from a server it cannot reach."""
+    """Pictures (ADR 0064): S3 is required for every deployment (founder, 11 Dec 2026), a real write, read back and delete in the bucket.
+    WhatsApp fetches each picture from a link, so pictures kept in the database (MEDIA_STORAGE=db, the tests' setting) never deploy."""
     from salesai.media import MediaStore
     store = MediaStore(s)
     if store.backend != "s3":
-        return Check("pictures", "skip" if s.env == "dev" else "fail", "pictures are kept in the database (MEDIA_STORAGE=db): fine for local testing only",
-                     "Set MEDIA_STORAGE=s3 with S3_BUCKET and the keys (S3_REGION optional), so WhatsApp can fetch the pictures.")
+        return Check("pictures", "fail", "pictures are not in S3 (MEDIA_STORAGE=db)",
+                     "Set MEDIA_STORAGE=s3, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY (S3_REGION optional) in deploy/web, gateway and agent .env; the one command asks for them.")
     problem = await store.check_reachable()
     if problem:
         return Check("pictures", "fail", f"the S3 bucket {s.s3_bucket} could not be written and read: {problem}",
@@ -350,7 +350,7 @@ async def verify(s: Settings) -> list[Check]:
     out = [await _database(s), await _migrations(s), await _tables(s)]
     if role in ("api", "admin", "all"):
         out.append(await _separation(s))
-    if role in ("api", "all") or gateway:
+    if role in ("api", "all") or gateway or agent:      # the API stores pictures, the gateway and the agent send and read them
         out.append(await _media(s))
     if role in ("scheduler", "all"):
         out.append(await _alerts(s))

@@ -66,15 +66,23 @@ async def test_the_agents_deployment_check_fails_without_a_real_model_call(rt):
     agent = rt.settings.model_copy(update={"role": "worker", "worker_queues": "conversation.turns"})
     c = by_name(await run_checks(agent, deploy=True))
     assert c["model"].status == "fail" and "stand-in" in c["model"].detail            # the stand-in model is a skip in the plain doctor and a failure here
-    assert set(c) == {"database", "migrations", "model"}
+    assert set(c) == {"database", "migrations", "tables", "model", "picture reading", "pictures"}
 
 
 async def test_each_part_is_checked_for_what_it_needs_and_nothing_can_be_skipped(rt):
     api = by_name(await run_checks(rt.settings.model_copy(update={"role": "api"}), deploy=True))
-    assert set(api) == {"database", "migrations", "separation"} and all(c.status == "ok" for c in api.values()), api
+    assert set(api) == {"database", "migrations", "tables", "separation", "pictures"}, api
+    assert all(c.status == "ok" for n, c in api.items() if n != "pictures"), api
     mig = by_name(await run_checks(rt.settings.model_copy(update={"role": "migrate"}), deploy=True))
-    assert set(mig) == {"database", "migrations"} and all(c.status == "ok" for c in mig.values())
+    assert set(mig) == {"database", "migrations", "tables"} and all(c.status == "ok" for c in mig.values())
     assert not any(c.status == "skip" for c in api.values())
+
+
+async def test_pictures_not_in_s3_fail_every_deployment_even_in_dev(rt):
+    # founder, 11 Dec 2026: S3 is mandatory; pictures kept in the database (the tests' setting) never deploy
+    for role in ({"role": "api"}, {"role": "worker", "worker_queues": "conversation.turns"}, {"role": "worker", "worker_queues": "outbound.actions"}):
+        c = by_name(await run_checks(rt.settings.model_copy(update={**role, "env": "dev", "media_storage": "db"}), deploy=True))
+        assert c["pictures"].status == "fail" and "S3" in c["pictures"].detail, role
 
 
 async def test_the_gateways_deployment_check_needs_meta_reachable(rt):

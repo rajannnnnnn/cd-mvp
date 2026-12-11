@@ -206,6 +206,7 @@ class Settings(BaseSettings):
     # pictures (ADR 0064): product and business pictures, and the welcome picture sent at the start of a chat
     media_storage: Literal["db", "s3"] = Field("db", description="where pictures are kept: s3 for real use (WhatsApp fetches them from a presigned link); db for local development")
     s3_bucket: str = Field("", description="the S3 bucket for pictures (MEDIA_STORAGE=s3)")
+    startup_checks: bool = Field(True, description="each container checks the database, model, S3 and Meta for its role before it starts (off only in tests)")
     s3_region: str = Field("", description="the bucket's AWS region, e.g. ap-south-1; optional: empty = found from the bucket with the keys")
     s3_access_key_id: str = Field("", description="AWS access key for the bucket; empty = the machine's IAM role. Web and gateway parts")
     s3_secret_access_key: str = Field("", description="secret for S3_ACCESS_KEY_ID. Web and gateway parts")

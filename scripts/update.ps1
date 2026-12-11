@@ -1,253 +1,236 @@
-# THE ONE COMMAND for everyone: pull the latest code, then set up (first time) or update (every time after), and verify with real calls. Whatever is pushed must keep working through this command.
-# One-step update of a local stack to the latest code: pull, then for each part run the database migrations or rebuild and restart it, verify it with real calls, rebuild the phones simulator, show the addresses.
-# Run it from the repository folder: double-click "Update ChatDeal.cmd" (or right-click this file > Run with PowerShell, or:  powershell -ExecutionPolicy Bypass -File scripts\update.ps1 )
-#   -NoPull   do not run `git pull` (you already pulled, for example with GitHub Desktop)
-# Your settings (deploy\all.env, deploy\<part>\.env, tools\meta-sim\.env) and your data (database, simulator phones) are not touched: only the code and the images change.
-# A part that fails its verification does not stop the others: every part is tried, then the ones that are NOT done are listed and the script ends with an error.
-param([switch]$NoPull, [string]$LlmKey = '')      # -LlmKey: the model key; saved into deploygent\.env so later runs do not need it
+# THE ONE COMMAND behind chatdeal.ps1 (ADR 0071). Simple on purpose:
+#   1. on the chatdeal-mvp-launch-ready branch, pull
+#   2. ONE settings file, deploy\all.env (never an .env.example). The keys only a person has are asked for together, at the start:
+#      the LLM API key, the database URL, the S3 bucket name, the S3 access key, the S3 secret key. Everything else is made here.
+#   3. code changed since the last build (a pull brought something, or the first run): remove the containers and images and build once,
+#      properly. Nothing changed: recreate the containers from the images already here with the current settings (seconds, no build).
+#   4. every container checks what it depends on before it starts (database, model, S3, Meta or the simulator): it never runs half-working.
+#   5. the simulator (a separate plugin standing in for Meta) is started and a message from a pretend phone must reach the product.
+# Building needs no keys: an image is only code. The keys are read when a container starts.
+#   -NoPull   do not pull (you already did)        -LlmKey <key>   the LLM API key (saved; later runs do not ask)
+param([switch]$NoPull, [string]$LlmKey = '')
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..')
-$deploy = Join-Path (Get-Location) 'deploy'
+[Environment]::CurrentDirectory = (Get-Location).Path
+$Branch = 'chatdeal-mvp-launch-ready'
+$all = 'deploy\all.env'
+$utf8 = New-Object System.Text.UTF8Encoding($false)          # no byte-order mark: docker compose would read it as part of the first key
+function Say($m, $c = 'Cyan') { Write-Host $m -ForegroundColor $c }
 
+# ---------------------------------------------------------------- Docker running
 function Test-Engine { try { $null = docker version --format '{{.Server.Version}}' 2>$null; return ($LASTEXITCODE -eq 0) } catch { return $false } }
-if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Write-Host 'Docker is not installed. Install Docker Desktop first.' -ForegroundColor Red; exit 1 }
+if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Say 'Docker is not installed. Install Docker Desktop first.' 'Red'; exit 1 }
 if (-not (Test-Engine)) {
   $exe = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe'
-  if (Test-Path $exe) { Write-Host 'Starting Docker Desktop (about a minute) ...'; Start-Process $exe }
+  if (Test-Path $exe) { Say 'Starting Docker Desktop (about a minute) ...'; Start-Process $exe }
   for ($i = 0; $i -lt 60 -and -not (Test-Engine); $i++) { Start-Sleep 5 }
-  if (-not (Test-Engine)) { Write-Host 'Docker is not running. Open Docker Desktop, wait until it says "running", then run this again.' -ForegroundColor Red; exit 1 }
+  if (-not (Test-Engine)) { Say 'Docker is not running. Open Docker Desktop, wait until it says "running", then run this again.' 'Red'; exit 1 }
 }
 
+# ---------------------------------------------------------------- 1. the branch, then pull
+$cur = (git rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim()
+if ($cur -ne $Branch) {
+  Say "Switching to the $Branch branch (this folder was on $cur)." 'Yellow'
+  git fetch origin $Branch 2>&1 | Out-Null
+  git checkout $Branch 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { git checkout -b $Branch "origin/$Branch" 2>&1 | Out-Null }
+  if ((git rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim() -ne $Branch) { Say "Could not switch to ${Branch}: local changes are in the way." 'Red'; exit 1 }
+}
 if (-not $NoPull) {
-  Write-Host '== Getting the latest code' -ForegroundColor Cyan
+  Say '== Getting the latest code'
   $before = (Get-FileHash $PSCommandPath).Hash
   git pull --ff-only
-  if ($LASTEXITCODE -ne 0) { Write-Host 'git pull did not finish (you have local changes, or the branch moved). Fix that first, then run this again.' -ForegroundColor Red; exit 1 }
-  if ((Get-FileHash $PSCommandPath).Hash -ne $before) {          # this very script came in with the pull: run the new one, not the copy already loaded
-    Write-Host 'The update script itself changed: starting the new one.' -ForegroundColor Yellow
-    & powershell -ExecutionPolicy Bypass -File $PSCommandPath -NoPull
+  if ($LASTEXITCODE -ne 0) { Say 'git pull did not finish (local changes, or the branch moved). Fix that first, then run this again.' 'Red'; exit 1 }
+  if ((Get-FileHash $PSCommandPath).Hash -ne $before) {       # this very script came in with the pull: run the new one
+    Say 'The update script itself changed: starting the new one.' 'Yellow'
+    $a = @('-NoPull'); if ($LlmKey) { $a += @('-LlmKey', $LlmKey) }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @a
     exit $LASTEXITCODE
   }
 }
+$head = (git rev-parse HEAD 2>$null | Out-String).Trim()
 
-# Every settings file must exist, and every mandatory setting must be filled in, before anything is built. Only the real deploy\<part>\.env
-# files are ever read; an .env.example is never used as settings (setup copies it once into a real file, then fills it in).
-$names = @(docker ps -a --format '{{.Names}}')
-$ownDb = (Test-Path 'deploy\db\.env') -and (Select-String -Path 'deploy\db\.env' -Pattern '^CHATDEAL_DB_MODE=external' -Quiet)
-$mandatory = [ordered]@{
-  db      = @('DATABASE_URL', 'SYSTEM_DATABASE_URL', 'MIGRATION_DATABASE_URL')
-  web     = @('DATABASE_URL', 'SYSTEM_DATABASE_URL', 'JWT_SECRET', 'OTP_SECRET')
-  gateway = @('DATABASE_URL', 'SYSTEM_DATABASE_URL', 'META_APP_SECRET', 'META_VERIFY_TOKEN', 'MASTER_KEY')
-  agent   = @('DATABASE_URL', 'SYSTEM_DATABASE_URL', 'PRICING_DATABASE_URL', 'LLM_PROVIDER', 'OPENAI_COMPAT_API_KEY')
+# ---------------------------------------------------------------- 2. ONE settings file
+function Read-All {
+  $o = [ordered]@{}
+  if (Test-Path $all) { foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path $all))) {
+    if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = $Matches[2].Trim(); if ($v.StartsWith('#')) { $v = '' }; $v = ($v -replace '\s+#.*$', ''); $o[$Matches[1]] = $v } } }
+  return $o
 }
-function Get-Setting([string]$part, [string]$key) {      # the part's own file wins over deploy\all.env, as in stack.ps1; a value that is only a comment is empty
-  foreach ($f in @("deploy\$part\.env", 'deploy\all.env')) {
-    if (Test-Path $f) { foreach ($l in Get-Content $f) { if ($l -match "^$key=(.*)$") { $v = $Matches[1].Trim(); if ($v -and -not $v.StartsWith('#')) { return $v } } } }
+function Get-S([string]$k) { $v = $script:S[$k]; if ($v) { return [string]$v } else { return '' } }
+function Set-S([string]$k, [string]$v) { $script:S[$k] = $v; $script:dirty = $true }
+function Save-All {
+  $lines = @('# ChatDeal settings: the ONE file every part reads (written by the one command; edit a value here and run the command again).')
+  $lines += @($script:S.Keys | ForEach-Object { "$_=$($script:S[$_])" })
+  [System.IO.File]::WriteAllLines((Join-Path (Get-Location) $all), [string[]]$lines, $utf8)
+  $script:dirty = $false
+}
+$S = Read-All; $dirty = $false
+
+# Older installations kept settings in deploy\<part>\.env, and those won over deploy\all.env, so a value put in the common file was
+# silently ignored. Bring them in once (the part's value is the one that was running), then put the old files aside.
+$old = @('db', 'web', 'gateway', 'agent', 'admin') | Where-Object { Test-Path "deploy\$_\.env" }
+if ($old) {
+  foreach ($p in $old) {
+    foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path "deploy\$p\.env"))) {
+      if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = ($Matches[2].Trim() -replace '\s+#.*$', ''); if ($v -and -not $v.StartsWith('#')) { Set-S $Matches[1] $v } }
+    }
   }
-  return ''
-}
-function Missing-Settings {
-  $out = @()
-  foreach ($p in $mandatory.Keys) {
-    if (-not (Test-Path "deploy\$p\.env")) { $out += "deploy\$p\.env (the whole file)"; continue }
-    foreach ($k in $mandatory[$p]) { if (-not (Get-Setting $p $k)) { $out += "$k in deploy\$p\.env" } }
-  }
-  if (-not $ownDb -and -not (Test-Path 'tools\meta-sim\.env')) { $out += 'tools\meta-sim\.env (the whole file)' }
-  return $out
-}
-$miss = @(Missing-Settings | Where-Object { $_ -notlike 'OPENAI_COMPAT_API_KEY*' })      # the AI key is asked for below, on its own
-$noDb = -not $ownDb -and ($names -notcontains 'chatdeal-pg')
-if ($miss.Count -or $noDb) {
-  # Setup makes everything a person does not have to choose (database logins, secrets, the pretend-phone wiring) and keeps what is already
-  # there: your data, your keys, your secrets. It is the same step as the first time on a computer.
-  if ($noDb) { Write-Host '== No database container on this computer: setting it up (an existing data volume is kept)' -ForegroundColor Cyan }
-  else { Write-Host ('== Settings missing: ' + ($miss -join ', ') + '. Making them (nothing that is already set is changed).') -ForegroundColor Cyan }
-  $args2 = @(); if ($LlmKey) { $args2 += @('-LlmKey', $LlmKey) }
-  if ($noDb -and (Get-NetTCPConnection -LocalPort 5432 -State Listen -ErrorAction SilentlyContinue)) { $args2 += @('-PgPort', '5440'); Write-Host 'Port 5432 is used by another program: the database will use 5440.' -ForegroundColor Yellow }
-  & powershell -ExecutionPolicy Bypass -File scripts\fresh-start.ps1 @args2
-  exit $LASTEXITCODE
+  Save-All
+  $aside = "deploy\.old-settings\$(Get-Date -Format 'yyyyMMdd-HHmmss')"; New-Item -ItemType Directory -Force $aside | Out-Null
+  foreach ($p in $old) { Move-Item "deploy\$p\.env" "$aside\$p.env" }
+  Say "Settings are now in ONE file, $all. The old per-part files were moved to $aside." 'Green'
 }
 
-function Read-Key([string]$why) {
-  Write-Host $why -ForegroundColor Yellow
-  $s = Read-Host 'Paste the AI key (an OpenRouter key, it starts with sk-or-) and press Enter' -AsSecureString
-  return [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)).Trim()
+# The keys only a person has: asked for together, before anything else happens. (SES, Meta and vision keys join this list later, one line each.)
+$ask = [ordered]@{
+  OPENAI_COMPAT_API_KEY = @{ q = 'LLM API key (OpenRouter, starts with sk-or-)'; hide = $true }
+  DATABASE_ADMIN_URL    = @{ q = 'Database URL, e.g. postgresql://postgres:password@host:5432/salesai (add ?sslmode=require for a cloud database)'; hide = $true }
+  S3_BUCKET             = @{ q = 'S3 bucket name'; hide = $false }
+  S3_ACCESS_KEY_ID      = @{ q = 'S3 access key'; hide = $true }
+  S3_SECRET_ACCESS_KEY  = @{ q = 'S3 secret key'; hide = $true }
 }
-function Has-Key {
-  foreach ($f in @('deploy\agent\.env', 'deploy\all.env')) {
-    if (Test-Path $f) { foreach ($l in Get-Content $f) { if ($l -match '^OPENAI_COMPAT_API_KEY=(.+)$' -and -not $Matches[1].Trim().StartsWith('#') -and $Matches[1].Trim()) { return $true } } }
+if ($LlmKey) { Set-S 'OPENAI_COMPAT_API_KEY' $LlmKey.Trim() }
+$missing = @($ask.Keys | Where-Object { -not (Get-S $_) })
+if ($missing.Count) {
+  Say "`nNeeded before anything starts ($($missing.Count) of $($ask.Count) still empty; saved in $all, asked only once):" 'Yellow'
+  $n = 0; foreach ($k in $missing) { $n++; Write-Host "  $n. $($ask[$k].q)" }
+  Write-Host ''
+  foreach ($k in $missing) {
+    if ($ask[$k].hide) {
+      $sec = Read-Host "$($ask[$k].q) (hidden)" -AsSecureString
+      $v = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)).Trim()
+    } else { $v = (Read-Host $ask[$k].q).Trim() }
+    if (-not $v) { Say "${k} is still empty: nothing can start without it. Run this again when you have it." 'Red'; Save-All; exit 1 }
+    Set-S $k $v
   }
+  Save-All
+}
+$dbUrl = Get-S 'DATABASE_ADMIN_URL'
+if ($dbUrl -notmatch '^postgres(ql)?://') { Say "The database URL must start with postgresql:// (it is saved as DATABASE_ADMIN_URL in ${all}: fix it there or delete the line to be asked again)." 'Red'; exit 1 }
+
+# Everything else is made here, never copied from an example. A value that is already set is kept.
+function New-Hex([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join '' }
+function New-B64([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) }
+function Default([string]$k, $v) { if (-not (Get-S $k)) { Set-S $k ([string]$v) } }
+Default 'JWT_SECRET' (New-Hex 32); Default 'OTP_SECRET' (New-Hex 32); Default 'ADMIN_JWT_SECRET' (New-Hex 32); Default 'MASTER_KEY' (New-B64 32)
+Set-S 'APP_ENV' 'dev'                                        # Meta keys are not in yet: the simulator stands in for Meta, which needs dev mode
+Set-S 'MEDIA_STORAGE' 's3'                                   # pictures always in S3 (WhatsApp fetches each from a link); the region is found from the bucket
+Default 'META_GRAPH_VERSION' 'v21.0'
+Default 'LLM_PROVIDER' 'openai_compat'; Default 'OPENAI_COMPAT_BASE_URL' 'https://openrouter.ai/api/v1'; Default 'OPENAI_COMPAT_THINKING_TOKENS' '800'
+foreach ($k in 'LLM_MODEL_PLANNER', 'LLM_MODEL_WRITER', 'LLM_MODEL_CHECK') { Default $k 'openai/gpt-oss-20b' }
+Default 'LLM_EFFORT_PLANNER' 'low'; Default 'LLM_EFFORT_WRITER' 'low'
+if ((Get-S 'LLM_EFFORT_WRITER') -eq 'medium') { Set-S 'LLM_EFFORT_WRITER' 'low' }      # ADR 0070: medium took 8-20 s a reply
+Default 'WEB_PORT' '8085'; Default 'RECEIVE_PORT' '8001'
+Default 'ALLOWED_ORIGINS' "http://localhost:$(Get-S 'WEB_PORT')"
+Default 'WEBHOOK_UPSTREAM' "host.docker.internal:$(Get-S 'RECEIVE_PORT')"
+if ($dirty) { Save-All }
+
+# The database: ONE URL is given. Each part logs in with its own limited login on that same database (tenant isolation, INV: the main
+# login bypasses the row rules, so it never reaches a running part). Those logins are made from the URL here, and made again only when
+# the URL changes or one is missing.
+$dbKeys = 'DATABASE_URL', 'SYSTEM_DATABASE_URL', 'PRICING_DATABASE_URL', 'CONSOLE_DATABASE_URL', 'MIGRATION_DATABASE_URL'
+$sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($dbUrl))).Replace('-', '').Substring(0, 16)
+if ((Get-S 'DATABASE_LOGINS_FOR') -ne $sha -or @($dbKeys | Where-Object { -not (Get-S $_) }).Count) {
+  Say '== Database: making the limited logins on your database'
+  $u = [Uri]($dbUrl -replace '^postgres://', 'postgresql://')
+  $user, $pass = $u.UserInfo.Split(':', 2)
+  $q = @{}; foreach ($kv in $u.Query.TrimStart('?').Split('&')) { if ($kv -match '^([^=]+)=(.*)$') { $q[$Matches[1]] = [Uri]::UnescapeDataString($Matches[2]) } }
+  $db = $u.AbsolutePath.Trim('/'); if (-not $db) { $db = 'salesai' }
+  $hostIn = if ($u.Host -in @('localhost', '127.0.0.1', '::1')) { 'host.docker.internal' } else { $u.Host }
+  $port = if ($u.Port -gt 0) { $u.Port } else { 5432 }
+  $a = @('-PgHost', $hostIn, '-PgPort', $port, '-SuperUser', [Uri]::UnescapeDataString($user), '-SuperPassword', [Uri]::UnescapeDataString($pass),
+         '-Database', $db, '-AppDbHost', $hostIn, '-AppDbPort', $port, '-ViaDocker', '-SkipMigrate')
+  if ($q['sslmode']) { $a += @('-SslMode', $q['sslmode']) }
+  & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-db.ps1 @a
+  if ($LASTEXITCODE -ne 0) { Say "The database URL did not work (above). Check it in ${all} (DATABASE_ADMIN_URL): the login needs to create logins and a database." 'Red'; exit 1 }
+  $S = Read-All; Set-S 'DATABASE_LOGINS_FOR' $sha; Save-All
+}
+
+# The simulator stands in for Meta (a separate plugin with its own data volume, ADR 0045): it and the product share one app secret and verify token.
+if (-not (Test-Path 'tools\meta-sim\.env')) { [System.IO.File]::WriteAllText((Join-Path (Get-Location) 'tools\meta-sim\.env'), '', $utf8) }
+$simPort = 9100; foreach ($l in Get-Content 'tools\meta-sim\.env') { if ($l -match '^SIM_PORT=(\d+)') { $simPort = [int]$Matches[1] } }
+& powershell -NoProfile -ExecutionPolicy Bypass -File scripts\connect-meta-sim.ps1 -Port $simPort | Out-Null
+if ($LASTEXITCODE -ne 0) { Say 'Could not wire the simulator (above).' 'Red'; exit 1 }
+$simEnv = [System.IO.File]::ReadAllLines((Resolve-Path 'tools\meta-sim\.env')) | ForEach-Object { if ($_ -match '^SIM_WEBHOOK_URL=') { "SIM_WEBHOOK_URL=http://host.docker.internal:$(Get-S 'RECEIVE_PORT')/webhooks/whatsapp" } else { $_ } }
+[System.IO.File]::WriteAllLines((Resolve-Path 'tools\meta-sim\.env'), [string[]]$simEnv, $utf8)
+$S = Read-All
+Default 'META_SDK_ORIGIN' "http://localhost:$simPort"; if ($dirty) { Save-All }
+
+# the founder console needs the founder's own four settings; without them it is not started (nobody else can fill them in)
+$founder = -not (@('FOUNDER_PHONE', 'FOUNDER_EMAIL', 'FOUNDER_TOTP_SECRET', 'ADMIN_EMAIL_FROM') | Where-Object { -not (Get-S $_) })
+$parts = @('web', 'gateway', 'agent') + $(if ($founder) { @('admin') } else { @() })
+
+# ---------------------------------------------------------------- 3. build only when the code changed
+# A build happens ONLY when (a) a pull brought code that goes into an image, (b) an image is missing, or (c) the last build crashed (a
+# crashed build never writes the marker, so it is tried again). A pull of documents or tests builds nothing. No wasted builds.
+$marker = '.chatdeal-built'
+$built = if (Test-Path $marker) { (Get-Content $marker -TotalCount 1 | Out-String).Trim() } elseif (Test-Path '.chatdeal-deployed') { (Get-Content '.chatdeal-deployed' -TotalCount 1 | Out-String).Trim() } else { '' }
+$images = @('chatdeal-backend:local', 'chatdeal-site:local') + $(if ($founder) { @('chatdeal-admin-site:local') } else { @() })
+$imgMissing = @($images | Where-Object { docker image inspect $_ *> $null; $LASTEXITCODE -ne 0 })
+$codeChanged = $false
+if ($built -ne $head) {
+  $files = if ($built) { @(git diff --name-only $built $head 2>$null) } else { $null }
+  if ($LASTEXITCODE -ne 0 -or $null -eq $files) { $codeChanged = $true }            # no record of the last build: build once
+  else {
+    $codeChanged = [bool]@($files | Where-Object {
+      ($_ -match '^(backend/(src|migrations)/|backend/(pyproject\.toml|Dockerfile)$|db/|tools/meta-sim/)') -or
+      ($_ -like 'frontend/*' -and $_ -notlike 'frontend/e2e/*' -and $_ -notmatch '\.(test|spec)\.tsx?$') }).Count
+    if (-not $codeChanged -and -not $imgMissing.Count) { Set-Content -Path $marker -Value $head -Encoding ASCII }     # docs or tests only: nothing to build
+  }
+}
+$rebuild = $codeChanged -or [bool]$imgMissing.Count
+function Compose([string]$part) { @('compose', '--env-file', $all, '-f', "deploy\$part\docker-compose.yml") }
+function Sim { @('compose', '--env-file', 'tools\meta-sim\.env', '-f', 'tools\meta-sim\docker-compose.yml') }
+function Build-Retry([string[]]$cmd, [string]$what) {
+  for ($i = 1; $i -le 3; $i++) {
+    docker @cmd
+    if ($LASTEXITCODE -eq 0) { return $true }
+    if ($i -lt 3) { Say "   $what did not build (often a slow connection to Docker Hub): trying again ($($i + 1) of 3)..." 'Yellow'; Start-Sleep 5 }
+  }
+  Say "[FAIL] $what could not be built 3 times in a row (above): usually the internet connection. Nothing else was changed; run this again." 'Red'
   return $false
 }
-function Save-Key([string]$key) {
-  $ef = 'deploy\agent\.env'; $lines = @(Get-Content $ef); $hit = $false
-  $lines = $lines | ForEach-Object { if ($_ -match '^OPENAI_COMPAT_API_KEY=') { $hit = $true; "OPENAI_COMPAT_API_KEY=$key" } else { $_ } }
-  if (-not $hit) { $lines += "OPENAI_COMPAT_API_KEY=$key" }
-  [System.IO.File]::WriteAllLines((Resolve-Path $ef), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
-}
-if (-not $LlmKey -and -not (Has-Key)) { $LlmKey = Read-Key 'There is no AI key saved on this computer. The assistant cannot answer customers without one.' }
+if ($rebuild) {
+  $why = if ($codeChanged) { 'the pull brought new code' } else { "missing image(s): $($imgMissing -join ', ')" }
+  Say "`n== Building everything once ($why): removing the old containers and images first"
+  foreach ($p in 'admin', 'agent', 'gateway', 'web', 'db') { docker @(Compose $p) down --remove-orphans *> $null }      # data stays: no volume is removed
+  docker @(Sim) down --remove-orphans *> $null                                                                         # the pretend phones' chats stay in its volume
+  foreach ($i in $images) { docker image rm -f $i *> $null }
+  $brand = @('--build-arg', "VITE_BRAND=$(if (Get-S 'BRAND') { Get-S 'BRAND' } else { 'ChatDeal' })", '--build-arg', "VITE_CONTACT_EMAIL=$(if (Get-S 'CONTACT_EMAIL') { Get-S 'CONTACT_EMAIL' } else { 'hello@chatdeal.example' })")
+  $ok = (Build-Retry @('build', '--no-cache', '-t', 'chatdeal-backend:local', 'backend') 'the backend') -and
+        (Build-Retry (@('build', '--no-cache', '-t', 'chatdeal-site:local') + $brand + @('frontend')) 'the website') -and
+        (-not $founder -or (Build-Retry @('build', '--no-cache', '-t', 'chatdeal-admin-site:local', '-f', 'frontend\Dockerfile.admin', 'frontend') 'the founder console')) -and
+        (Build-Retry ((Sim) + @('build', '--no-cache')) 'the simulator')
+  if (-not $ok) { exit 1 }
+  Set-Content -Path $marker -Value $head -Encoding ASCII     # built once for this code: later runs only recreate
+} else { Say "`n== No new code since the last build: recreating the containers with the current settings (no build)" }
 
-# a key given on the command line is saved for good (the agent's settings file), so later runs never ask again
-if ($LlmKey) { Save-Key $LlmKey; Write-Host 'The model key was saved in deploy\agent\.env.' -ForegroundColor Green }
-
-# Still empty after all that: only a person can give it. Ask here, one setting at a time, and save it in that part's file.
-function Save-Setting([string]$part, [string]$key, [string]$value) {
-  $f = "deploy\$part\.env"; $lines = @(Get-Content $f); $hit = $false
-  $lines = $lines | ForEach-Object { if ($_ -match "^$key=") { $hit = $true; "$key=$value" } else { $_ } }
-  if (-not $hit) { $lines += "$key=$value" }
-  [System.IO.File]::WriteAllLines((Resolve-Path $f), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
-}
-foreach ($p in $mandatory.Keys) {
-  foreach ($k in $mandatory[$p]) {
-    if ($k -eq 'OPENAI_COMPAT_API_KEY' -and (Get-Setting $p 'LLM_PROVIDER') -ne 'openai_compat') { continue }
-    if (Get-Setting $p $k) { continue }
-    Write-Host "deploy\$p\.env needs $k, and it is empty." -ForegroundColor Yellow
-    $s = Read-Host "Paste the value for $k and press Enter (hidden)" -AsSecureString
-    $v = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s)).Trim()
-    if (-not $v) { Write-Host "$k is still empty: deploy\$p\.env cannot work without it. Fill it in, then run this again." -ForegroundColor Red; exit 1 }
-    Save-Setting $p $k $v; Write-Host "Saved $k in deploy\$p\.env." -ForegroundColor Green
-  }
-}
-
-# Settings added to the product since this computer was set up: added to each part's file with their default (an existing value is never changed).
-foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') {
-  $f = "deploy\$p\.env"; $ex = "deploy\$p\.env.example"
-  if (-not ((Test-Path $f) -and (Test-Path $ex))) { continue }
-  $have = @{}; foreach ($l in (Get-Content $f) + $(if (Test-Path 'deploy\all.env') { Get-Content 'deploy\all.env' } else { @() })) { if ($l -match '^\s*([A-Z][A-Z0-9_]*)=') { $have[$Matches[1]] = $true } }
-  $add = @()
-  foreach ($l in Get-Content $ex) {
-    if ($l -match '^([A-Z][A-Z0-9_]*)=([^#]*)') {
-      $k = $Matches[1]; $v = $Matches[2].Trim()
-      if (-not $have[$k] -and $v -and $k -notmatch 'SECRET|PASSWORD|TOKEN|_KEY$|_URL$' -and $k -ne 'APP_ENV') { $add += "$k=$v"; $have[$k] = $true }
-    }
-  }
-  if ($add.Count) {
-    [System.IO.File]::AppendAllText((Resolve-Path $f), "`r`n# added by the update (new settings, default values)`r`n" + ($add -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host ("New settings added to $f with their defaults: " + (($add | ForEach-Object { $_.Split('=')[0] }) -join ', ')) -ForegroundColor Green
-  }
-}
-
-# a default that changed (ADR 0070): the writer at medium effort was the old default and took 8-20 s a reply; low is about 1 s
-foreach ($f in @('deploy\agent\.env', 'deploy\all.env')) {
-  if ((Test-Path $f) -and (Select-String -Path $f -Pattern '^LLM_EFFORT_WRITER=medium\s*$' -Quiet)) {
-    $lines = @(Get-Content $f) | ForEach-Object { if ($_ -match '^LLM_EFFORT_WRITER=medium\s*$') { 'LLM_EFFORT_WRITER=low' } else { $_ } }
-    [System.IO.File]::WriteAllLines((Resolve-Path $f), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
-    Write-Host "Faster replies: the writer's thinking effort was set to low in $f." -ForegroundColor Green
-  }
-}
-
-# A computer set up by this command uses the pretend phones (tools\meta-sim), so it is a local (dev) installation. Older setups left the
-# templates' APP_ENV=production in place, which refuses the simulator, pictures kept in the database and missing alert email, and stops
-# db, web and gateway at their checks. Set them to dev once. (A real server never runs the simulator and is not touched.)
-if (Test-Path 'tools\meta-sim\.env') {
-  foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') {
-    $f = "deploy\$p\.env"
-    if ((Test-Path $f) -and (Select-String -Path $f -Pattern '^APP_ENV=(production|staging)\b' -Quiet)) {
-      $lines = @(Get-Content $f) | ForEach-Object { if ($_ -match '^APP_ENV=(production|staging)\b') { 'APP_ENV=dev' } else { $_ } }
-      [System.IO.File]::WriteAllLines((Resolve-Path $f), [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
-      Write-Host "Local installation: $f set to APP_ENV=dev (it said production, which refuses the pretend phones)." -ForegroundColor Green
-    }
-  }
-}
-
-# the local database container may be stopped (Docker restarted, or someone stopped everything): start it and wait until it takes connections
-if (-not $ownDb -and -not (@(docker ps --format '{{.Names}}') -contains 'chatdeal-pg')) {
-  Write-Host '== Starting the database' -ForegroundColor Cyan
-  docker start chatdeal-pg *> $null
-  for ($i = 0; $i -lt 30; $i++) { docker exec chatdeal-pg pg_isready -U postgres *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 2 }
-  if ($LASTEXITCODE -ne 0) { Write-Host 'The database container did not start. Open Docker Desktop, look at chatdeal-pg, then run this again.' -ForegroundColor Red; exit 1 }
-}
-
-# the founder console needs its own four settings; without them it is skipped (not failed): nobody else can fill them in
-function Founder-Ready {
-  $need = 'FOUNDER_PHONE', 'FOUNDER_EMAIL', 'FOUNDER_TOTP_SECRET', 'ADMIN_EMAIL_FROM'; $have = @{}
-  foreach ($f in @((Join-Path $deploy 'all.env'), (Join-Path $deploy 'admin\.env'))) {
-    if (Test-Path $f) { foreach ($l in Get-Content $f) { if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = $Matches[2].Trim(); if ($v -and -not $v.StartsWith('#')) { $have[$Matches[1]] = $true } } } }
-  }
-  return -not ($need | Where-Object { -not $have[$_] })
-}
-
-# Is this a new version since the last successful update? Then rebuild only the parts whose code changed; if nothing changed, only make sure everything is running and healthy (fast).
-$marker = '.chatdeal-deployed'
-$head = (git rev-parse HEAD 2>$null | Out-String).Trim()
-$old = if (Test-Path $marker) { (Get-Content $marker -TotalCount 1 | Out-String).Trim() } else { '' }
-$changed = $null                                    # $null = unknown (first update on this computer): build everything
-if ($old -and $head) { $changed = if ($old -eq $head) { @() } else { @(git diff --name-only $old $head 2>$null) } }
-function Changed-In([string[]]$prefixes) { foreach ($c in $changed) { foreach ($p in $prefixes) { if ($c -like "$p*") { return $true } } }; return $false }
-if ($null -eq $changed) { Write-Host "`nFirst update on this computer: building everything." -ForegroundColor Cyan }
-elseif ($old -eq $head) { Write-Host "`nNothing new since the last update: checking that everything is running." -ForegroundColor Cyan }
-else { Write-Host "`nA new version came in ($($changed.Count) files changed): updating what changed." -ForegroundColor Cyan }
-# What goes into the images: only these paths. A change to tests or documents rebuilds nothing.
-$backendChanged  = ($null -eq $changed) -or (Changed-In @('backend/src/', 'backend/migrations/', 'backend/pyproject.toml', 'backend/Dockerfile', 'db/'))
-$frontendChanged = ($null -eq $changed) -or [bool]@($changed | Where-Object { $_ -like 'frontend/*' -and $_ -notlike 'frontend/e2e/*' -and $_ -notmatch '\.(test|spec)\.tsx?$' }).Count
-# The five parts share ONE backend image: it is built once here (not once per part), and only when its code changed.
-$backendBuilt = $true
-if ($backendChanged) {
-  Write-Host "`n== Building the backend (its code changed)" -ForegroundColor Cyan
-  $backendBuilt = $false
-  for ($i = 1; $i -le 3 -and -not $backendBuilt; $i++) {
-    docker build -t chatdeal-backend:local backend
-    if ($LASTEXITCODE -eq 0) { $backendBuilt = $true }
-    elseif ($i -lt 3) { Write-Host "   the build did not finish (often a slow connection to Docker Hub): trying again ($($i + 1) of 3)..." -ForegroundColor Yellow; Start-Sleep 5 }
-  }
-  if (-not $backendBuilt) { Write-Host '[FAIL] the backend could not be built 3 times in a row (above). Usually the internet connection or Docker Hub. Nothing was changed: run this again.' -ForegroundColor Red }
-}
-function Build-Args([string]$part) {
-  if ($part -in 'web', 'admin' -and $frontendChanged) { return @('-BuildOnly', 'site') }      # the website image, only when its code changed
-  return @()
-}
-
+# ---------------------------------------------------------------- 4. start: every container checks what it depends on before it serves
 $notDone = @(); $done = @()
-if (Test-Path 'tools\meta-sim\.env') {
-  Write-Host "`n== Phones simulator" -ForegroundColor Cyan
-  Push-Location 'tools\meta-sim'
-  try { if ($null -eq $changed -or (Changed-In @('tools/meta-sim/'))) { docker compose --env-file .env up -d --build } else { docker compose --env-file .env up -d } } finally { Pop-Location }
-
-foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') {
-  if ($p -eq 'admin' -and -not (Founder-Ready)) { Write-Host "`n== admin: skipped (the founder's four settings are not filled in: FOUNDER_PHONE, FOUNDER_EMAIL, FOUNDER_TOTP_SECRET, ADMIN_EMAIL_FROM)" -ForegroundColor Yellow; continue }
-  Write-Host "`n== $p" -ForegroundColor Cyan
-  if (-not $backendBuilt) { $notDone += $p; Write-Host '   skipped: the backend was not built (above)' -ForegroundColor Red; continue }
-  $b = Build-Args $p; if ($b.Count) { Write-Host "   (building its website: that code changed)" -ForegroundColor DarkGray } elseif ($backendChanged) { Write-Host "   (new backend image)" -ForegroundColor DarkGray } else { Write-Host "   (nothing to rebuild)" -ForegroundColor DarkGray }
-  if ($p -eq 'agent') {
-    $out = & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p @b 2>&1 | Tee-Object -Variable agentOut | Out-Host
-    if ($LASTEXITCODE -ne 0 -and ($agentOut | Out-String) -match 'api 401|api 403|Unauthorized|invalid api key|User not found|No auth') {
-      $new = Read-Key 'The AI host rejected the key (it is wrong or expired).'
-      if ($new) { Save-Key $new; & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p }
-    }
-  } else {
-    & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p @b
-  }
-  if ($LASTEXITCODE -ne 0) {                         # one more try: a part that was still starting, or a passing network error, is not a failed update
-    Write-Host "   [$p] did not pass: trying it once more in 10 s..." -ForegroundColor Yellow; Start-Sleep 10
-    & powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 $p @b
-  }
+Say "`n== Simulator (stands in for Meta)"
+docker @(Sim) up -d --force-recreate --no-build
+if ($LASTEXITCODE -ne 0) { $notDone += 'simulator' }
+foreach ($p in @('db') + $parts) {
+  Say "`n== $p"
+  & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
 }
+if (-not $founder) { Say "`n== admin: not started (the founder's four settings are empty: FOUNDER_PHONE, FOUNDER_EMAIL, FOUNDER_TOTP_SECRET, ADMIN_EMAIL_FROM)" 'Yellow' }
 
+# ---------------------------------------------------------------- 5. a message from a pretend phone reaches the product
+Say "`n== Messages from the phones to the product"
+$ok = $false; $why = ''
+for ($i = 0; $i -lt 5 -and -not $ok; $i++) {
+  try { $r = Invoke-RestMethod -Method Post -Uri "http://localhost:$simPort/sim/api/webhook/verify" -TimeoutSec 20; if ($r.ok) { $ok = $true } else { $why = if ($r.error) { $r.error } else { "the product answered '$($r.got)' (status $($r.status))" } } } catch { $why = $_.Exception.Message }
+  if (-not $ok) { Start-Sleep 4 }
 }
+if ($ok) { Say '[OK  ] a message sent from a phone reaches the product' 'Green' }
+else { Say "[FAIL] messages from the phones do NOT reach the product: $why" 'Red'; $notDone += 'message path' }
 
-# Do messages reach the product? The simulator's own "verify webhook" is the real thing Meta does when a callback address is saved: the simulator calls the gateway, signs it, and the gateway must answer.
-if (Test-Path 'tools\meta-sim\.env') {
-  $simPort = 9100; foreach ($l in Get-Content 'tools\meta-sim\.env') { if ($l -match '^SIM_PORT=(\d+)') { $simPort = [int]$Matches[1] } }
-  Write-Host "`n== Messages from the phones to the product" -ForegroundColor Cyan
-  $ok = $false; $why = ''
-  for ($i = 0; $i -lt 5 -and -not $ok; $i++) {
-    try { $r = Invoke-RestMethod -Method Post -Uri "http://localhost:$simPort/sim/api/webhook/verify" -TimeoutSec 20; if ($r.ok) { $ok = $true } else { $why = "the product answered '$($r.got)' (status $($r.status)), the secret or token differs from the simulator's" ; if ($r.error) { $why = $r.error } } } catch { $why = $_.Exception.Message }
-    if (-not $ok) { Start-Sleep 4 }
-  }
-  if ($ok) { Write-Host '[OK  ] a message sent from a phone reaches the product (the callback address answers and the secrets match)' -ForegroundColor Green }
-  else { Write-Host "[FAIL] messages from the phones do NOT reach the product: $why. Check that the gateway is running and that RECEIVE_PORT in deploy\gateway\.env is the address in tools\meta-sim\.env (SIM_WEBHOOK_URL)." -ForegroundColor Red; $notDone += 'message path' }
-}
-
-Write-Host "`n== Where things are:" -ForegroundColor Cyan
-& powershell -ExecutionPolicy Bypass -File scripts\info.ps1
-
+Say "`n== Where things are:"
+& powershell -NoProfile -ExecutionPolicy Bypass -File scripts\info.ps1
 Write-Host ''
-if ($done.Count) { Write-Host ('Updated and verified: ' + ($done -join ', ')) -ForegroundColor Green }
-if ($notDone.Count) {
-  Write-Host ('NOT DONE: ' + ($notDone -join ', ') + '. Read the lines marked [FAIL] or DEPLOYMENT NOT DONE above: each says what to fix. Fix it and run this again.') -ForegroundColor Red
-  exit 1
-}
-if ($head) { Set-Content -Path $marker -Value $head -Encoding ASCII }          # remembered only after a fully successful update, so a failed one is tried again in full
-Write-Host 'Everything is up to date.' -ForegroundColor Green
-Write-Host 'Stand-in payment page: in deploy\web\.env set PAYMENT_PROVIDER=mock (and APP_ENV=dev), then run this again with -NoPull.' -ForegroundColor Yellow
+if ($done.Count) { Say ('Started and verified: ' + ($done -join ', ')) 'Green' }
+if ($notDone.Count) { Say ('NOT DONE: ' + ($notDone -join ', ') + '. Each one printed what it needs (lines marked FAIL above). Fix that in ' + $all + ' and run the command again: it only recreates (seconds).') 'Red'; exit 1 }
+Say 'Everything is up to date.' 'Green'

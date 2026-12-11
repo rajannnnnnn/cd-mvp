@@ -9,7 +9,7 @@ import contextlib
 import logging
 import signal
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import uvicorn
 from fastapi import FastAPI
@@ -74,6 +74,20 @@ async def admin_enroll() -> None:
     print("The next sign-in from any browser is a first one: it asks for a WhatsApp code and an email code too. Every console session was signed out.")  # noqa: T201
 
 
+async def _startup_checks(s: Any, role: str) -> None:
+    """A container checks what it depends on before it starts: the database (every login, every migration, every table), and, for its
+    role, the model, S3, Meta or the simulator, the alert route. Real calls, nothing skipped. One fails: it says what and exits, and Docker
+    starts it again later, so it comes up by itself once the problem is fixed. Never half-working (founder, 11 Dec 2026)."""
+    if not s.startup_checks:
+        return
+    from salesai.doctor import render, verify
+    text, code = render(await verify(s))
+    print(text, flush=True)
+    if code != 0:
+        log.error("start-up checks failed for %s: not starting (see above)", role)
+        raise SystemExit(1)
+
+
 async def run(role: str) -> None:
     s = get_settings()
     setup_logging(s.log_level)
@@ -84,7 +98,9 @@ async def run(role: str) -> None:
         from salesai.migrate import run_migrations
         done = run_migrations(s.migration_database_url)
         log.info("migrations applied: %s", done or "none (up to date)")
+        await _startup_checks(s, role)
         return
+    await _startup_checks(s, role)
 
     from salesai.api.app import create_app
     from salesai.runtime import Runtime

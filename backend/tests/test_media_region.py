@@ -7,7 +7,6 @@ import types
 from salesai.config import Settings
 from salesai.media import MediaStore
 
-
 BASE = {"database_url": "postgresql://u@h/d", "system_database_url": "postgresql://s@h/d", "pricing_database_url": "postgresql://p@h/d",
         "console_database_url": "postgresql://c@h/d", "migration_database_url": "postgresql://o@h/d", "jwt_secret": "j" * 40,
         "otp_secret": "o" * 40, "master_key": "QUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUE=", "meta_app_secret": "m" * 32, "meta_verify_token": "v" * 32, "llm_provider": "local"}

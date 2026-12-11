@@ -27,3 +27,6 @@ deploy/terraform/**/*.tfvars
 DockerInstaller.exe
 *.exe
 .chatdeal-deployed
+
+.chatdeal-built
+deploy/.old-settings/

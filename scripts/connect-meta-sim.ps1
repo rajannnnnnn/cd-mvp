@@ -9,10 +9,10 @@
 param([string]$BrowserHost = 'localhost', [int]$Port = 9100, [string]$SimBind = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '..'
-$gw = Join-Path $root 'deploy\gateway\.env'
-$web = Join-Path $root 'deploy\web\.env'
+$gw = Join-Path $root 'deploy\all.env'          # the one settings file (ADR 0071): the gateway's and the website's Meta lines both go there
+$web = $gw
 $sim = Join-Path $root 'tools\meta-sim\.env'
-foreach ($f in $gw, $web) { if (-not (Test-Path $f)) { throw "Missing $f. Run scripts\setup-db.ps1 first: it writes the deploy\<part>\.env files." } }
+if (-not (Test-Path $gw)) { throw "Missing $gw. Run the one command (scripts\update.ps1): it writes it." }
 
 $utf8 = New-Object System.Text.UTF8Encoding($false)       # no byte-order mark: docker compose reads the first key of the file as-is
 function Read-Lines([string]$file) { if (Test-Path $file) { return @([System.IO.File]::ReadAllLines($file)) } else { return @() } }
@@ -37,7 +37,7 @@ function New-Hex([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.
 $appSecret = Get-EnvValue $sim 'SIM_APP_SECRET'; if (-not $appSecret) { $appSecret = Get-EnvValue $gw 'META_APP_SECRET' }; if (-not $appSecret) { $appSecret = New-Hex 16 }
 $verify = Get-EnvValue $gw 'META_VERIFY_TOKEN'; if (-not $verify) { $verify = Get-EnvValue $sim 'SIM_VERIFY_TOKEN' }; if (-not $verify) { $verify = New-Hex 16 }
 
-if (-not (Test-Path $sim)) { Copy-Item (Join-Path $root 'tools\meta-sim\.env.example') $sim }
+if (-not (Test-Path $sim)) { [System.IO.File]::WriteAllText($sim, '', $utf8) }      # written here, never copied from an example
 Set-EnvValue $sim 'SIM_PORT' "$Port"
 Set-EnvValue $sim 'SIM_BIND' $SimBind
 Set-EnvValue $sim 'SIM_WEBHOOK_URL' 'http://host.docker.internal:8001/webhooks/whatsapp'

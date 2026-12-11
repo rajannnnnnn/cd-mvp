@@ -23,7 +23,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $deploy = Join-Path $PSScriptRoot '..\deploy'
-$shared = Join-Path $deploy 'all.env'      # optional: one file for an easy deploy; each part's own .env is read after it and wins
+$shared = Join-Path $deploy 'all.env'      # the one settings file every part reads (ADR 0071)
 
 # Before anything starts: which settings of this part are still empty. Mandatory ones are named so you know what to fill in; nothing is blocked here
 # (the part itself prints the exact report if it cannot start, and `python -m salesai doctor <role>` checks everything).
@@ -87,22 +87,18 @@ function Wait-Part($base, [int]$seconds = 180) {
 }
 
 function Test-Deployment([string]$part, [string[]]$base) {
-  Write-Host "[$part] verifying the deployment with real calls..." -ForegroundColor Cyan
-  if ($part -eq 'db') { docker @base run --rm migrate doctor migrate --deploy }
-  else {
-    $w = Wait-Part $base
-    if (-not $w.ok) { docker @base stop 2>&1 | Out-Null; throw "DEPLOYMENT NOT DONE: [$part] $($w.why). It was stopped, so it does not run half-working. See: scripts\stack.ps1 $part -Action logs" }
-    # (service, role) pairs: the web part is checked twice, the API for the database and the timers for the alert destination
-    $pairs = @{ web = @(@('api', 'api'), @('scheduler', 'scheduler')); gateway = @(,@('send', 'worker')); agent = @(,@('agent', 'worker')); admin = @(,@('api', 'admin')) }[$part]
-    foreach ($pair in $pairs) {
-      docker @base exec -T $pair[0] python -m salesai doctor $pair[1] --deploy
-      if ($LASTEXITCODE -ne 0) { break }
+  # Each container checks what it depends on BEFORE it serves (the database with each login, the migrations, and for its role the model,
+  # S3, Meta or the simulator: real calls, ADR 0071); a failed check stops that container and Docker starts it again later. So here it is
+  # enough to wait until every container is healthy. One that is not prints its own report: shown below.
+  Write-Host "[$part] waiting for its containers to pass their own start-up checks..." -ForegroundColor Cyan
+  if ($part -eq 'db') { if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [db] the migrations or the database checks failed (above)." }; Write-Host "[db] verified." -ForegroundColor Green; return }
+  $w = Wait-Part $base
+  if (-not $w.ok) {
+    foreach ($id in @(docker @base ps -q --all | Where-Object { $_ })) {
+      $st = (docker inspect -f '{{.State.Status}}|{{if .State.Health}}{{.State.Health.Status}}{{end}}|{{.Name}}' $id) -split '\|'
+      if ($st[0] -ne 'running' -or ($st[1] -and $st[1] -ne 'healthy')) { Write-Host "--- $($st[2].TrimStart('/')): its last lines" -ForegroundColor Yellow; docker logs --tail 25 $id 2>&1 | ForEach-Object { "$_" } }
     }
-  }
-  if ($LASTEXITCODE -ne 0) {
-    # a part that failed its real-call check is stopped: a model that cannot be reached would otherwise hand every customer over, and a half-working part is worse than a stopped one (messages wait and are answered once it is fixed)
-    if ($part -ne 'db') { docker @base stop 2>&1 | Out-Null }
-    throw "DEPLOYMENT NOT DONE: [$part] a check failed (above). The part was stopped. Fix what it says and run this again; nothing is deployed until every check is OK."
+    throw "DEPLOYMENT NOT DONE: [$part] $($w.why). It keeps retrying by itself and comes up as soon as what it says above is fixed."
   }
   Write-Host "[$part] verified." -ForegroundColor Green
 }
@@ -121,8 +117,8 @@ function Invoke-Build([string[]]$cmd) {
 function Invoke-Part([string]$part) {
   $dir = Join-Path $deploy $part
   $envFile = Join-Path $dir '.env'
-  $files = @(); if (Test-Path $shared) { $files += $shared }; if (Test-Path $envFile) { $files += $envFile }
-  if ($files.Count -eq 0) { throw "Missing $envFile. Copy $dir\.env.example to $dir\.env and fill it in, or fill in the one shared file: copy deploy\all.env.example to deploy\all.env (the demo's deploy\.env is not used)." }
+  $files = @(); if (Test-Path $shared) { $files += $shared }      # the ONE settings file (ADR 0071); an .env.example is never read
+  if ($files.Count -eq 0) { throw "Missing deploy\all.env. Run the one command (scripts\update.ps1): it asks for the keys and writes it." }
   Show-EnvReport $part $files
   $merged = $null
   $envArg = if ($files.Count -gt 1) { $merged = Merge-Env $files $part; $merged } else { $files[0] }
@@ -132,7 +128,7 @@ function Invoke-Part([string]$part) {
     'up' {
       if ($Build) { Invoke-Build ($base + @('build')) } elseif ($BuildOnly) { Invoke-Build ($base + @('build') + $BuildOnly) }
       if ($part -eq 'db') { docker @base run --rm migrate }
-      else { $a = @('up', '-d'); if ($Service) { $a += @('--scale', "$Service=$Scale") }; if ($Only) { $a += $Only }; docker @base @a }
+      else { $a = @('up', '-d', '--force-recreate'); if (-not ($Build -or $BuildOnly)) { $a += '--no-build' }; if ($Service) { $a += @('--scale', "$Service=$Scale") }; if ($Only) { $a += $Only }; docker @base @a }
       if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [$part] docker could not start it (above)." }
       if ($Only) { Write-Host "[$part] only some services were started (-Only): the verification is skipped; run this part again without -Only to verify it." -ForegroundColor Yellow }
       else { Test-Deployment $part $base }
