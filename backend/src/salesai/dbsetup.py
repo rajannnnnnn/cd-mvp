@@ -24,6 +24,7 @@ ROLES = {"owner": "SCHEMA_OWNER_DATABASE_URL", "user": "DATABASE_URL", "pricing"
 BYPASS = {"system", "console"}           # the platform's own jobs and the founder console work across businesses (ADR 0050)
 TIMEOUTS = {"user": ("60s", "60s", "15s"), "pricing": ("15s", "30s", "5s"), "system": ("120s", "120s", "15s"), "console": ("60s", "60s", "15s")}
 DEFAULT_DBS = {"postgres", "defaultdb", "template1", ""}
+DEFAULT_NAME = "chatdeal"
 
 HANDOVER = """
 DO $own$
@@ -111,12 +112,18 @@ def ensure(main_url: str, settings_file: str = "") -> dict[str, str]:
                            "database server's MAIN login there (postgres, or the owner login your provider gives); the other URLs are filled in from it.")
     p = urlsplit(main_url)
     admin_db = p.path.lstrip("/")
-    db = "salesai" if admin_db in DEFAULT_DBS else admin_db
     settings = Path(settings_file) if settings_file else None
     saved = read_settings(settings) if settings else {}
 
     with psycopg.connect(_with(main_url, dbname=admin_db or "postgres"), autocommit=True) as c:
-        if not c.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db,)).fetchone():
+        def has(name: str) -> bool:
+            return c.execute("SELECT 1 FROM pg_database WHERE datname = %s", (name,)).fetchone() is not None
+        db = admin_db
+        if admin_db in DEFAULT_DBS:
+            # ChatDeal's own database when the URL names none (or only the server's default one). An older installation's
+            # "salesai" database is kept and used as it is: its data never moves and never starts over empty.
+            db = "salesai" if has("salesai") and not has(DEFAULT_NAME) else DEFAULT_NAME
+        if not has(db):
             log.info("database %s: creating it", db)
             c.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(db)))
 

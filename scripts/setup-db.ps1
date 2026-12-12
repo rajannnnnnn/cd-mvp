@@ -16,7 +16,7 @@ param(
   [int]$PgPort = 5432,
   [string]$SuperUser = 'postgres',
   [string]$SuperPassword = '',
-  [string]$Database = 'salesai',
+  [string]$Database = 'chatdeal',
   [string]$AdminDatabase = 'postgres',            # the database on the server the main login connects to first (the one in its URL)
   [string]$AppDbHost = 'host.docker.internal',     # how the app containers reach Postgres (use the machine's private address on other machines)
   [int]$AppDbPort = 5432,

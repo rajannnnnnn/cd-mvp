@@ -152,9 +152,9 @@ if ($false) {
   $user, $pass = $u.UserInfo.Split(':', 2)
   $q = @{}; foreach ($kv in $u.Query.TrimStart('?').Split('&')) { if ($kv -match '^([^=]+)=(.*)$') { $q[$Matches[1]] = [Uri]::UnescapeDataString($Matches[2]) } }
   # An empty server is enough: the URL's database is where the main login connects first; ChatDeal's own database is made next to it
-  # (named in the URL, or "salesai" when the URL names none or only the server's default one).
+  # (named in the URL, or "chatdeal" when the URL names none or only the server's default one).
   $adminDb = $u.AbsolutePath.Trim('/'); if (-not $adminDb) { $adminDb = 'postgres' }
-  $db = if ($adminDb -in @('postgres', 'defaultdb', 'template1')) { 'salesai' } else { $adminDb }
+  $db = if ($adminDb -in @('postgres', 'defaultdb', 'template1')) { 'chatdeal' } else { $adminDb }
   $hostIn = if ($u.Host -in @('localhost', '127.0.0.1', '::1')) { 'host.docker.internal' } else { $u.Host }
   $port = if ($u.Port -gt 0) { $u.Port } else { 5432 }
   $a = @('-PgHost', $hostIn, '-PgPort', $port, '-SuperUser', [Uri]::UnescapeDataString($user), '-SuperPassword', [Uri]::UnescapeDataString($pass),
