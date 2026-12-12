@@ -272,6 +272,18 @@ def _all_compose_vars() -> set[str]:
     return {v for part in PARTS for v in re.findall(r"\$\{([A-Z0-9_]+)", (DEPLOY / part / "docker-compose.yml").read_text())}
 
 
+@pytest.mark.parametrize("template", sorted([*DEPLOY.glob("*/.env.example"), DEPLOY / ".env.example"]), ids=lambda p: str(p.relative_to(DEPLOY)))
+def test_a_template_fills_configuration_but_never_a_secret_or_a_persons_address(template):
+    """The repository is public: a template holds every configuration value as deployed, and never a secret, a login, a person's phone or email."""
+    for ln in template.read_text().splitlines():
+        m = re.match(r"^([A-Z][A-Z0-9_]*)=(.*?)(?:\s+#.*)?$", ln)
+        if not m or not m.group(2).strip():
+            continue
+        k, v = m.group(1), m.group(2).strip()
+        assert not re.search(r"(KEY|SECRET|TOKEN|PASSWORD|DATABASE_URL|_KEY_ID)$", k), f"{template.name}: {k} has a value"
+        assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", v) and not re.search(r"\+\d{8,}", v), f"{template.name}: {k} holds an address or number"
+
+
 def test_the_shared_env_example_only_names_settings_some_part_actually_uses():
     """A line in deploy/.env that no compose file passes on would be silently ignored: the operator edits it and nothing changes."""
     text = (DEPLOY / ".env.example").read_text()
