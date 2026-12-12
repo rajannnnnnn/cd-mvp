@@ -1,19 +1,19 @@
 # Run one part of the product as its own docker compose project (ADR 0025). Same four parts as scripts/stack.sh.
 # Usage (from the repository folder):
-#   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 db                        run the database migrations (do this first, and after every release)
+#   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 migrate                        run the database migrations (do this first, and after every release)
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 web                       the site, its API and its timer
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 gateway                   the only part that talks to Meta
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 agent                     the ChatDeal AI
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 agent -Service agent -Scale 3     run 3 copies of one service
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 admin                     the founder's console (its own address and sign-in)
-#   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 all                       db, then web, admin, gateway and agent: everything on one machine
+#   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 all                       migrate, then web, admin, gateway and agent: everything on one machine
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 gateway -Only receive,inbound   start only some of a part's services (also with -Action logs | down)
 #   ... -Action logs | ps | down           -Build to rebuild the image first
 # Each part reads its own deploy\<part>\.env (copy .env.example) and, first, the optional shared deploy\all.env (copy all.env.example): one file for an easy deploy, the part's own
 # file wins. Either way a part is handed only the settings its own compose file names, so it gets only its own secrets.
 # The parts share the database and nothing else, so you can run any subset, on any machines.   Frontend alone: scripts\dev-frontend.ps1
 param(
-  [Parameter(Mandatory)][ValidateSet('db', 'web', 'gateway', 'agent', 'admin', 'all')][string]$Stack,
+  [Parameter(Mandatory)][ValidateSet('migrate', 'web', 'gateway', 'agent', 'admin', 'all')][string]$Stack,
   [ValidateSet('up', 'down', 'logs', 'ps')][string]$Action = 'up',
   [string]$Service,
   [string[]]$Only,                          # start / stop / follow only these services of the part, e.g. -Only receive,inbound
@@ -42,7 +42,7 @@ function Show-EnvReport([string]$part, [string[]]$envFiles) {
   try {
     $db = 'DATABASE_URL', 'SYSTEM_DATABASE_URL'
     $need = @{
-      db = @('MIGRATION_DATABASE_URL')
+      migrate = @('MIGRATION_DATABASE_URL')
       web = $db + @('JWT_SECRET', 'OTP_SECRET')
       gateway = $db + @('META_APP_SECRET', 'META_VERIFY_TOKEN', 'MASTER_KEY')
       agent = $db + @('PRICING_DATABASE_URL', 'LLM_PROVIDER')
@@ -52,7 +52,7 @@ function Show-EnvReport([string]$part, [string[]]$envFiles) {
       web = 'ALLOWED_ORIGINS', 'INVOICE_SELLER_NAME', 'ALERT_EMAIL_TO', 'SMTP_HOST'
       gateway = 'META_APP_ID', 'META_CONFIG_ID', 'PLATFORM_SENDER_PHONE_NUMBER_ID', 'PLATFORM_WA_ACCESS_TOKEN'
       agent = 'OPENAI_COMPAT_API_KEY', 'ANTHROPIC_API_KEY'
-      admin = @(); db = @()
+      admin = @(); migrate = @()
     }
     $values = @{}
     foreach ($line in ($envFiles | ForEach-Object { Get-Content $_ })) { if ($line -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = $Matches[2].Trim(); if ($v.StartsWith('#')) { $v = '' }; if ($v -or -not $values.ContainsKey($Matches[1])) { $values[$Matches[1]] = $v } } }
@@ -91,7 +91,7 @@ function Test-Deployment([string]$part, [string[]]$base) {
   # S3, Meta or the simulator: real calls, ADR 0071); a failed check stops that container and Docker starts it again later. So here it is
   # enough to wait until every container is healthy. One that is not prints its own report: shown below.
   Write-Host "[$part] waiting for its containers to pass their own start-up checks..." -ForegroundColor Cyan
-  if ($part -eq 'db') { if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [db] the migrations or the database checks failed (above)." }; Write-Host "[db] verified." -ForegroundColor Green; return }
+  if ($part -eq 'migrate') { if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [migrate] the migrations or the database checks failed (above)." }; Write-Host "[migrate] verified." -ForegroundColor Green; return }
   $w = Wait-Part $base
   if (-not $w.ok) {
     foreach ($id in @(docker @base ps -q --all | Where-Object { $_ })) {
@@ -127,21 +127,21 @@ function Invoke-Part([string]$part) {
   switch ($Action) {
     'up' {
       if ($Build) { Invoke-Build ($base + @('build')) } elseif ($BuildOnly) { Invoke-Build ($base + @('build') + $BuildOnly) }
-      if ($part -eq 'db') { docker @base run --rm migrate }
+      if ($part -eq 'migrate') { docker @base run --rm migrate }
       else { $a = @('up', '-d', '--force-recreate'); if (-not ($Build -or $BuildOnly)) { $a += '--no-build' }; if ($Service) { $a += @('--scale', "$Service=$Scale") }; if ($Only) { $a += $Only }; docker @base @a }
       if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [$part] docker could not start it (above)." }
       if ($Only) { Write-Host "[$part] only some services were started (-Only): the verification is skipped; run this part again without -Only to verify it." -ForegroundColor Yellow }
       else { Test-Deployment $part $base }
     }
-    'down' { if ($part -ne 'db') { if ($Only) { docker @base stop @Only } else { docker @base down } } }
-    'logs' { if ($part -ne 'db') { $l = @('logs', '-f', '--tail', '50'); if ($Only) { $l += $Only }; docker @base @l } }
-    'ps'   { if ($part -ne 'db') { docker @base ps } }
+    'down' { if ($part -ne 'migrate') { if ($Only) { docker @base stop @Only } else { docker @base down } } }
+    'logs' { if ($part -ne 'migrate') { $l = @('logs', '-f', '--tail', '50'); if ($Only) { $l += $Only }; docker @base @l } }
+    'ps'   { if ($part -ne 'migrate') { docker @base ps } }
   }
   } finally { if ($merged) { Remove-Item -LiteralPath $merged -ErrorAction SilentlyContinue } }      # the merged copy holds every secret: it never outlives the command
 }
 
 if ($Stack -eq 'all') {
-  $order = if ($Action -eq 'down') { @('agent', 'gateway', 'admin', 'web') } else { @('db', 'web', 'admin', 'gateway', 'agent') }
+  $order = if ($Action -eq 'down') { @('agent', 'gateway', 'admin', 'web') } else { @('migrate', 'web', 'admin', 'gateway', 'agent') }
   foreach ($p in $order) { Write-Host "== $p =="; Invoke-Part $p }
 } else { Invoke-Part $Stack }
 if ($Action -eq 'up') { & (Join-Path $PSScriptRoot 'info.ps1') -Quiet }      # every start ends with the same clear picture: addresses, ports, database, model

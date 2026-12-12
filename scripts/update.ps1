@@ -70,7 +70,7 @@ $S = Read-All; $dirty = $false
 
 # Older installations kept settings in deploy\<part>\.env, and those won over deploy\all.env, so a value put in the common file was
 # silently ignored. Bring in once what the one file does not have yet (the one file always wins), then put the old files aside.
-$old = @('db', 'web', 'gateway', 'agent', 'admin') | Where-Object { Test-Path "deploy\$_\.env" }
+$old = @('migrate', 'web', 'gateway', 'agent', 'admin') | Where-Object { Test-Path "deploy\$_\.env" }
 if ($old) {
   foreach ($p in $old) {
     foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path "deploy\$p\.env"))) {
@@ -169,7 +169,7 @@ if ($MigrateOnly) {                         # only the database: the tables, wit
   docker image inspect chatdeal-backend:local *> $null
   if ($LASTEXITCODE -ne 0) { Say '== Building the backend (there is no image yet)'; docker build -t chatdeal-backend:local backend; if ($LASTEXITCODE -ne 0) { Say 'The backend did not build (above).' 'Red'; exit 1 } }
   Say '== Migrations'
-  docker compose --env-file $all -f deploy\db\docker-compose.yml run --rm migrate
+  docker compose --env-file $all -f deploy\migrate\docker-compose.yml run --rm migrate
   if ($LASTEXITCODE -ne 0) { Say 'NOT DONE: the migrations or the database checks failed (above).' 'Red'; exit 1 }
   Say 'The database is ready: database, logins and tables.' 'Green'
   exit 0
@@ -222,7 +222,7 @@ function Build-Retry([string[]]$cmd, [string]$what) {
 if ($rebuild) {
   $why = if ($codeChanged) { 'the pull brought new code' } else { "missing image(s): $($imgMissing -join ', ')" }
   Say "`n== Building everything once ($why): removing the old containers and images first"
-  foreach ($p in 'admin', 'agent', 'gateway', 'web', 'db') { docker @(Compose $p) down --remove-orphans *> $null }      # data stays: no volume is removed
+  foreach ($p in 'admin', 'agent', 'gateway', 'web', 'migrate') { docker @(Compose $p) down --remove-orphans *> $null }      # data stays: no volume is removed
   docker @(Sim) down --remove-orphans *> $null                                                                         # the pretend phones' chats stay in its volume
   foreach ($i in $images) { docker image rm -f $i *> $null }
   $brand = @('--build-arg', "VITE_BRAND=$(if (Get-S 'BRAND') { Get-S 'BRAND' } else { 'ChatDeal' })", '--build-arg', "VITE_CONTACT_EMAIL=$(if (Get-S 'CONTACT_EMAIL') { Get-S 'CONTACT_EMAIL' } else { 'hello@chatdeal.example' })")
@@ -239,7 +239,7 @@ $notDone = @(); $done = @()
 Say "`n== Simulator (stands in for Meta)"
 docker @(Sim) up -d --force-recreate --no-build
 if ($LASTEXITCODE -ne 0) { $notDone += 'simulator' }
-foreach ($p in @('db') + $parts) {
+foreach ($p in @('migrate') + $parts) {
   Say "`n== $p"
   & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }

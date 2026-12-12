@@ -7,7 +7,7 @@
 #
 #   scripts/stack.sh gateway          Scale one part:  scripts/stack.sh gateway --scale send=2
 #
-# Needs deploy/gateway/.env (copy .env.example). Start the database job (deploy/db) first.
+# Needs deploy/gateway/.env (copy .env.example). Start the database job (deploy/migrate) first.
 # Only `receive` is published (127.0.0.1:8001); point your public tunnel or proxy for Meta at it.
 # Each part is given only the secrets it uses (INV-11).
 name: chatdeal-gateway

@@ -9,7 +9,7 @@ can only be made against the real services. Built up as the work goes; each item
       (`docker compose config`) and tested against the application's production rules, but no image has ever been *built* or
       *started* in the development environment (no Docker daemon). Confirm each part's `/healthz` and that the site, `receive`,
       `send` and `agent` come up healthy.
-- [ ] **Each part's `.env`** from its `.env.example` (`deploy/db|web|gateway|agent`). `MASTER_KEY` must be the same in web and
+- [ ] **Each part's `.env`** from its `.env.example` (`deploy/migrate|web|gateway|agent`). `MASTER_KEY` must be the same in web and
       gateway; the four database URLs the same everywhere. The web part must hold no Meta secret and the agent no WhatsApp token.
 
 - [ ] **LLM:** `LLM_PROVIDER=openai_compat`, `OPENAI_COMPAT_BASE_URL=https://api.groq.com/openai/v1`,

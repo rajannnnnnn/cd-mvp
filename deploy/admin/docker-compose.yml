@@ -3,7 +3,7 @@
 #
 #   scripts/stack.sh admin
 #
-# Needs deploy/admin/.env (copy .env.example). Start the database job (deploy/db) first, and put your three founder settings (phone, email, authenticator secret) in the .env (see docs/ADMIN_CONSOLE.md).
+# Needs deploy/admin/.env (copy .env.example). Start the database job (deploy/migrate) first, and put your three founder settings (phone, email, authenticator secret) in the .env (see docs/ADMIN_CONSOLE.md).
 # Holds: MASTER_KEY (to register a pilot number by hand), JWT_SECRET, OTP_SECRET (the shop-side sign-in it asks the gateway to send), ADMIN_JWT_SECRET.
 # It does NOT hold the Meta app secret or any model key. Published: the console on ADMIN_PORT (put a TLS proxy in front; give it its own address).
 name: chatdeal-admin

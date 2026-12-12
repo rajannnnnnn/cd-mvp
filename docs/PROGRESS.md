@@ -284,7 +284,7 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     other side answers (migrations 0017-0020; `gateway_wait.py`; `channel_events` mailbox; new queue `conversation.events`). One
     scheduler per component (`SCHEDULER_COMPONENT`). The agent's workers no longer need the Meta master key (`SENDING_QUEUES` is
     just the gateway's send queue); the web API holds no Meta secret; the gateway and web parts are no longer asked for a model key.
-    Deploy: `deploy/db|web|gateway|agent` with their own `.env.example`, `scripts/stack.sh|ps1`, `deploy/README.md`, and
+    Deploy: `deploy/migrate|web|gateway|agent` with their own `.env.example`, `scripts/stack.sh|ps1`, `deploy/README.md`, and
     `tests/test_deploy_files.py` (reads the compose files as data, no Docker needed). **Not verified:** no image was built or started
     (no Docker daemon); the compose files only pass `docker compose config` and the tests above.
     **Still open from ADR 0025:** per-component database roles; the web API still holds the master key for the operator's manual

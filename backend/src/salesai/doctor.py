@@ -54,7 +54,7 @@ async def _migrations(s: Settings) -> Check:
         async with await _connect(s.migration_database_url or s.system_database_url) as c:
             rows = await (await c.execute("SELECT version FROM schema_migrations")).fetchall()
     except Exception as e:  # noqa: BLE001
-        return Check("migrations", "fail", f"could not read schema_migrations: {type(e).__name__}", "Run the migrations first: python -m salesai migrate (deploy/db).")
+        return Check("migrations", "fail", f"could not read schema_migrations: {type(e).__name__}", "Run the migrations first: python -m salesai migrate (deploy/migrate).")
     missing = [v for v in want if v not in {r[0] for r in rows}]
     if missing:
         return Check("migrations", "fail", f"{len(missing)} not applied, first: {missing[0]}", "Run the migration job (python -m salesai migrate) before starting any part.")
@@ -91,7 +91,7 @@ async def _tables(s: Settings) -> Check:
             problems.append(f"{name} cannot log in: {type(e).__name__}")
     if problems:
         return Check("tables", "fail", "; ".join(problems[:4]) + (f" (+{len(problems) - 4} more)" if len(problems) > 4 else ""),
-                     "Re-run the migrations (deploy/db) so every table and grant is in place; if a table is named, its migration or grant is broken.")
+                     "Re-run the migrations (deploy/migrate) so every table and grant is in place; if a table is named, its migration or grant is broken.")
     return Check("tables", "ok", f"{read} table reads across this part's logins, each also inside a shop's scope")
 
 

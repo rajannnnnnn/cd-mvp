@@ -2,10 +2,10 @@
 # It is the only part that holds the schema-owner credential (MIGRATION_DATABASE_URL); the live parts never alter the schema.
 # The database itself is external and never part of a compose file. To create the roles first: db/bootstrap_roles.sql.
 #
-#   scripts/stack.sh db              (or: docker compose --env-file .env -f docker-compose.yml up --build, from deploy/db)
+#   scripts/stack.sh db              (or: docker compose --env-file .env -f docker-compose.yml up --build, from deploy/migrate)
 #
 # Safe to run any number of times: applied migrations are skipped (checksummed), and a lock stops two runs overlapping.
-name: chatdeal-db
+name: chatdeal-migrate
 
 services:
   migrate:

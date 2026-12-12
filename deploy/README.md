@@ -6,7 +6,7 @@ nothing else: no part calls another, and a rule in CI fails the build if the cod
 
 | Part | Folder | What it is | Holds | Published |
 |---|---|---|---|---|
-| **db** | `deploy/db` | the database migrations, a one-off job | the schema-owner credential | nothing |
+| **db** | `deploy/migrate` | the database migrations, a one-off job | the schema-owner credential | nothing |
 | **web** | `deploy/web` | the site, its REST API, and its own timer (billing, trials, alerts, sign-in data) | `JWT_SECRET`, `OTP_SECRET` | the site, `:8080` |
 | **gateway** | `deploy/gateway` | the only part that talks to Meta: `receive`, `inbound`, `send`, its own timer | `META_APP_SECRET`, `META_VERIFY_TOKEN`, `MASTER_KEY`, the platform's WhatsApp token | `receive`, `:8001` |
 | **admin** | `deploy/admin` | the founder's console: boards, agent audit, alerts, support, reading a chat as a recorded exception. Its own address and sign-in | `ADMIN_JWT_SECRET`, `MASTER_KEY`, `JWT_SECRET`, `OTP_SECRET` | the console, `:8082` |

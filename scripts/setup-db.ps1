@@ -27,7 +27,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '..'
 $deploy = Join-Path $root 'deploy'
-$parts = 'db', 'web', 'gateway', 'agent', 'admin'
+$parts = 'migrate', 'web', 'gateway', 'agent', 'admin'
 
 function New-Hex([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join '' }
 function New-Base64([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) }

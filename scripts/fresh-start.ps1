@@ -66,7 +66,7 @@ if ($Reset) {
   foreach ($p in 'gateway', 'agent', 'web', 'admin') { $e = "deploy\$p\.env"; if (Test-Path $e) { Dk compose --env-file $e -f "deploy\$p\docker-compose.yml" down -v | Out-Null } }
   if (Test-Path 'tools\meta-sim\.env') { Dk compose --env-file tools\meta-sim\.env -f tools\meta-sim\docker-compose.yml down -v | Out-Null }
   Dk rm -f chatdeal-pg | Out-Null; Dk volume rm chatdeal-pgdata | Out-Null
-  foreach ($p in 'db', 'gateway', 'agent', 'web', 'admin') { Remove-Item "deploy\$p\.env" -ErrorAction SilentlyContinue }
+  foreach ($p in 'migrate', 'gateway', 'agent', 'web', 'admin') { Remove-Item "deploy\$p\.env" -ErrorAction SilentlyContinue }
   Remove-Item 'tools\meta-sim\.env' -ErrorAction SilentlyContinue
 }
 
@@ -74,7 +74,7 @@ if ($Reset) {
 # Enter keeps the simple choice: a database container on this computer. The admin password is used for this setup only and never saved.
 $have = (Dk ps -a --filter name=^chatdeal-pg$ --format '{{.Names}}') -contains 'chatdeal-pg'
 if (-not $DatabaseUrl) { $DatabaseUrl = "$env:CHATDEAL_DATABASE_URL".Trim() }
-$wasExternal = (Get-EnvValue 'deploy\db\.env' 'CHATDEAL_DB_MODE') -eq 'external'
+$wasExternal = (Get-EnvValue 'deploy\migrate\.env' 'CHATDEAL_DB_MODE') -eq 'external'
 if (-not $DatabaseUrl -and -not $have -and [Environment]::UserInteractive) {
   Write-Host ''
   Write-Host 'Where should ChatDeal keep its data?' -ForegroundColor Cyan
@@ -144,11 +144,11 @@ if ($external) {
   & powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -ViaDocker -PgHost $external.Host -PgPort $external.Port -SuperUser $external.User `
       -SuperPassword $external.Password -SslMode $external.SslMode -AppDbHost $appHost -AppDbPort $external.Port
   if ($LASTEXITCODE -ne 0) { throw 'setup-db failed (see above).' }
-  Set-EnvValue 'deploy\db\.env' 'CHATDEAL_DB_MODE' 'external'      # later runs know there is no database container to look for
+  Set-EnvValue 'deploy\migrate\.env' 'CHATDEAL_DB_MODE' 'external'      # later runs know there is no database container to look for
 } else {
   & powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -PgContainer chatdeal-pg -SuperPassword $PgPassword -AppDbPort $PgPort
   if ($LASTEXITCODE -ne 0) { throw 'setup-db failed (see above).' }
-  Set-EnvValue 'deploy\db\.env' 'CHATDEAL_DB_MODE' 'container'
+  Set-EnvValue 'deploy\migrate\.env' 'CHATDEAL_DB_MODE' 'container'
 }
 
 Step '4/7  Meta stand-in wiring'
@@ -164,7 +164,7 @@ if (-not $LlmKey) {
 }
 # This setup runs on one computer with the pretend phones (the simulator), pictures kept in the database and no alert email: that is a local
 # (dev) installation. The templates say production, which refuses all of those, so every part is set to dev here. A real server is set up by hand.
-foreach ($p in 'db', 'web', 'gateway', 'agent', 'admin') { if (Test-Path "deploy\$p\.env") { Set-EnvValue "deploy\$p\.env" 'APP_ENV' 'dev' } }
+foreach ($p in 'migrate', 'web', 'gateway', 'agent', 'admin') { if (Test-Path "deploy\$p\.env") { Set-EnvValue "deploy\$p\.env" 'APP_ENV' 'dev' } }
 Set-EnvValue $agent 'LLM_PROVIDER' 'openai_compat'
 Set-EnvValue $agent 'OPENAI_COMPAT_BASE_URL' 'https://openrouter.ai/api/v1'
 if ($LlmKey) { Set-EnvValue $agent 'OPENAI_COMPAT_API_KEY' $LlmKey }
