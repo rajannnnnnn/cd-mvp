@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     worker_queues: str = ",".join(ALL_QUEUES)
     scheduler_component: Literal["all", "web", "gateway", "agent"] = "all"   # which component's timers this scheduler runs (ADR 0025)
     worker_concurrency: int = 8
+    # how many jobs of ONE shop a queue runs at the same time, across all copies (fairness: one busy shop cannot take every
+    # slot). Different chats of the same shop run side by side up to this; one chat's jobs always run one at a time, in order.
+    worker_tenant_cap: int = Field(4, ge=1, le=64)
     # restart tolerance (ADR 0035): a job's lease is short and renewed while it runs, so a crashed worker's jobs return within
     # seconds; on a stop request, unfinished jobs are given back after the grace period instead of waiting for a lease
     worker_lease_s: int = Field(30, ge=5, le=600)

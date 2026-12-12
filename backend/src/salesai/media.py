@@ -13,6 +13,7 @@ import asyncio
 import base64
 import hashlib
 import hmac
+import threading
 import time
 import uuid
 from typing import Any
@@ -82,7 +83,18 @@ class MediaStore:
         loc = boto3.client("s3", **kw).get_bucket_location(Bucket=self.s.s3_bucket).get("LocationConstraint")
         return loc or "us-east-1"                  # AWS answers None for us-east-1
 
+    _client_lock = threading.Lock()
+
+    async def _call(self, method: str, **kw: Any) -> Any:
+        """One S3 call, wholly off the event loop: making the client the first time (which may ask AWS for the bucket's
+        region) is a network round-trip too, so it must never block the turns and sends running beside it."""
+        return await asyncio.to_thread(lambda: getattr(self._s3(), method)(**kw))
+
     def _s3(self) -> Any:
+        with self._client_lock:
+            return self._make_client()
+
+    def _make_client(self) -> Any:
         if self._client is None:
             import boto3
             kw: dict[str, Any] = {"region_name": self._region()}
@@ -99,24 +111,24 @@ class MediaStore:
         return f"{prefix + '/' if prefix else ''}{business_id}/{media_id}.{ext}"
 
     async def put(self, key: str, data: bytes, content_type: str) -> None:
-        await asyncio.to_thread(self._s3().put_object, Bucket=self.s.s3_bucket, Key=key, Body=data, ContentType=content_type,
+        await self._call("put_object", Bucket=self.s.s3_bucket, Key=key, Body=data, ContentType=content_type,
                                 CacheControl="private, max-age=86400")
 
     async def delete(self, key: str) -> None:
-        await asyncio.to_thread(self._s3().delete_object, Bucket=self.s.s3_bucket, Key=key)
+        await self._call("delete_object", Bucket=self.s.s3_bucket, Key=key)
 
     async def read(self, row: dict[str, Any]) -> bytes:
         """The picture's bytes, wherever they are kept (for picture understanding, ADR 0065)."""
         if row["storage"] == "s3":
-            got = await asyncio.to_thread(self._s3().get_object, Bucket=self.s.s3_bucket, Key=row["object_key"])
+            got = await self._call("get_object", Bucket=self.s.s3_bucket, Key=row["object_key"])
             return bytes(await asyncio.to_thread(got["Body"].read))
         return bytes(row["data"])
 
     async def link(self, row: dict[str, Any]) -> str:
         """A link WhatsApp (or the app) can fetch the picture from, valid for LINK_SECONDS."""
         if row["storage"] == "s3":
-            return await asyncio.to_thread(self._s3().generate_presigned_url, "get_object",
-                                           Params={"Bucket": self.s.s3_bucket, "Key": row["object_key"]}, ExpiresIn=LINK_SECONDS)
+            return await self._call("generate_presigned_url", ClientMethod="get_object",
+                                    Params={"Bucket": self.s.s3_bucket, "Key": row["object_key"]}, ExpiresIn=LINK_SECONDS)
         expires = int(time.time()) + LINK_SECONDS
         base = (self.s.media_public_url or self.s.owner_site_url).rstrip("/")
         return f"{base}/api/v1/media/{row['id']}?e={expires}&s={signature(self.s, row['id'], expires)}"
@@ -127,10 +139,10 @@ class MediaStore:
             return None
         probe = f"{(self.s.s3_prefix or '').strip('/')}/_deploy_check/{uuid.uuid4()}.txt".lstrip("/")
         try:
-            await asyncio.to_thread(self._s3().put_object, Bucket=self.s.s3_bucket, Key=probe, Body=b"ok", ContentType="text/plain")
-            got = await asyncio.to_thread(self._s3().get_object, Bucket=self.s.s3_bucket, Key=probe)
+            await self._call("put_object", Bucket=self.s.s3_bucket, Key=probe, Body=b"ok", ContentType="text/plain")
+            got = await self._call("get_object", Bucket=self.s.s3_bucket, Key=probe)
             body = await asyncio.to_thread(got["Body"].read)
-            await asyncio.to_thread(self._s3().delete_object, Bucket=self.s.s3_bucket, Key=probe)
+            await self._call("delete_object", Bucket=self.s.s3_bucket, Key=probe)
             return None if body == b"ok" else "read back something different"
         except Exception as e:  # noqa: BLE001
             return f"{type(e).__name__}: {str(e)[:160]}"

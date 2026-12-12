@@ -176,6 +176,7 @@ class Runtime:
     def worker(self, queues: list[str] | None = None, **kw: Any) -> WorkerRunner:
         return WorkerRunner(self.queue, self.registry, queues or self.settings.queues, staleness=self.staleness,
                             concurrency=kw.pop("concurrency", self.settings.worker_concurrency),
+                            tenant_cap=kw.pop("tenant_cap", self.settings.worker_tenant_cap),
                             lease_s=kw.pop("lease_s", self.settings.worker_lease_s),
                             shutdown_grace_s=kw.pop("shutdown_grace_s", self.settings.worker_shutdown_grace_s), **kw)
 
