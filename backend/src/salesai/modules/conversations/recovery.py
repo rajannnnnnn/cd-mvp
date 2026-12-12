@@ -14,6 +14,8 @@ import logging
 import uuid
 from typing import Any
 
+import psycopg
+
 from salesai.alerts import raise_alert
 from salesai.db import Database
 from salesai.events.outbox import emit
@@ -41,7 +43,10 @@ class Reconciler:
             try:
                 for k, v in (await step()).items():
                     out[k] += v
-            except Exception:  # noqa: BLE001 - one failing repair must not stop the others
+            except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled, psycopg.OperationalError) as e:
+                # the database was busy or briefly out of reach: expected now and then, and the next sweep repairs it. One line, no traceback
+                log.warning("recovery step %s skipped this round (%s: %s)", step.__name__, type(e).__name__, str(e).splitlines()[0][:120])
+            except Exception:  # noqa: BLE001 - one failing repair must not stop the others; a real bug keeps its traceback
                 log.exception("recovery step %s failed", step.__name__)
         if any(out.values()):
             log.warning("recovery sweep: %s", {k: v for k, v in out.items() if v})

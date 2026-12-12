@@ -235,7 +235,9 @@ class Scheduler:
                     if loop.time() >= slow_at:
                         await self.tick_slow(tidy=int(loop.time()) % 3600 < 60)
                         slow_at = loop.time() + 30
-                except Exception:  # noqa: BLE001
+                except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled, psycopg.OperationalError) as e:
+                    log.warning("scheduler tick skipped (%s: %s); the next pass, in 2 s, picks it up", type(e).__name__, str(e).splitlines()[0][:120])
+                except Exception:  # noqa: BLE001 - a real bug keeps its traceback
                     log.exception("scheduler tick failed")
                 await self._sleep(stop, 2)
         finally:

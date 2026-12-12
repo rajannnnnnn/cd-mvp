@@ -31,13 +31,16 @@ class TimerService:
         assert bid is not None
         await self.plan(bid, uuid.UUID(str(job.spec.payload["conversation_id"])))
 
-    async def plan(self, bid: uuid.UUID, cid: uuid.UUID) -> dict[str, str]:
+    async def plan(self, bid: uuid.UUID, cid: uuid.UUID, *, skip_busy: bool = False) -> dict[str, str]:
         async with self.db.tenant(bid) as c:
-            return await self.plan_in(c, bid, cid)
+            return await self.plan_in(c, bid, cid, skip_busy=skip_busy)
 
     # ------------------------------------------------------------------ state -> desired timers -> database
-    async def _state(self, c: Conn, cid: uuid.UUID) -> ConvState | None:
-        conv = await (await c.execute("SELECT * FROM conversations WHERE id=%s FOR UPDATE", (cid,))).fetchone()
+    async def _state(self, c: Conn, cid: uuid.UUID, skip_busy: bool = False) -> ConvState | None:
+        # skip_busy (the safety-net sweep): a chat someone is working on right now is skipped, never waited for. Whoever holds it
+        # re-plans its timers when they finish, and the sweep never makes a customer's turn wait for its lock.
+        lock = "FOR UPDATE SKIP LOCKED" if skip_busy else "FOR UPDATE"
+        conv = await (await c.execute(f"SELECT * FROM conversations WHERE id=%s {lock}", (cid,))).fetchone()
         if conv is None:
             return None
         biz = await (await c.execute("SELECT * FROM businesses WHERE id=%s", (conv["business_id"],))).fetchone()
@@ -82,8 +85,8 @@ class TimerService:
             return "paused"
         return {"customer": "customer_replied", "owner": "owner_replied"}.get(s.last_speaker or "", "no_longer_needed")
 
-    async def plan_in(self, c: Conn, bid: uuid.UUID, cid: uuid.UUID) -> dict[str, str]:
-        s = await self._state(c, cid)
+    async def plan_in(self, c: Conn, bid: uuid.UUID, cid: uuid.UUID, *, skip_busy: bool = False) -> dict[str, str]:
+        s = await self._state(c, cid, skip_busy)
         if s is None:
             return {}
         want = desired(s, next_open)
@@ -158,5 +161,5 @@ class TimerService:
                 """SELECT business_id, id FROM conversations WHERE (last_inbound_at > now() - interval '22 hours' OR ai_paused_until > now())
                       AND (%s::uuid IS NULL OR business_id = %s) ORDER BY updated_at DESC LIMIT %s""", (business_id, business_id, limit))).fetchall()
         for r in rows:
-            await self.plan(r["business_id"], r["id"])
+            await self.plan(r["business_id"], r["id"], skip_busy=True)       # a busy chat is skipped: its own turn re-plans it
         return len(rows)
