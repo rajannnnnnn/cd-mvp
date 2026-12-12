@@ -1,6 +1,6 @@
 """Process entrypoint. One build artifact, several roles selected by configuration:
     python -m salesai [api|ingress|web|admin|worker|scheduler|migrate|all]
-    python -m salesai admin-enroll [--new-secret]  (show the founder's authenticator as a QR code, or make a new secret for the settings; see docs/ADMIN_CONSOLE.md)
+    python -m salesai admin-enroll [--new-secret | --show | --check CODE]  (show the founder's authenticator as a QR code, or make a new secret for the settings; see docs/ADMIN_CONSOLE.md)
 Every role exposes /healthz and /readyz; migrations are a separate one-off step."""
 from __future__ import annotations
 
@@ -55,6 +55,30 @@ def admin_new_secret() -> None:
     _print_enrolment(secret, who, headline="A new authenticator secret. It is stored nowhere: put it in deploy/admin/.env and restart the console.")
     NL = chr(10)
     print(f"Put this line in deploy/admin/.env:{NL}FOUNDER_TOTP_SECRET={secret}{NL}Keep a copy of the key in a password manager or print it and lock it away: with it, a lost phone is not a lost console.{NL}")  # noqa: T201
+
+
+def admin_show() -> int:
+    """For the deployment (ADR 0080): show the QR code for the secret this console runs with, read from its own settings. Needs no database and
+    changes nothing: no session ends, no trusted browser is forgotten."""
+    import os
+    secret = os.environ.get("FOUNDER_TOTP_SECRET", "").strip()
+    if not secret:
+        print("FOUNDER_TOTP_SECRET is not set in this container")  # noqa: T201
+        return 1
+    who = os.environ.get("FOUNDER_EMAIL") or os.environ.get("FOUNDER_PHONE") or "founder"
+    _print_enrolment(secret, who, headline="Set up the console's second factor: the authenticator.")
+    return 0
+
+
+def admin_check(code: str) -> int:
+    """For the deployment: 0 when `code` is the authenticator's current code for this console's secret, else 1. Proves the phone holds the right
+    secret before the deployment is called done. Changes nothing (a sign-in still needs its own, later code)."""
+    import os
+    import time
+
+    from salesai.modules.auth import totp
+    secret = os.environ.get("FOUNDER_TOTP_SECRET", "").strip()
+    return 0 if secret and totp.verify(secret, code.strip(), now=time.time()) is not None else 1
 
 
 async def admin_enroll() -> None:
@@ -150,8 +174,12 @@ def _dispatch(args: list[str]) -> int:
         if args[1:] == ["--new-secret"]:
             admin_new_secret()
             return 0
+        if args[1:] == ["--show"]:
+            return admin_show()
+        if len(args) == 3 and args[1] == "--check":
+            return admin_check(args[2])
         if len(args) != 1:
-            print("Usage: python -m salesai admin-enroll [--new-secret]   (the founder's number, email and authenticator secret are settings; nothing is typed)")
+            print("Usage: python -m salesai admin-enroll [--new-secret | --show | --check CODE]   (the founder's number, email and authenticator secret are settings; nothing is typed)")
             return 2
         os.environ["ROLE"] = "admin"
         asyncio.run(admin_enroll())

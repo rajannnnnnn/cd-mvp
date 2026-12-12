@@ -117,6 +117,41 @@ function Invoke-Build([string[]]$cmd) {
   throw "DEPLOYMENT NOT DONE: the image could not be built 3 times in a row (above). Usually the internet connection or Docker Hub: run this again."
 }
 
+# The console is not deployed until its second factor is on a phone (ADR 0080). An empty FOUNDER_TOTP_SECRET is made here and saved in deploy\.env.
+# After the console passes its checks, a secret that was never confirmed on this machine shows its QR code and asks for the 6-digit code the
+# app then shows; only a right code marks it done (deploy\.admin-mfa-done holds a hash of the secret, never the secret). No code: NOT DONE.
+function Initialize-AdminSecret {
+  $lines = [System.Collections.Generic.List[string]]([System.IO.File]::ReadAllLines($shared))
+  $i = [array]::FindIndex($lines.ToArray(), [Predicate[string]]{ param($l) $l -match '^\s*FOUNDER_TOTP_SECRET=' })
+  $cur = if ($i -ge 0) { (($lines[$i] -replace '^\s*FOUNDER_TOTP_SECRET=', '').Trim() -replace '\s+#.*$', '') -replace '^#.*$', '' } else { '' }
+  if ($cur) { return }
+  $bytes = New-Object byte[] 20; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+  $abc = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'; $bits = ''; foreach ($b in $bytes) { $bits += [Convert]::ToString($b, 2).PadLeft(8, '0') }
+  $secret = -join (0..31 | ForEach-Object { $abc[[Convert]::ToInt32($bits.Substring($_ * 5, 5), 2)] })
+  if ($i -ge 0) { $lines[$i] = "FOUNDER_TOTP_SECRET=$secret" } else { $lines.Add("FOUNDER_TOTP_SECRET=$secret") }
+  [System.IO.File]::WriteAllLines($shared, $lines, (New-Object System.Text.UTF8Encoding($false)))
+  Write-Host "[admin] made the console's authenticator secret (FOUNDER_TOTP_SECRET, saved in deploy\.env): its QR code is shown once the console is up." -ForegroundColor Cyan
+}
+
+function Confirm-AdminMfa([string[]]$base) {
+  $secret = ''; foreach ($l in [System.IO.File]::ReadAllLines($shared)) { if ($l -match '^\s*FOUNDER_TOTP_SECRET=(.*)$') { $secret = ($Matches[1].Trim() -replace '\s+#.*$', '') } }
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $hash = -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($secret)) | ForEach-Object { $_.ToString('x2') })
+  $marker = Join-Path $deploy '.admin-mfa-done'
+  if ((Test-Path $marker) -and ((Get-Content $marker -TotalCount 1) -eq $hash)) { Write-Host "[admin] second factor: already set up on your phone for this secret." -ForegroundColor Green; return }
+  $old = [Console]::OutputEncoding; [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+  try { docker @base exec -T api python -m salesai admin-enroll --show } finally { [Console]::OutputEncoding = $old }
+  if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [admin] could not show the authenticator QR code (above)." }
+  for ($try = 1; $try -le 3; $try++) {
+    $code = try { (Read-Host "Scan it, then type the 6-digit code your app shows now ($try of 3)").Trim() } catch { '' }
+    if (-not $code) { break }
+    docker @base exec -T api python -m salesai admin-enroll --check $code
+    if ($LASTEXITCODE -eq 0) { Set-Content -Path $marker -Value $hash -Encoding ASCII; Write-Host "[admin] second factor confirmed: your phone holds the console's authenticator." -ForegroundColor Green; return }
+    Write-Host "   that code does not match (wait for the next code if it was about to change)" -ForegroundColor Yellow
+  }
+  throw "DEPLOYMENT NOT DONE: [admin] the authenticator was not confirmed. Run scripts\stack.ps1 admin again to see the QR code."
+}
+
 function Invoke-Part([string]$part) {
   $dir = Join-Path $deploy $part
   $envFile = Join-Path $dir '.env'
@@ -130,11 +165,12 @@ function Invoke-Part([string]$part) {
   switch ($Action) {
     'up' {
       if ($Build) { Invoke-Build ($base + @('build')) } elseif ($BuildOnly) { Invoke-Build ($base + @('build') + $BuildOnly) }
+      if ($part -eq 'admin') { Initialize-AdminSecret; $base = @('compose', '--env-file', (Get-ComposeSettings $envArg), '-f', (Join-Path $dir 'docker-compose.yml')) }
       if ($part -eq 'migrate') { docker @base run --rm migrate }
       else { $a = @('up', '-d', '--force-recreate'); if (-not ($Build -or $BuildOnly)) { $a += '--no-build' }; if ($Service) { $a += @('--scale', "$Service=$Scale") }; if ($Only) { $a += $Only }; docker @base @a }
       if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [$part] docker could not start it (above)." }
       if ($Only) { Write-Host "[$part] only some services were started (-Only): the verification is skipped; run this part again without -Only to verify it." -ForegroundColor Yellow }
-      else { Test-Deployment $part $base }
+      else { Test-Deployment $part $base; if ($part -eq 'admin') { Confirm-AdminMfa $base } }
     }
     'down' { if ($part -ne 'migrate') { if ($Only) { docker @base stop @Only } else { docker @base down } } }
     'logs' { if ($part -ne 'migrate') { $l = @('logs', '-f', '--tail', '50'); if ($Only) { $l += $Only }; docker @base @l } }

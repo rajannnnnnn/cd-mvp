@@ -174,7 +174,7 @@ $S = Read-All
 Set-S 'META_SDK_ORIGIN' "http://localhost:$simPort"; if ($dirty) { Save-All }
 
 # the founder console needs the founder's own four settings; without them it is not started (nobody else can fill them in)
-$founder = -not (@('FOUNDER_PHONE', 'FOUNDER_EMAIL', 'FOUNDER_TOTP_SECRET', 'ADMIN_EMAIL_FROM') | Where-Object { -not (Get-S $_) })
+$founder = -not (@('FOUNDER_PHONE', 'FOUNDER_EMAIL', 'ADMIN_EMAIL_FROM') | Where-Object { -not (Get-S $_) })      # the authenticator secret is made by stack.ps1 admin, with its QR code
 $parts = @('web', 'gateway', 'agent') + $(if ($founder) { @('admin') } else { @() })
 
 # ---------------------------------------------------------------- 3. build only when the code changed
@@ -232,7 +232,7 @@ foreach ($p in @('migrate') + $parts) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
 }
-if (-not $founder) { Say "`n== admin: not started (the founder's four settings are empty: FOUNDER_PHONE, FOUNDER_EMAIL, FOUNDER_TOTP_SECRET, ADMIN_EMAIL_FROM)" 'Yellow' }
+if (-not $founder) { Say "`n== admin: not started (the founder's settings are empty: FOUNDER_PHONE, FOUNDER_EMAIL, ADMIN_EMAIL_FROM)" 'Yellow' }
 
 # ---------------------------------------------------------------- 5. a message from a pretend phone reaches the product
 Say "`n== Messages from the phones to the product"

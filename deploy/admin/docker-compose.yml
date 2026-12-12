@@ -44,7 +44,7 @@ services:
       ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:-}
       FOUNDER_PHONE: ${FOUNDER_PHONE:?set FOUNDER_PHONE in deploy/.env}
       FOUNDER_EMAIL: ${FOUNDER_EMAIL:?set FOUNDER_EMAIL in deploy/.env}
-      FOUNDER_TOTP_SECRET: ${FOUNDER_TOTP_SECRET:?set FOUNDER_TOTP_SECRET in deploy/admin/.env (make one with python -m salesai admin-enroll --new-secret)}
+      FOUNDER_TOTP_SECRET: ${FOUNDER_TOTP_SECRET:?set FOUNDER_TOTP_SECRET in deploy/.env (scripts/stack.ps1 admin makes one and shows its QR code)}
       ADMIN_EMAIL_FROM: ${ADMIN_EMAIL_FROM:?set ADMIN_EMAIL_FROM in deploy/.env}
       EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-ses}
       SES_REGION: ${SES_REGION:-}

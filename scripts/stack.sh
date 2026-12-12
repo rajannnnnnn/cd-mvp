@@ -83,6 +83,30 @@ verify_part() {
   echo "[$p] verified."
 }
 
+# The console is not deployed until its second factor is on a phone (ADR 0080): an empty FOUNDER_TOTP_SECRET is made and saved; a secret never
+# confirmed on this machine shows its QR code and asks for the app's 6-digit code. deploy/.admin-mfa-done keeps a hash of the secret, never the secret.
+admin_secret() {
+  local cur; cur="$(sed -nE 's/^[[:space:]]*FOUNDER_TOTP_SECRET=[[:space:]]*([A-Z2-7]*).*$/\1/p' "$here/.env" | head -1)"
+  [ -n "$cur" ] && return
+  local secret; secret="$(head -c 20 /dev/urandom | base32 | tr -d '=\n')"
+  if grep -q '^[[:space:]]*FOUNDER_TOTP_SECRET=' "$here/.env"; then sed -i -E "s/^[[:space:]]*FOUNDER_TOTP_SECRET=.*/FOUNDER_TOTP_SECRET=$secret/" "$here/.env"
+  else echo "FOUNDER_TOTP_SECRET=$secret" >> "$here/.env"; fi
+  echo "[admin] made the console's authenticator secret (FOUNDER_TOTP_SECRET, saved in deploy/.env): its QR code is shown once the console is up."
+}
+admin_mfa() {
+  local hash marker="$here/.admin-mfa-done" code try
+  hash="$(sed -nE 's/^[[:space:]]*FOUNDER_TOTP_SECRET=[[:space:]]*([A-Z2-7]*).*$/\1/p' "$here/.env" | head -1 | tr -d '\n' | sha256sum | cut -d' ' -f1)"
+  if [ -f "$marker" ] && [ "$(head -1 "$marker")" = "$hash" ]; then echo "[admin] second factor: already set up on your phone for this secret."; return; fi
+  "$@" exec -T api python -m salesai admin-enroll --show || { echo "DEPLOYMENT NOT DONE: [admin] could not show the authenticator QR code (above)." >&2; exit 1; }
+  for try in 1 2 3; do
+    read -r -p "Scan it, then type the 6-digit code your app shows now ($try of 3): " code </dev/tty || code=""
+    [ -n "$code" ] || break
+    if "$@" exec -T api python -m salesai admin-enroll --check "$code"; then echo "$hash" > "$marker"; echo "[admin] second factor confirmed."; return; fi
+    echo "   that code does not match (wait for the next code if it was about to change)"
+  done
+  echo "DEPLOYMENT NOT DONE: [admin] the authenticator was not confirmed. Run scripts/stack.sh admin again to see the QR code." >&2; exit 1
+}
+
 run_part() {
   local p="$1" dir="$here/$1"
   [ -d "$dir" ] || { echo "unknown part '$p' (migrate | web | gateway | agent | admin | all)" >&2; exit 1; }
@@ -92,6 +116,7 @@ run_part() {
   [ ${#files[@]} -gt 0 ] || { echo "Missing $here/.env. Copy $here/.env.example to $here/.env and fill it in." >&2; exit 1; }
   local envfile="${files[0]}"
   if [ ${#files[@]} -gt 1 ]; then envfile="$(mktemp)"; tmp_files+=("$envfile"); merge_env "${files[@]}" > "$envfile"; fi
+  [ "$p" = admin ] && [ "$action" = up ] && admin_secret
   # compose would read a note after an EMPTY value (KEY=   # note) as the value: give it a cleaned copy (deploy/.env.compose, git-ignored)
   sed -E -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/^([A-Z][A-Z0-9_]*)=[[:space:]]*#.*$/\1=/' -e 's/[[:space:]]+#.*$//' "$envfile" > "$here/.env.compose"
   export CHATDEAL_SETTINGS="$here/.env.compose"
@@ -105,7 +130,8 @@ run_part() {
         local a=(up -d); [ "$build" = 1 ] && a+=(--build)
         "${base[@]}" "${a[@]}" "${scales[@]}"
       fi
-      verify_part "$p" "${base[@]}" ;;
+      verify_part "$p" "${base[@]}"
+      [ "$p" = admin ] && admin_mfa "${base[@]}" ;;
     down) [ "$p" = migrate ] || "${base[@]}" down ;;
     logs) [ "$p" = migrate ] || "${base[@]}" logs -f --tail 50 ;;
     ps)   [ "$p" = migrate ] || "${base[@]}" ps ;;

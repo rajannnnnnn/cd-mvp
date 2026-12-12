@@ -42,9 +42,11 @@ You are alerted (High) on every sign-in that needed more than the authenticator.
 
 ## Setting it up
 
-1. Make an authenticator secret: `python -m salesai admin-enroll --new-secret`. It prints a QR code and a `FOUNDER_TOTP_SECRET=` line, **once, and stores nothing**. Scan the QR
-   with your phone, put the line in `deploy/admin/.env`, and keep a copy of the key in a password manager or printed and locked away: with it a lost phone is not a lost console.
-2. Fill in `deploy/admin/.env`: `FOUNDER_PHONE`, `FOUNDER_EMAIL`, `FOUNDER_TOTP_SECRET`, `ADMIN_EMAIL_FROM` (for example `ChatDeal Access <access@yourcompany.example>`, verified in SES),
+1. The authenticator is part of the deployment (ADR 0080). `scripts/stack.ps1 admin` (or `stack.sh admin`, or the one command) makes `FOUNDER_TOTP_SECRET` in
+   `deploy/.env` when it is empty, starts the console, then prints the QR code and asks for the 6-digit code your app shows. Only a right code finishes the deployment;
+   without it the console part reports DEPLOYMENT NOT DONE. It asks once per secret on each machine (`deploy/.admin-mfa-done` keeps a hash, never the key). Keep a copy
+   of the key (printed under the QR) in a password manager or printed and locked away: with it a lost phone is not a lost console.
+2. Fill in `deploy/.env`: `FOUNDER_PHONE`, `FOUNDER_EMAIL`, `ADMIN_EMAIL_FROM` (for example `ChatDeal Access <access@yourcompany.example>`, verified in SES),
    the mail settings (`EMAIL_TRANSPORT`, `SES_REGION` and keys, or SMTP), `ADMIN_JWT_SECRET` (must differ from `JWT_SECRET`) and `ADMIN_ALLOWED_ORIGINS` (the console's own address). Then `scripts/stack.sh admin`.
    There is no enrolment step for the database: the first sign-in creates your account row from the settings.
 3. Put a TLS proxy (or let Caddy get a certificate for a real hostname) in front of `ADMIN_PORT` on its own subdomain. Optionally restrict who can reach it with `ADMIN_ALLOWED_IPS` (checked by the API on every request) and `ALLOW_IPS` (checked by Caddy).

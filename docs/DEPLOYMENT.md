@@ -107,7 +107,7 @@ For each machine:
 | `ADMIN_JWT_SECRET` | admin only; **must differ** from `JWT_SECRET` | `openssl rand -base64 48` |
 | `MASTER_KEY` | gateway **and** admin, the same value | `openssl rand -base64 32`. **Back it up (a password manager plus one offline copy): if it is lost, every shop must reconnect its WhatsApp.** |
 | `META_VERIFY_TOKEN` | gateway | make up 32+ random characters; paste the same value into Meta's webhook form |
-| Your authenticator secret for the console | `FOUNDER_TOTP_SECRET` in `deploy/admin/.env`, and the same key in your phone | `python -m salesai admin-enroll --new-secret` prints it once (and a QR to scan). Keep a copy in a password manager. Your number and email are `FOUNDER_PHONE` and `FOUNDER_EMAIL` |
+| Your authenticator secret for the console | `FOUNDER_TOTP_SECRET` in `deploy/.env`, and the same key in your phone | Made by the console's deployment when empty; the deployment shows its QR and is done only after you type the app's code (ADR 0080). Keep a copy in a password manager. Your number and email are `FOUNDER_PHONE` and `FOUNDER_EMAIL` |
 
 **You obtain these from other services:**
 

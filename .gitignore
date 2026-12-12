@@ -34,3 +34,4 @@ deploy/.old-settings/
 # real-Meta playground: received webhook payloads
 tools/meta-playground/*.jsonl
 tools/meta-playground/.env
+deploy/.admin-mfa-done
