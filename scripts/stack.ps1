@@ -183,6 +183,6 @@ function Invoke-Part([string]$part) {
 Register-EngineEvent PowerShell.Exiting -Action { Remove-ComposeSettings } | Out-Null      # the noteless copy never outlives this script
 if ($Stack -eq 'all') {
   $order = if ($Action -eq 'down') { @('agent', 'gateway', 'admin', 'web') } else { @('migrate', 'web', 'admin', 'gateway', 'agent') }
-  foreach ($p in $order) { Write-Host "== $p =="; Invoke-Part $p }
+  foreach ($p in $order) { $r = '=' * 72; Write-Host "`n$r`n  $($p.ToUpper())`n$r" -ForegroundColor Cyan; Invoke-Part $p }
 } else { Invoke-Part $Stack }
 if ($Action -eq 'up') { & (Join-Path $PSScriptRoot 'info.ps1') -Quiet }      # every start ends with the same clear picture: addresses, ports, database, model

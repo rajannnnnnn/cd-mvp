@@ -19,6 +19,14 @@ $all = 'deploy\.env'
 if ((Test-Path 'deploy\all.env') -and -not (Test-Path $all)) { Move-Item 'deploy\all.env' $all; Write-Host 'Moved deploy\all.env to deploy\.env (its new name).' -ForegroundColor Yellow }
 $utf8 = New-Object System.Text.UTF8Encoding($false)          # no byte-order mark: docker compose would read it as part of the first key
 function Say($m, $c = 'Cyan') { Write-Host $m -ForegroundColor $c }
+$PartNote = @{ migrate = 'the database: tables and logins'; web = 'the shop app, its API and its timers'; gateway = 'WhatsApp in and out'
+               agent = 'the AI that reads and replies'; admin = 'the founder console' }
+function Section($title, $note = '', $c = 'Cyan') {     # one full-width banner per step, so each part stands out in a long run
+  $rule = '=' * 72
+  Write-Host ''; Write-Host $rule -ForegroundColor $c
+  Write-Host ('  ' + $title.ToUpper() + $(if ($note) { '   ' + $note } else { '' })) -ForegroundColor $c
+  Write-Host $rule -ForegroundColor $c
+}
 
 # ---------------------------------------------------------------- Docker running
 function Test-Engine { try { $null = docker version --format '{{.Server.Version}}' 2>$null; return ($LASTEXITCODE -eq 0) } catch { return $false } }
@@ -40,7 +48,7 @@ if ($cur -ne $Branch) {
   if ((git rev-parse --abbrev-ref HEAD 2>$null | Out-String).Trim() -ne $Branch) { Say "Could not switch to ${Branch}: local changes are in the way." 'Red'; exit 1 }
 }
 if (-not $NoPull) {
-  Say '== Getting the latest code'
+  Section 'Getting the latest code'
   $before = (Get-FileHash $PSCommandPath).Hash
   git pull --ff-only
   if ($LASTEXITCODE -ne 0) { Say 'git pull did not finish (local changes, or the branch moved). Fix that first, then run this again.' 'Red'; exit 1 }
@@ -208,7 +216,7 @@ function Build-Retry([string[]]$cmd, [string]$what) {
 }
 if ($rebuild) {
   $why = if ($codeChanged) { 'the pull brought new code' } else { "missing image(s): $($imgMissing -join ', ')" }
-  Say "`n== Building everything once ($why): removing the old containers and images first"
+  Section 'Building' "everything once ($why): the old containers and images go first"
   foreach ($p in 'admin', 'agent', 'gateway', 'web', 'migrate') { docker @(Compose $p) down --remove-orphans *> $null }      # data stays: no volume is removed
   docker @(Sim) down --remove-orphans *> $null                                                                         # the pretend phones' chats stay in its volume
   foreach ($i in $images) { docker image rm -f $i *> $null }
@@ -219,22 +227,22 @@ if ($rebuild) {
         (Build-Retry ((Sim) + @('build', '--no-cache')) 'the simulator')
   if (-not $ok) { exit 1 }
   Set-Content -Path $marker -Value $head -Encoding ASCII     # built once for this code: later runs only recreate
-} else { Say "`n== No new code since the last build: recreating the containers with the current settings (no build)" }
+} else { Section 'No build' 'no new code since the last build: the containers are recreated with the current settings' }
 
 # ---------------------------------------------------------------- 4. start: every container checks what it depends on before it serves
 $notDone = @(); $done = @()
-Say "`n== Simulator (stands in for Meta)"
+Section 'Simulator' 'pretend WhatsApp phones (stands in for Meta)'
 docker @(Sim) up -d --force-recreate --no-build
 if ($LASTEXITCODE -ne 0) { $notDone += 'simulator' }
 foreach ($p in @('migrate') + $parts) {
-  Say "`n== $p"
+  Section $p $PartNote[$p]
   & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
 }
-if (-not $founder) { Say "`n== admin: not started (the founder's settings are empty: FOUNDER_PHONE, FOUNDER_EMAIL, ADMIN_EMAIL_FROM)" 'Yellow' }
+if (-not $founder) { Section 'admin' "not started: the founder's settings are empty (FOUNDER_PHONE, FOUNDER_EMAIL, ADMIN_EMAIL_FROM)" 'Yellow' }
 
 # ---------------------------------------------------------------- 5. a message from a pretend phone reaches the product
-Say "`n== Messages from the phones to the product"
+Section 'Message path' 'a message from a phone reaches the product'
 $ok = $false; $why = ''
 for ($i = 0; $i -lt 5 -and -not $ok; $i++) {
   try { $r = Invoke-RestMethod -Method Post -Uri "http://localhost:$simPort/sim/api/webhook/verify" -TimeoutSec 20; if ($r.ok) { $ok = $true } else { $why = if ($r.error) { $r.error } else { "the product answered '$($r.got)' (status $($r.status))" } } } catch { $why = $_.Exception.Message }
@@ -243,7 +251,7 @@ for ($i = 0; $i -lt 5 -and -not $ok; $i++) {
 if ($ok) { Say '[OK  ] a message sent from a phone reaches the product' 'Green' }
 else { Say "[FAIL] messages from the phones do NOT reach the product: $why" 'Red'; $notDone += 'message path' }
 
-Say "`n== Where things are:"
+Section 'Where things are'
 & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\info.ps1
 Write-Host ''
 if ($done.Count) { Say ('Started and verified: ' + ($done -join ', ')) 'Green' }

@@ -135,7 +135,8 @@ run_part() {
 
 if [ "$part" = all ]; then
   if [ "$action" = down ]; then order=(agent gateway admin web); else order=(migrate web admin gateway agent); fi
-  for p in "${order[@]}"; do echo "== $p =="; run_part "$p"; done
+  rule="$(printf '=%.0s' $(seq 72))"
+  for p in "${order[@]}"; do printf '\n%s\n  %s\n%s\n' "$rule" "$(echo "$p" | tr a-z A-Z)" "$rule"; run_part "$p"; done
 else
   run_part "$part"
 fi
