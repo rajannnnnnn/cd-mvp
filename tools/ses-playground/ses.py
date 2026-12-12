@@ -3,6 +3,7 @@
 Standard-library Python only (3.10+). Not part of the product; nothing in the product imports it.
 
     python tools/ses-playground/ses.py check                 read-only: the keys, the region, the daily limit, sandbox or not, the sender
+    python tools/ses-playground/ses.py regions               read-only: in which region SES is set up for these keys
     python tools/ses-playground/ses.py send                  one real test email from SES_FROM to SES_TO
     python tools/ses-playground/ses.py send --to me@x.com    ... to another address
 
@@ -246,6 +247,60 @@ def check(keys: Keys) -> int:
     return 1 if failed else 0
 
 
+# -------------------------------------------------------------------------------------------------------------- regions
+
+SES_REGIONS = ("ap-south-1", "ap-south-2", "ap-southeast-1", "ap-southeast-2", "ap-southeast-3", "ap-northeast-1", "ap-northeast-2",
+               "ap-northeast-3", "me-south-1", "me-central-1", "il-central-1", "af-south-1", "eu-west-1", "eu-west-2", "eu-west-3",
+               "eu-central-1", "eu-central-2", "eu-north-1", "eu-south-1", "ca-central-1", "sa-east-1", "us-east-1", "us-east-2",
+               "us-west-1", "us-west-2")
+
+
+def regions(keys: Keys) -> int:
+    """SES is separate in every region (identities, sandbox, limits); the keys are not. Shows, per region, what is set up there."""
+    gone = keys.missing("SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY")
+    if gone:
+        bad("missing: " + ", ".join(gone), f"put them in {keys.source}")
+        return 1
+    print("Where is SES set up for these keys? (read-only; the keys work in every region, SES does not)\n")
+    found = []
+    for r in SES_REGIONS:
+        keys.region = r
+        try:
+            status, body = classic(keys, "GetSendQuota")
+        except OSError:
+            print(f"  {r:16} not reachable")
+            continue
+        if status != 200:
+            code, _ = aws_error(body)
+            print(f"  {r:16} {code or status}")
+            continue
+        limit, sent = int(float(xml_value(body, "Max24HourSend") or 0)), int(float(xml_value(body, "SentLast24Hours") or 0))
+        mode = "sandbox" if limit <= 200 else "PRODUCTION"
+        s2, b2 = classic(keys, "ListIdentities", MaxItems="50")
+        if s2 == 200:
+            ids = re.findall(r"<member>(.*?)</member>", b2)
+            verified = []
+            if ids:
+                params = {f"Identities.member.{i + 1}": x for i, x in enumerate(ids)}
+                s3, b3 = classic(keys, "GetIdentityVerificationAttributes", **params)
+                if s3 == 200:
+                    states = dict(re.findall(r"<key>(.*?)</key>\s*<value>.*?<VerificationStatus>(.*?)</VerificationStatus>", b3, re.S))
+                    verified = [x for x in ids if states.get(x) == "Success"]
+            what = (f"verified: {', '.join(verified)}" if verified else "no verified identity") + \
+                   (f"  (also pending: {', '.join(x for x in ids if x not in verified)})" if len(ids) > len(verified) else "")
+        else:
+            what = "identities: cannot list (the key has no ses:ListIdentities)"
+        line = f"  {r:16} {mode:10} limit {limit}/day, sent {sent} in 24h   {what}"
+        if mode == "PRODUCTION" or sent or (s2 == 200 and ids):
+            found.append(r)
+            print(_c("32", line))
+        else:
+            print(line)
+    print("\n" + (f"Set up in: {', '.join(found)}. Put that region in SES_REGION." if found else
+                  "Nothing set up in any region yet: pick ap-south-1 (Mumbai), verify your sender there, and use SES_REGION=ap-south-1."))
+    return 0
+
+
 # ----------------------------------------------------------------------------------------------------------------- send
 
 def send(keys: Keys, to: str) -> int:
@@ -298,6 +353,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--env", default=str(HERE / ".env"), help="settings file (default: .env next to this file)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")
+    sub.add_parser("regions")
     s = sub.add_parser("send")
     s.add_argument("--to", help="recipient (default: SES_TO)")
     sub.add_parser("selftest")
@@ -307,6 +363,8 @@ def main(argv: list[str] | None = None) -> int:
     keys = Keys(Path(a.env))
     if a.cmd == "check":
         return check(keys)
+    if a.cmd == "regions":
+        return regions(keys)
     return send(keys, a.to or keys.to)
 
 
