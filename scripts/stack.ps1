@@ -69,9 +69,10 @@ function Show-EnvReport([string]$part, [string[]]$envFiles) {
   } catch { Write-Host "[$part] could not read the settings file for the report: $($_.Exception.Message)" }
 }
 
-# A deployment is not done when the containers start: it is done when the part has really talked to what it depends on. After every `up`, each part runs the product's own
-# check (`python -m salesai doctor <role> --deploy`): a login to the database with each of its logins, every migration applied, and, for the agent, a REAL call to the model with the
-# configured key (the stand-in model fails it), for the gateway Meta reachable and the platform token accepted. Any failure stops here with a non-zero exit. There is no way to skip it.
+# A deployment is not done when the containers start: it is done when each container has passed its OWN start-up checks. They are in the image
+# (salesai/__main__.py, _startup_checks): before it serves, a container checks the database with each of its logins and every migration, and for
+# its role a REAL call to the model, S3, SES, Meta or the simulator. A failure prints what is wrong and the container exits; Docker starts it again
+# (restart: unless-stopped), so it comes up by itself once the problem is fixed. This script runs no check of its own: it only waits for healthy.
 function Wait-Part($base, [int]$seconds = 600) {      # a database far away (another region) makes the start-up checks slower
   $end = (Get-Date).AddSeconds($seconds)
   while ($true) {

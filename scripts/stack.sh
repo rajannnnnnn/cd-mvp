@@ -45,11 +45,12 @@ merge_env() {
        END { for (i = 1; i <= n; i++) print order[i] "=" val[order[i]] }' "$@"
 }
 
-# A deployment is not done when the containers start: it is done when the part has really talked to what it depends on. After every `up`, each part runs the product's own check
-# (`python -m salesai doctor <role> --deploy`): a login to the database with each of its logins, every migration applied, and, for the agent, a REAL call to the model with the configured
-# key (the stand-in model fails it), for the gateway Meta reachable and the platform token accepted. Any failure stops here with a non-zero exit. There is no way to skip it.
+# A deployment is not done when the containers start: it is done when each container has passed its OWN start-up checks. They are in the image
+# (salesai/__main__.py, _startup_checks): before it serves, a container checks the database with each of its logins and every migration, and for
+# its role a REAL call to the model, S3, SES, Meta or the simulator. A failure prints what is wrong and the container exits; Docker starts it again
+# (restart: unless-stopped), so it comes up by itself once the problem is fixed. This script runs no check of its own: it only waits for healthy.
 wait_part() {
-  local deadline=$((SECONDS + 180)) ids id st bad wait
+  local deadline=$((SECONDS + 600)) ids id st bad wait      # a database far away makes the start-up checks slower
   while true; do
     ids="$("$@" ps -q --all)"; bad=""; wait=""
     [ -n "$ids" ] || { echo "no container is running"; return 1; }
@@ -60,26 +61,17 @@ wait_part() {
     done
     [ -z "$bad" ] || { echo "$bad"; return 1; }
     [ -n "$wait" ] || return 0
-    [ $SECONDS -lt $deadline ] || { echo "not healthy after 180 s:$wait"; return 1; }
+    [ $SECONDS -lt $deadline ] || { echo "not healthy after 600 s:$wait"; return 1; }
     sleep 3
   done
 }
 
-verify_part() {
+verify_part() {           # the migration job checks itself and exits non-zero on a failure (handled where it runs)
   local p="$1"; shift
-  echo "[$p] verifying the deployment with real calls..."
-  if [ "$p" = migrate ]; then
-    "$@" run --rm migrate doctor migrate --deploy || { echo "DEPLOYMENT NOT DONE: [$p] a check failed (above). Fix what it says and run this again." >&2; exit 1; }
-  else
-    local why pair svc role pairs
-    why="$(wait_part "$@")" || { "$@" stop >/dev/null 2>&1; echo "DEPLOYMENT NOT DONE: [$p] $why. It was stopped. See: scripts/stack.sh $p logs" >&2; exit 1; }
-    # service:role pairs: the web part is checked twice, the API for the database and the timers for the alert destination
-    case "$p" in web) pairs="api:api scheduler:scheduler" ;; gateway) pairs="send:worker" ;; agent) pairs="agent:worker" ;; admin) pairs="api:admin" ;; esac
-    for pair in $pairs; do
-      svc="${pair%%:*}"; role="${pair##*:}"
-      "$@" exec -T "$svc" python -m salesai doctor "$role" --deploy || { "$@" stop >/dev/null 2>&1; echo "DEPLOYMENT NOT DONE: [$p] a check failed (above). The part was stopped. Fix what it says and run this again; nothing is deployed until every check is OK." >&2; exit 1; }
-    done
-  fi
+  [ "$p" = migrate ] && { echo "[$p] verified."; return; }
+  echo "[$p] waiting for its containers to pass their own start-up checks..."
+  local why
+  why="$(wait_part "$@")" || { echo "--- the containers' own reports:"; "$@" logs --tail 25; echo "DEPLOYMENT NOT DONE: [$p] $why. It keeps retrying by itself and comes up as soon as what it says above is fixed." >&2; exit 1; }
   echo "[$p] verified."
 }
 
@@ -128,7 +120,7 @@ run_part() {
     up)
       if [ "$p" = migrate ]; then
         [ "$build" = 1 ] && "${base[@]}" build
-        "${base[@]}" run --rm migrate
+        "${base[@]}" run --rm migrate || { echo "DEPLOYMENT NOT DONE: [migrate] the migrations or its own checks failed (above)." >&2; exit 1; }
       else
         local a=(up -d); [ "$build" = 1 ] && a+=(--build)
         "${base[@]}" "${a[@]}" "${scales[@]}"

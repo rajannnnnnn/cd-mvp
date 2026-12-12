@@ -118,12 +118,26 @@ async def test_the_gateways_deployment_check_needs_meta_reachable(rt):
     assert c["meta_reach"].status == "fail" and "META_GRAPH_BASE" in c["meta_reach"].hint and "model" not in c
 
 
-def test_the_stack_scripts_verify_every_deployment_and_cannot_be_told_to_skip_it():
+def test_the_checks_live_in_the_image_and_a_failing_container_exits_and_is_restarted():
+    """The founder (12 Dec 2026): the checks are not the scripts' job. Each container checks what it depends on before it serves and exits on a
+    failure; compose restarts it, so it comes up once the problem is fixed. The scripts only wait for healthy, and cannot skip anything."""
     import pathlib
-    scripts = pathlib.Path(__file__).parents[2] / "scripts"
+    import re
+
+    import yaml
+    root = pathlib.Path(__file__).parents[2]
+    main = (root / "backend" / "src" / "salesai" / "__main__.py").read_text(encoding="utf-8")
+    assert "await _startup_checks(s, role)" in main and "raise SystemExit(1)" in main
+    assert Settings.model_fields["startup_checks"].default is True
+    for part in ("gateway", "agent", "web", "admin"):
+        text = (root / "deploy" / part / "docker-compose.yml").read_text(encoding="utf-8")
+        assert "STARTUP_CHECKS" not in text, part                     # no compose file turns them off
+        for name, svc in yaml.safe_load(text)["services"].items():
+            if "build" in svc or "backend" in str(svc.get("image", "")):
+                assert svc.get("restart", "") == "unless-stopped" or "restart" not in svc and "unless-stopped" in text, f"{part}/{name}"
     for name in ("stack.ps1", "stack.sh"):
-        text = (scripts / name).read_text(encoding="utf-8")
-        assert "--deploy" in text and "DEPLOYMENT NOT DONE" in text, name
+        text = (root / "scripts" / name).read_text(encoding="utf-8")
+        assert "DEPLOYMENT NOT DONE" in text and not re.search(r"exec .*doctor .*--deploy", text), name
         assert "skipverify" not in text.lower() and "no-verify" not in text.lower(), name
 
 
