@@ -190,6 +190,8 @@ class Settings(BaseSettings):
     # (the founder) and never to a shop owner: the recipients below are the only addresses the alert path knows.
     deletion_grace_days: int = Field(60, ge=0, le=365, description="days between an owner asking to delete their shop and the erasure; the owner can cancel until then")
     alert_email_to: str = ""                # comma-separated addresses, e.g. you@yourcompany.example
+    alert_email_cc: str = ""                # comma-separated; copied openly on every alert mail
+    alert_email_bcc: str = ""               # comma-separated; copied, hidden from the other recipients
     alert_email_from: str = ""              # the sender address the mail provider allows, e.g. alerts@yourcompany.example
     email_transport: Literal["smtp", "ses"] = Field("ses", description="how alert mail leaves: any SMTP server, or the Amazon SES API (ADR 0052)")
     ses_region: str = Field("", description="the AWS region where the sender address or domain is verified, e.g. ap-south-1. Used when EMAIL_TRANSPORT=ses")
@@ -452,9 +454,12 @@ class Settings(BaseSettings):
         unknown_intents = sorted(set(n.strip() for n in self.tiering_planner_intents.split(",") if n.strip()) - set(KNOWN_INTENTS))
         if unknown_intents:
             raise ValueError(f"TIERING_PLANNER_INTENTS names intents that do not exist: {unknown_intents}")
-        for e in self.alert_emails:
-            if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", e):
-                raise ValueError(f"ALERT_EMAIL_TO entry {e!r} is not an email address")
+        for name, emails in (("ALERT_EMAIL_TO", self.alert_emails), ("ALERT_EMAIL_CC", self.alert_cc), ("ALERT_EMAIL_BCC", self.alert_bcc)):
+            for e in emails:
+                if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", e):
+                    raise ValueError(f"{name} entry {e!r} is not an email address")
+        if (self.alert_cc or self.alert_bcc) and not self.alert_emails:
+            raise ValueError("ALERT_EMAIL_CC / ALERT_EMAIL_BCC need ALERT_EMAIL_TO: set at least one main recipient")
         if self.alert_emails:
             if self.email_transport == "smtp" and not self.smtp_host:
                 raise ValueError("SMTP_HOST is required when ALERT_EMAIL_TO is set")
@@ -503,6 +508,14 @@ class Settings(BaseSettings):
     @property
     def alert_emails(self) -> list[str]:
         return [e.strip() for e in self.alert_email_to.split(",") if e.strip()]
+
+    @property
+    def alert_cc(self) -> list[str]:
+        return [e.strip() for e in self.alert_email_cc.split(",") if e.strip()]
+
+    @property
+    def alert_bcc(self) -> list[str]:
+        return [e.strip() for e in self.alert_email_bcc.split(",") if e.strip()]
 
     @property
     def alert_numbers(self) -> list[str]:

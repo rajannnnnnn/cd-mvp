@@ -62,6 +62,7 @@ def build_alert_router(db: Database, channels: ChannelRegistry, settings: Settin
         deliver = (ses_deliver(settings.ses_region, settings.ses_access_key_id, settings.ses_secret_access_key)
                    if settings.email_transport == "ses" else None)
         sinks.append(EmailSink(settings.smtp_host, settings.smtp_port, sender=settings.alert_email_from, to=settings.alert_emails,
+                               cc=settings.alert_cc, bcc=settings.alert_bcc,
                                security=settings.smtp_security, username=settings.smtp_username, password=settings.smtp_password, deliver=deliver,
                                html_alert=founder_alert_html, html_digest=founder_digest_html))
     if settings.alert_webhook_url:
