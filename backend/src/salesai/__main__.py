@@ -141,6 +141,14 @@ async def run(role: str) -> None:
     await rt.close()
 
 
+def dbsetup_needed() -> bool:
+    import os
+
+    from salesai.dbsetup import is_main_login
+    url = os.environ.get("MIGRATION_DATABASE_URL", "")
+    return bool(url) and is_main_login(url)
+
+
 def _dispatch(args: list[str]) -> int:
     """Runs the command; returns the exit code. The role comes from the command (api, worker, migrate ...), so settings are checked for that role."""
     import os
@@ -173,6 +181,9 @@ def _dispatch(args: list[str]) -> int:
         return code
     role = args[0] if args else os.environ.get("ROLE", "all")
     os.environ["ROLE"] = role
+    if role == "migrate" and dbsetup_needed():
+        from salesai.dbsetup import ensure          # every run: the database, then the logins, then (below) the tables (ADR 0072)
+        ensure(os.environ["MIGRATION_DATABASE_URL"], os.environ.get("SETTINGS_FILE", ""))
     asyncio.run(run(role))
     return 0
 

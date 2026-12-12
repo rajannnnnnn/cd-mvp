@@ -86,13 +86,13 @@ if ($old) {
 # The keys only a person has: asked for together, before anything else happens. (SES, Meta and vision keys join this list later, one line each.)
 $ask = [ordered]@{
   OPENAI_COMPAT_API_KEY = @{ q = 'LLM API key (OpenRouter, starts with sk-or-)'; hide = $true }
-  DATABASE_ADMIN_URL    = @{ q = 'Database server URL, e.g. postgresql://postgres:password@host:5432 (an empty server is fine; add ?sslmode=require for a cloud one)'; hide = $true }
+  MIGRATION_DATABASE_URL = @{ q = 'Database server URL, e.g. postgresql://postgres:password@host:5432 (an empty server is fine; add ?sslmode=require for a cloud one)'; hide = $true }
   S3_BUCKET             = @{ q = 'S3 bucket name'; hide = $false }
   S3_ACCESS_KEY_ID      = @{ q = 'S3 access key'; hide = $true }
   S3_SECRET_ACCESS_KEY  = @{ q = 'S3 secret key'; hide = $true }
 }
 if ($LlmKey) { Set-S 'OPENAI_COMPAT_API_KEY' $LlmKey.Trim() }
-$missing = @($ask.Keys | Where-Object { -not (Get-S $_) -and (-not $MigrateOnly -or $_ -eq 'DATABASE_ADMIN_URL') })
+$missing = @($ask.Keys | Where-Object { -not (Get-S $_) -and (-not $MigrateOnly -or $_ -eq 'MIGRATION_DATABASE_URL') })
 if ($missing.Count) {
   Say "`nNeeded before anything starts ($($missing.Count) of $($ask.Count) still empty; saved in $all, asked only once):" 'Yellow'
   $n = 0; foreach ($k in $missing) { $n++; Write-Host "  $n. $($ask[$k].q)" }
@@ -107,8 +107,8 @@ if ($missing.Count) {
   }
   Save-All
 }
-$dbUrl = Get-S 'DATABASE_ADMIN_URL'
-if ($dbUrl -notmatch '^postgres(ql)?://') { Say "The database URL must start with postgresql:// (it is saved as DATABASE_ADMIN_URL in ${all}: fix it there or delete the line to be asked again)." 'Red'; exit 1 }
+$dbUrl = Get-S 'MIGRATION_DATABASE_URL'
+if ($dbUrl -notmatch '^postgres(ql)?://') { Say "The database URL must start with postgresql:// (it is saved as MIGRATION_DATABASE_URL in ${all}: fix it there or delete the line to be asked again)." 'Red'; exit 1 }
 
 # Everything else is made here, never copied from an example. A value that is already set is kept.
 function New-Hex([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join '' }
@@ -134,7 +134,8 @@ $dbKeys = 'DATABASE_URL', 'SYSTEM_DATABASE_URL', 'PRICING_DATABASE_URL', 'CONSOL
 $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($dbUrl))).Replace('-', '').Substring(0, 16)
 # Every run, in order: the database exists, the logins exist (passwords kept), everything in it belongs to the schema owner; then the
 # migration job brings the tables to the latest. Nothing is ever dropped: migrations only add and change, forward, checksummed.
-if ($true) {
+# (ADR 0072: the migration job itself now does this from MIGRATION_DATABASE_URL on every run, before the tables)
+if ($false) {
   Say '== Database: making sure the database and its logins exist'
   $u = [Uri]($dbUrl -replace '^postgres://', 'postgresql://')
   $user, $pass = $u.UserInfo.Split(':', 2)

@@ -13,12 +13,20 @@ services:
     image: ${BACKEND_IMAGE:-chatdeal-backend:local}
     restart: "no"
     command: ["migrate"]
+    volumes:
+      - ../all.env:/settings/all.env       # the one settings file: the database logins made here are saved into it
     environment:
-      ENV: ${APP_ENV:?set APP_ENV in deploy/db/.env}
+      ENV: ${APP_ENV:-production}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/db/.env}
-      SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/db/.env}
-      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?set MIGRATION_DATABASE_URL in deploy/db/.env}
+      # ONE URL (ADR 0072): the server's main login in MIGRATION_DATABASE_URL. Every run makes sure of the database, the logins and the
+      # tables, and writes the other parts' URLs into deploy/all.env (mounted below). The other URLs are filled in by it.
+      MIGRATION_DATABASE_URL: ${MIGRATION_DATABASE_URL:?put the database server URL in MIGRATION_DATABASE_URL in deploy/all.env}
+      DATABASE_URL: ${DATABASE_URL:-}
+      SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:-}
+      PRICING_DATABASE_URL: ${PRICING_DATABASE_URL:-}
+      CONSOLE_DATABASE_URL: ${CONSOLE_DATABASE_URL:-}
+      SCHEMA_OWNER_DATABASE_URL: ${SCHEMA_OWNER_DATABASE_URL:-}
+      SETTINGS_FILE: /settings/all.env
       PAYMENT_PROVIDER: manual          # production refuses the test gateway; a migration never takes payments
       SIMULATOR_ENABLED: "false"        # production refuses the simulator, which is on by default for development
       OTP_CHANNEL: ${OTP_CHANNEL:-whatsapp_cloud}
