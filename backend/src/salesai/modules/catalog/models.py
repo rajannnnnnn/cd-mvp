@@ -139,7 +139,7 @@ class ProductIn(BaseModel):
         return self
 
 
-def fit_kind(kind: str, v: "VariantIn") -> None:
+def fit_kind(kind: str, v: VariantIn) -> None:
     """A service has no stock or availability; a product has no duration (ADR 0067). Stock sent for a service is an error, not dropped."""
     if kind == "service":
         if v.stock_qty is not None:

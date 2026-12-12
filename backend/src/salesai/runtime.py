@@ -11,7 +11,6 @@ from salesai.config import Settings, get_settings
 from salesai.db import Database
 from salesai.events.relay import OutboxRelay
 from salesai.media import MediaStore
-from salesai.vision import PictureReader, make_describer
 from salesai.modules.agent import AgentService, Models
 from salesai.modules.agent.llm.factory import make_llm
 from salesai.modules.alerting import AlertRouter
@@ -44,6 +43,7 @@ from salesai.modules.tenants import TokenVault
 from salesai.queue.base import Queue
 from salesai.queue.postgres import PostgresQueue
 from salesai.queue.worker import HandlerRegistry, StalenessResolver, WorkerRunner
+from salesai.vision import PictureReader, make_describer
 
 log = logging.getLogger("salesai.runtime")
 

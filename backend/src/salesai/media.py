@@ -109,7 +109,7 @@ class MediaStore:
         """The picture's bytes, wherever they are kept (for picture understanding, ADR 0065)."""
         if row["storage"] == "s3":
             got = await asyncio.to_thread(self._s3().get_object, Bucket=self.s.s3_bucket, Key=row["object_key"])
-            return await asyncio.to_thread(got["Body"].read)  # type: ignore[no-any-return]
+            return bytes(await asyncio.to_thread(got["Body"].read))
         return bytes(row["data"])
 
     async def link(self, row: dict[str, Any]) -> str:

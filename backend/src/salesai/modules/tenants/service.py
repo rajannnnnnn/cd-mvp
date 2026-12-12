@@ -79,7 +79,7 @@ async def add_cloud_number(db: Database, vault: TokenVault, business_id: uuid.UU
                 """UPDATE whatsapp_numbers SET channel='whatsapp_cloud', phone_number_id=%s, waba_id=%s, verified_name=COALESCE(%s, verified_name),
                                              access_token_enc=%s, coexistence=%s, status='connected', status_reason=NULL, removed_at=NULL, updated_at=now() WHERE id=%s""",
                 (phone_number_id, waba_id, verified_name, token_enc, coexistence, again["id"]))
-            return again["id"]  # type: ignore[no-any-return]
+            return again["id"]
         row = await (await c.execute(
             """INSERT INTO whatsapp_numbers (business_id, channel, phone_number_id, waba_id, display_phone, verified_name,
                                              access_token_enc, coexistence)

@@ -2,6 +2,7 @@
 Limits are checked here for a clear message, and again by the database (migration 0044)."""
 from __future__ import annotations
 
+import contextlib
 import uuid
 from typing import Annotated, Any
 
@@ -13,7 +14,14 @@ from pydantic import BaseModel, ConfigDict, Field
 from salesai.api.deps import RT, Owner, Tenant, tx
 from salesai.api.errors import ApiError
 from salesai.events.outbox import emit
-from salesai.media import BUSINESS_PICTURES, MAX_BYTES, PRODUCT_PICTURES, MediaError, check, valid_signature
+from salesai.media import (
+    BUSINESS_PICTURES,
+    MAX_BYTES,
+    PRODUCT_PICTURES,
+    MediaError,
+    check,
+    valid_signature,
+)
 from salesai.modules.catalog import repo
 
 router = APIRouter(tags=["pictures"])
@@ -78,7 +86,8 @@ async def _store(rt: Any, p: Any, product_id: uuid.UUID | None, data: bytes, con
         if key:
             await rt.media.delete(key)
         raise ApiError(409, "too_many_pictures", "A product can have 2 pictures and your business 3. Remove one first.") from e
-    return row  # type: ignore[no-any-return]
+    assert row is not None                      # the INSERT ... RETURNING above always returns its row
+    return row
 
 
 async def _remove(rt: Any, p: Any, picture_id: uuid.UUID, product_id: uuid.UUID | None) -> None:
@@ -89,10 +98,8 @@ async def _remove(rt: Any, p: Any, picture_id: uuid.UUID, product_id: uuid.UUID 
             raise ApiError(404, "not_found", "That picture does not exist.")
         await repo.audit(c, p.bid, p.account_id, p.role, "picture.removed", "media_image", str(picture_id), {})
     if row["storage"] == "s3":
-        try:
+        with contextlib.suppress(Exception):    # the row is gone; a stray object costs a few bytes, never a wrong picture
             await rt.media.delete(row["object_key"])
-        except Exception:  # noqa: BLE001 (the row is gone; a stray object costs a few bytes, never a wrong picture)
-            pass
 
 
 # ---- the business's own pictures
@@ -118,13 +125,16 @@ async def edit_business_picture(picture_id: uuid.UUID, body: PictureEdit, rt: RT
     async with tx(rt, p) as c:
         if body.is_welcome:                                            # one welcome picture: choosing a new one replaces the old
             await c.execute("UPDATE media_images SET is_welcome=false WHERE is_welcome AND id <> %s", (picture_id,))
-        sets, args = [], []
+        sets: list[str] = []
+        args: list[Any] = []
         if body.description is not None:
-            sets.append("description=%s"); args.append(body.description.strip() or None)
+            sets.append("description=%s")
+            args.append(body.description.strip() or None)
             sets.append("ai_status=CASE WHEN ai_status IN ('done', 'failed') THEN 'pending' ELSE ai_status END, ai_attempts=0")   # re-read against the new words
             await emit(c, "picture.added", {"media_id": picture_id}, business_id=p.bid)
         if body.is_welcome is not None:
-            sets.append("is_welcome=%s"); args.append(body.is_welcome)
+            sets.append("is_welcome=%s")
+            args.append(body.is_welcome)
         if sets:
             await c.execute(f"UPDATE media_images SET {', '.join(sets)} WHERE id=%s AND product_id IS NULL", (*args, picture_id))  # noqa: S608
         row = await (await c.execute(f"SELECT {COLS} FROM media_images WHERE id=%s AND product_id IS NULL", (picture_id,))).fetchone()  # noqa: S608
