@@ -73,7 +73,7 @@ def test_an_installation_at_0040_updates_to_today_with_its_data(tmp_path: Path):
             kind, stock, minutes = c.execute("SELECT p.kind, v.stock_qty, v.duration_min FROM products p JOIN product_variants v ON v.product_id=p.id").fetchone()
             forced = c.execute("SELECT bool_and(relforcerowsecurity) FROM pg_class WHERE relname IN ('businesses','products','product_variants')").fetchone()[0]
         assert "slower_multiplier" not in timing and timing["read_delay"]["max_ms"] == 0
-        assert (timing["part_gap"]["min_ms"], timing["part_gap"]["max_ms"]) == (300, 300)              # ADR 0068
+        assert (timing["part_gap"]["min_ms"], timing["part_gap"]["max_ms"]) == (0, 0)                  # 0053, ADR 0075
         assert conv["history_tokens"] == 1500 and conv["split_over_chars"] == 160                         # 0041/0046, ADR 0069
         assert conv["business_hours_behavior"] == "reply_normally" and conv["owner_pause_minutes"] == 45   # the owner's own choice is kept
         assert "max_wait_ms" not in conv                                                                  # 0051: the end-of-turn wait is gone (ADR 0073)

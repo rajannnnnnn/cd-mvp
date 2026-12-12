@@ -17,11 +17,11 @@ CONVERSATION_SETTINGS: dict[str, Any] = {
 
 TIMING_PARAMS: dict[str, Any] = {
     # log-normal priors (ms); replaced per business as owner echo data accumulates
-    # No deliberate delay anywhere (ADR 0057, ADR 0068): read ticks and typing do not wait, and the messages of ONE reply go out back to back,
-    # a third of a second apart only so WhatsApp shows them in order.
+    # No deliberate delay anywhere (ADR 0057, 0068, 0075): read ticks, typing and the parts of one reply all go at once. Their order is
+    # kept by the send queue (one chat's sends one at a time, in order), not by waiting.
     "read_delay": {"mu": 0.0, "sigma": 0.01, "min_ms": 0, "max_ms": 0},
     "typing_ms_per_char": {"mu": 0.0, "sigma": 0.01, "min_ms": 0, "max_ms": 0},
-    "part_gap": {"mu": 5.7, "sigma": 0.01, "min_ms": 300, "max_ms": 300},
+    "part_gap": {"mu": 0.0, "sigma": 0.01, "min_ms": 0, "max_ms": 0},
     "max_total_delay_ms": 8000,          # pacing never costs a sale
 }
 

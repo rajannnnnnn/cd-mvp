@@ -79,7 +79,8 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0072](0072-database-from-one-url.md) | The database, its logins and its tables from one URL, in the migration job |
 | [0073](0073-no-wait-for-the-customer-to-finish.md) | No wait for the customer to finish: a turn starts the moment a message is filed (supersedes turn detection in 0036 and 0057) |
 | [0074](0074-event-driven-hand-offs.md) | Event-driven hand-offs: Postgres LISTEN/NOTIFY wakes the relay, the workers and a running turn; a 0.5 s poll is only the backup |
+| [0075](0075-no-gap-between-reply-parts.md) | Not a millisecond of deliberate delay: reply parts back to back, order kept by the send queue (supersedes the 300 ms gap of 0068) |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0075**.
+reserved as noted. New ADRs continue from **0076**.
