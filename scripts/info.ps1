@@ -30,7 +30,7 @@ foreach ($line in $raw) {
   $p = $line -split '\|', 3
   if ($p.Count -lt 3) { continue }
   $name = $p[0]
-  elseif ($name -match '^meta-sim') { $svc = 'simulator'; $comp = 'phones' }
+  if ($name -match '^meta-sim') { $svc = 'simulator'; $comp = 'phones' }
   elseif ($name -match '^chatdeal-([a-z]+)-([a-z]+)-\d+$') { $svc = $Matches[1]; $comp = $Matches[2] }
   else { continue }
   $state = if ($p[1] -match 'unhealthy') { 'UNHEALTHY' } elseif ($p[1] -match 'healthy') { 'healthy' } elseif ($p[1] -match '^Up') { 'running' } else { 'STOPPED' }

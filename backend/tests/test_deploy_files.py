@@ -343,3 +343,14 @@ def test_a_shared_value_survives_an_empty_line_in_a_parts_own_file():
     merged = merge("JWT_SECRET=from-shared\nSES_REGION=ap-south-1\n", "JWT_SECRET=\nSES_REGION=   # note\nAPP_ENV=dev\n")
     assert merged["JWT_SECRET"] == "from-shared" and merged["SES_REGION"] == "ap-south-1" and merged["APP_ENV"] == "dev"
     assert merge("JWT_SECRET=shared\n", "JWT_SECRET=part\n")["JWT_SECRET"] == "part"        # a non-empty value in the part's own file still wins
+
+
+def test_no_powershell_script_has_an_else_without_its_if():
+    """Removing an `if` line leaves `elseif` as a COMMAND: PowerShell's parser accepts it and the script fails only when it runs
+    (info.ps1, 12 Dec 2026). Every elseif/else must follow a closing brace."""
+    for script in sorted((DEPLOY.parent / "scripts").glob("*.ps1")):
+        lines = script.read_text(encoding="utf-8-sig").splitlines()
+        for i, ln in enumerate(lines):
+            if re.match(r"^\s*(elseif|else)\b", ln):
+                prev = next(p for p in reversed(lines[:i]) if p.strip())
+                assert re.sub(r"\s+#.*$", "", prev).rstrip().endswith("}"), f"{script.name}:{i + 1} {ln.strip()[:60]}"
