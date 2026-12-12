@@ -90,6 +90,11 @@ $ask = [ordered]@{
   S3_BUCKET             = @{ q = 'S3 bucket name'; hide = $false }
   S3_ACCESS_KEY_ID      = @{ q = 'S3 access key'; hide = $true }
   S3_SECRET_ACCESS_KEY  = @{ q = 'S3 secret key'; hide = $true }
+  SES_REGION            = @{ q = 'SES region (where the sender address is verified, e.g. ap-south-1)'; hide = $false }
+  SES_ACCESS_KEY_ID     = @{ q = 'SES access key'; hide = $true }
+  SES_SECRET_ACCESS_KEY = @{ q = 'SES secret key'; hide = $true }
+  ALERT_EMAIL_FROM      = @{ q = 'Sender address, verified in SES (e.g. alerts@yourcompany.com)'; hide = $false }
+  ALERT_EMAIL_TO        = @{ q = 'Where founder alerts go (your email)'; hide = $false }
 }
 if ($LlmKey) { Set-S 'OPENAI_COMPAT_API_KEY' $LlmKey.Trim() }
 $missing = @($ask.Keys | Where-Object { -not (Get-S $_) -and (-not $MigrateOnly -or $_ -eq 'MIGRATION_DATABASE_URL') })
