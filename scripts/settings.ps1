@@ -11,6 +11,5 @@ function Get-ComposeSettings([string]$settings) {
     }
   }
   [System.IO.File]::WriteAllLines($out, [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
-  $env:CHATDEAL_SETTINGS = (Resolve-Path $out).Path       # what each compose file's env_file reads
-  return $env:CHATDEAL_SETTINGS
+  return (Resolve-Path $out).Path                       # given to compose as --env-file: it fills in each compose file's ${...}
 }

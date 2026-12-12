@@ -20,8 +20,8 @@ services:
       timeout: 5s
       retries: 4
       start_period: 20s
-    env_file: ${CHATDEAL_SETTINGS:-../.env}   # ALL settings, from the one file (the start scripts give a copy with the notes removed)
     environment:
+      # the console receives ONLY the settings named here (INV-11, ADR 0079)
       MIGRATION_DATABASE_URL: ""       # the main login and the schema owner never reach a running part (INV-5)
       SCHEMA_OWNER_DATABASE_URL: ""
       PRICING_DATABASE_URL: ""

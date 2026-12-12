@@ -23,15 +23,17 @@ x-gateway: &gateway
     timeout: 5s
     retries: 4
     start_period: 20s
-  env_file: ${CHATDEAL_SETTINGS:-../.env}   # ALL settings, from the one file (the start scripts give a copy with the notes removed)
   environment: &gateway-env
-    # every setting comes from the one file (env_file above, ADR 0071); these logins are kept out of a running part (tenant isolation, INV-5)
+    # a part receives ONLY the settings named in this file, never the whole settings file (INV-11, ADR 0079). The main login and the
+    # schema owner never reach a running part (INV-5): blanked here so a value in the shell cannot slip in either
     MIGRATION_DATABASE_URL: ""
     SCHEMA_OWNER_DATABASE_URL: ""
     CONSOLE_DATABASE_URL: ""
     PRICING_DATABASE_URL: ""
     ENV: ${APP_ENV:?set APP_ENV in deploy/.env}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    WAKE_ENABLED: ${WAKE_ENABLED:-true}               # event-driven hand-offs (ADR 0074)
+    WAKE_BACKUP_POLL_MS: ${WAKE_BACKUP_POLL_MS:-500}  # the backup look for a missed notification
     TRUST_PROXY: ${TRUST_PROXY:-true}
     DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/.env}
     SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/.env}

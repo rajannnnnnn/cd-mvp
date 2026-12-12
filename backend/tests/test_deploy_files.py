@@ -251,9 +251,7 @@ def _clean(text: str) -> dict[str, str]:
 
 def test_compose_is_always_given_a_copy_without_the_notes():
     """docker compose reads `KEY=      # note` as the value "# note" (tested with compose v5.6). The templates keep notes on the same line, so every
-    start script hands compose a cleaned copy (deploy/.env.compose) and every compose file reads that copy."""
-    for part in ("gateway", "agent", "web", "admin"):
-        assert "env_file: ${CHATDEAL_SETTINGS:-../.env}" in (DEPLOY / part / "docker-compose.yml").read_text(), part
+    start script hands compose a cleaned copy (deploy/.env.compose) to fill in each compose file's ${...}."""
     scripts = DEPLOY.parent / "scripts"
     for name in ("update.ps1", "stack.ps1", "start-all.ps1"):
         text = (scripts / name).read_text()
@@ -287,6 +285,16 @@ def test_the_shared_env_example_covers_every_mandatory_setting_of_every_part():
     for part in PARTS:
         required |= set(re.findall(r"\$\{([A-Z0-9_]+):\?", (DEPLOY / part / "docker-compose.yml").read_text()))
     assert not (required - documented), f"required by a compose file but missing from deploy/.env.example: {sorted(required - documented)}"
+
+
+@pytest.mark.parametrize("part", PARTS)
+def test_no_part_is_handed_the_whole_settings_file(part):
+    """INV-11 (ADR 0079): a part receives only the settings its compose file names. `env_file:` would hand every container every line of
+    deploy/.env, so the agent would hold the Meta secret and the gateway the model key; the per-service secret table above could not see it."""
+    doc = yaml.safe_load((DEPLOY / part / "docker-compose.yml").read_text())
+    for name, svc in doc["services"].items():
+        assert "env_file" not in svc, f"{part}/{name} is handed a whole settings file"
+    assert "env_file" not in str(doc.get("x-" + part, "")) and "env_file:" not in (DEPLOY / part / "docker-compose.yml").read_text()
 
 
 def test_the_one_settings_file_and_its_cleaned_copy_are_never_committed():

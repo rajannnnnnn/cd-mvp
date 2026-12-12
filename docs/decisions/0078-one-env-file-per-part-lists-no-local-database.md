@@ -18,8 +18,7 @@ Status: accepted (2026-12-12). Supersedes the file name in ADR 0071 (`deploy/all
    `deploy/<part>/.env.example` has the same groups, order and notes, with exactly that part's lines. A test checks each part's file
    against its compose file both ways, and that no line in the common template is unused.
 3. Notes on the same line, empty settings as `KEY=`. Every start script (`update.ps1`, `stack.ps1`, `start-all.ps1`, `stack.sh`) gives
-   compose a cleaned copy, `deploy/.env.compose` (git-ignored; `scripts/settings.ps1`), and every compose file reads
-   `env_file: ${CHATDEAL_SETTINGS:-../.env}`. Every reader of the file (the scripts, `dbsetup.read_settings`) drops a note after a value.
+   compose a cleaned copy, `deploy/.env.compose` (git-ignored; `scripts/settings.ps1`), as `--env-file`. Every reader of the file (the scripts, `dbsetup.read_settings`) drops a note after a value.
 4. Removed: `deploy/docker-compose.yml`, `scripts/up.sh`, `up.ps1`, `demo.ps1`, `server-setup.sh`, `fresh-start.ps1`, `setup-db.ps1`,
    and the `chatdeal-pg` lines in `start-all.ps1`, `info.ps1`, `logs.ps1`. CI checks each part's compose file and builds the images; the
    browser suite no longer runs in CI (it ran against the demo stack).
@@ -28,8 +27,7 @@ Status: accepted (2026-12-12). Supersedes the file name in ADR 0071 (`deploy/all
 - One file to fill in, with the standard name; each part's list is visible in its own folder.
 - Running `docker compose --env-file deploy/.env` by hand on a file that still has notes after empty values would pass the notes as
   values: use the start scripts, or keep the real file free of notes (the one command writes it without notes).
-- Open (not changed here): `env_file:` still hands every part every line of the file, so each part receives other parts' secrets (INV-11).
-  Fix proposed: drop `env_file:` so a part gets only what its compose file names.
+- `env_file:` handed every part every line of the file (an INV-11 breach): removed in ADR 0079.
 - The browser suite needs a new CI job against the parts and a CI database.
 
 ## How to revisit
