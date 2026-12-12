@@ -5,11 +5,6 @@ from __future__ import annotations
 from typing import Any
 
 CONVERSATION_SETTINGS: dict[str, Any] = {
-    "first_check_ms": 1200,              # first end-of-turn check after a customer message
-    "max_wait_ms": 12000,                # never wait longer than this to batch messages
-    "min_quiet_complete_ms": 1200,       # quiet time needed when the last message looks complete
-    "min_quiet_incomplete_ms": 3500,     # ... when it looks unfinished
-    "default_gap_ms": 4000,              # assumed customer gap until history exists
     "owner_pause_minutes": 120,          # AI pause after the owner replies manually (FR-CV-9)
     "business_hours_behavior": "reply_normally",   # always: replies are never slowed or held for opening hours (ADR 0068)
     "nudge_after_minutes": 240,          # one in-window nudge after the customer goes quiet (FR-SL-8)

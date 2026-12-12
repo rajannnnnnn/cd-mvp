@@ -143,13 +143,6 @@ class Settings(BaseSettings):
     llm_provider_check: Literal["", "local", "anthropic", "openai_compat"] = ""
     llm_fallback_provider: Literal["local", "anthropic", "openai_compat", "none"] = "none"
     llm_fallback_model: str = ""                       # model the fallback runs; "" = each stage's own model
-    eot_provider: Literal["rules", "jev"] = Field("jev", description="how the end of the customer's turn is judged: the rules alone, or a small fast decision model that can release a turn early when it is confident (ADR 0057)")
-    eot_model: str = Field("typesafe/jev-1.14", description="the decision model on OpenRouter; pin a version, because thresholds are tuned against one")
-    eot_base_url: str = "https://openrouter.ai/api"
-    eot_api_key: str = Field("", description="an OpenRouter key for the end-of-turn model; empty = the model key (OPENAI_COMPAT_API_KEY) when that is an OpenRouter one")
-    eot_after_ms: int = Field(600, ge=100, le=5000, description="the quiet time after which the model is asked whether the customer has finished")
-    eot_release_p: float = Field(0.85, ge=0.5, le=0.999, description="how sure the model must be that the customer has finished before a turn starts early")
-    eot_timeout_ms: int = Field(800, ge=100, le=5000, description="how long to wait for the model before the rules decide")
     owner_wa_alerts: bool = Field(False, description="send the owner a WhatsApp alert when a customer needs them, a deal is captured or a plan is nearly used. Off: those go out from the shop's own number to the owner's own number, which is a message to oneself. Turn on again when they are sent from the platform's own sender (see docs/PROGRESS.md)")
     anthropic_api_key: str = ""
     anthropic_base_url: str = "https://api.anthropic.com"
@@ -361,11 +354,6 @@ class Settings(BaseSettings):
     def uses_model(self) -> bool:
         """Whether this process can call a model: the agent's workers, or everything-in-one. The web and gateway parts never do."""
         return self.role == "all" or (self.role == "worker" and bool(set(self.queues) & MODEL_QUEUES))
-
-    @property
-    def eot_key(self) -> str:
-        """The key the end-of-turn model is called with: its own, or the model key when that one is an OpenRouter key."""
-        return self.eot_api_key or (self.openai_compat_api_key if "openrouter.ai" in self.openai_compat_base_url else "")
 
     @property
     def client_mail_enabled(self) -> bool:

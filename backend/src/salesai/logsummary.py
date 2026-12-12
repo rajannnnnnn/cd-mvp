@@ -27,7 +27,7 @@ def _secs(ms: Any) -> str:
     return f"{float(ms) / 1000:.1f}s"
 
 
-def turn_line(outcome: Any, eot_reason: str | None, waited_ms: int | None) -> str:
+def turn_line(outcome: Any, waited_ms: int | None, messages: int | None = None) -> str:
     """What happened to a customer's messages in one turn: answered or why not, how many model calls, how long each took, what it cost."""
     llm = getattr(outcome, "llm", None) or {}
     calls, failed = int(llm.get("calls", 0)), int(llm.get("failed", 0))
@@ -50,5 +50,7 @@ def turn_line(outcome: Any, eot_reason: str | None, waited_ms: int | None) -> st
         head = f"discarded (work wasted): {outcome.reason or 'the conversation moved on'}"
     else:
         head = f"{status}: {outcome.reason or ''}".rstrip(": ")
-    wait = f"waited {_secs(waited_ms)} for the customer to finish ({eot_reason})" if waited_ms is not None and eot_reason else ""
+    wait = ""
+    if waited_ms is not None:          # the time from the first unanswered message to the start of the turn: the queue, nothing on purpose
+        wait = f"started {_secs(waited_ms)} after the first message" + (f" ({messages} messages)" if messages and messages > 1 else "")
     return " | ".join(x for x in (head, model, wait) if x)

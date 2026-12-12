@@ -1,5 +1,5 @@
 """Conversation evaluation suite (Technical Design: required for prompt, model or pipeline changes).
-Every scenario runs through the REAL stack: signed webhook -> ingress -> queue -> router -> end-of-turn -> agent pipeline ->
+Every scenario runs through the REAL stack: signed webhook -> ingress -> queue -> router -> turn -> agent pipeline ->
 pricing engine -> reply checks -> delivery planner -> sender -> simulated phone."""
 from __future__ import annotations
 

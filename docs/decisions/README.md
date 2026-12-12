@@ -76,7 +76,9 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0069](0069-short-messages.md) | A longer reply goes as 2–3 short messages: the writer splits, and a long single part is cut at sentence ends |
 | [0070](0070-fast-writer.md) | The writer thinks less (low effort) and OpenRouter serves it from the fastest host first |
 | [0071](0071-one-settings-file-self-checking-containers.md) | One settings file, five keys asked together, build only for new code, containers check themselves before they start |
+| [0072](0072-database-from-one-url.md) | The database, its logins and its tables from one URL, in the migration job |
+| [0073](0073-no-wait-for-the-customer-to-finish.md) | No wait for the customer to finish: a turn starts the moment a message is filed (supersedes turn detection in 0036 and 0057) |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0072**.
+reserved as noted. New ADRs continue from **0074**.

@@ -148,7 +148,7 @@ class TimerService:
         if not rows:
             return
         newest: dict[str, Any] = max(rows, key=lambda r: r["created_at"])
-        await emit(c, "conversation.eot_recheck", {"conversation_id": cid, "message_id": newest["id"], "version": version, "rechecks": 0, "cause": "takeover"},
+        await emit(c, "conversation.turn_requested", {"conversation_id": cid, "message_id": newest["id"], "version": version, "cause": "takeover"},
                    business_id=bid, ordering_key=f"conv:{cid}", entity_key=f"conversation:{cid}", entity_version=version)
 
     # ------------------------------------------------------------------ the safety net re-plans chats whose timers may be missing

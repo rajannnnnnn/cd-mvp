@@ -122,7 +122,7 @@ class AgentAudit:
         events: list[tuple[Any, int, dict[str, Any]]] = []
         if r["first_inbound_at"]:
             events.append((r["first_inbound_at"], 0, {"type": "customer_message", "messages": td.get("messages")}))
-        events.append((r["started_at"], 1, {"type": "triggered", "trigger": r["trigger"], "eot_reason": td.get("eot_reason"), "waited_ms": td.get("waited_ms"), "rechecks": td.get("rechecks")}))
+        events.append((r["started_at"], 1, {"type": "triggered", "trigger": r["trigger"], "waited_ms": td.get("waited_ms")}))
         events.append((r["started_at"], 2, {"type": "run_started"}))
         clock = r["started_at"]
         for call in (r["llm"] or {}).get("detail", []):               # calls ran one after another: each is placed after the previous one's time

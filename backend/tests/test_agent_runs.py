@@ -73,7 +73,7 @@ async def test_a_reply_is_one_run_with_its_trigger_route_cost_and_timing(world, 
     await settle(world, shop, phone)
     [r] = await runs(world, shop)
     assert r["trigger"] == "turn_detection" and r["status"] == "finished" and r["outcome"] == "replied"
-    assert r["trigger_detail"]["eot_reason"] and r["trigger_detail"]["messages"] == 1 and r["trigger_detail"]["waited_ms"] >= 0
+    assert "eot_reason" not in r["trigger_detail"] and r["trigger_detail"]["messages"] == 1 and r["trigger_detail"]["waited_ms"] >= 0
     assert r["route"]["intent"] and isinstance(r["route"]["directives"], list) and r["route"]["lead_stage"]
     llm = r["llm"]
     assert llm["calls"] >= 2 and llm["failed"] == 0 and set(llm["by_stage"]) >= {"planner", "writer"}

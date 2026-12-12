@@ -89,7 +89,7 @@ class World:
             await asyncio.sleep(0)
 
     async def drain_for(self, seconds: float, queues: list[str] | None = None) -> None:
-        """Keep draining while delayed jobs come due (pacing, end-of-turn waits)."""
+        """Keep draining while delayed jobs come due (pacing between the parts of a reply)."""
         loop = asyncio.get_running_loop()
         end = loop.time() + seconds
         runner = self.rt.worker(queues, tenant_cap=None)
@@ -130,8 +130,7 @@ from salesai.modules.agent.llm.base import LLMRequest, LLMResult  # noqa: E402
 from salesai.modules.agent.llm.chain import ResilientLLM  # noqa: E402
 from salesai.modules.catalog import PolicyIn, ProductIn, VariantIn, repo  # noqa: E402
 
-FAST_CONV = {"first_check_ms": 20, "max_wait_ms": 1500, "min_quiet_complete_ms": 60, "min_quiet_incomplete_ms": 250,
-             "default_gap_ms": 100, "owner_pause_minutes": 120, "business_hours_behavior": "reply_normally",
+FAST_CONV = {"owner_pause_minutes": 120, "business_hours_behavior": "reply_normally",
              "nudge_after_minutes": 240, "history_tokens": 6000}
 FAST_TIMING = {"read_delay": {"mu": 3.0, "sigma": 0.2, "min_ms": 10, "max_ms": 40},
                "typing_ms_per_char": {"mu": 0.5, "sigma": 0.1, "min_ms": 0, "max_ms": 2},

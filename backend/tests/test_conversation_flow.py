@@ -1,4 +1,4 @@
-"""End-to-end conversations through the REAL stack: signed webhook -> ingress -> queue -> router -> end-of-turn
+"""End-to-end conversations through the REAL stack: signed webhook -> ingress -> queue -> router -> turn
 -> agent pipeline -> pricing engine -> checks -> delivery planner -> sender -> simulated phone."""
 from __future__ import annotations
 

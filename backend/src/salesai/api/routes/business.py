@@ -47,11 +47,6 @@ class SalesSettingsIn(BaseModel):
 
 class ConversationSettingsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    first_check_ms: int | None = Field(default=None, ge=100, le=10_000)
-    max_wait_ms: int | None = Field(default=None, ge=1_000, le=100_000)
-    min_quiet_complete_ms: int | None = Field(default=None, ge=200, le=10_000)
-    min_quiet_incomplete_ms: int | None = Field(default=None, ge=500, le=20_000)
-    default_gap_ms: int | None = Field(default=None, ge=500, le=30_000)
     owner_pause_minutes: int | None = Field(default=None, ge=1, le=1440)
     nudge_after_minutes: int | None = Field(default=None, ge=30, le=1380)
     history_tokens: int | None = Field(default=None, ge=500, le=5_000, description="how much of the chat every model call is given, by length (estimated tokens); never older than 48 hours")

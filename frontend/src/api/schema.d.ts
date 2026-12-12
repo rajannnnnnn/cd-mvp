@@ -2679,21 +2679,11 @@ export interface components {
         ConversationSettingsIn: {
             /** Business Hours Behavior */
             business_hours_behavior?: ("reply_normally" | "slower" | "wait_for_open") | null;
-            /** Default Gap Ms */
-            default_gap_ms?: number | null;
-            /** First Check Ms */
-            first_check_ms?: number | null;
             /**
              * History Tokens
              * @description how much of the chat every model call is given, by length (estimated tokens); never older than 48 hours
              */
             history_tokens?: number | null;
-            /** Max Wait Ms */
-            max_wait_ms?: number | null;
-            /** Min Quiet Complete Ms */
-            min_quiet_complete_ms?: number | null;
-            /** Min Quiet Incomplete Ms */
-            min_quiet_incomplete_ms?: number | null;
             /** Nudge After Minutes */
             nudge_after_minutes?: number | null;
             /** Owner Pause Minutes */

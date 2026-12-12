@@ -25,7 +25,7 @@ async def lose_turn_jobs(world) -> None:
 
 async def stored_but_unanswered(world, shop, phone: str, text: str = "silk saree price?") -> None:
     await world.customer_says(shop, phone, text)
-    await world.drain(ENTRY)                                       # stored; the end-of-turn check is queued
+    await world.drain(ENTRY)                                       # stored; the turn is queued
     assert await world.q(shop, "SELECT 1 FROM messages WHERE direction='in' AND NOT answered")
 
 
@@ -198,8 +198,8 @@ async def test_a_worker_that_dies_in_the_middle_of_a_turn_loses_nothing_and_answ
     await world.customer_says(shop, phone, "silk saree price?")
     await world.drain(ENTRY)
     q = world.rt.queue
-    [dead] = await q.claim(["conversation.turns"], "worker-that-dies", lease_s=1)       # it took the end-of-turn job, then the process was killed
-    assert dead.spec.kind == "eot_check"
+    [dead] = await q.claim(["conversation.turns"], "worker-that-dies", lease_s=1)       # it took the turn job, then the process was killed
+    assert dead.spec.kind == "start_turn"
     await asyncio.sleep(1.3)
     assert await q.reap_expired() == 1                                                  # the next scheduler tick gives it back
     texts = await settle(world, shop, phone)

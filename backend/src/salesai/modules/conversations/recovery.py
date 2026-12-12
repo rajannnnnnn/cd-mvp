@@ -4,7 +4,7 @@ picked up. The queue is how work normally moves; this sweep is the safety net un
 on start and then every half minute, and compares what the database says should be happening with what is, then re-drives the
 difference. It works the same whatever the queue backend is, and whether the queue lost the work or never had it.
 
-Each repair is safe to repeat: an end-of-turn check for an answered conversation finds nothing to do, a send is refused by the
+Each repair is safe to repeat: a turn request for an answered conversation finds nothing to do, a send is refused by the
 sender unless the message is still queued, and a hand-off is acted on once. A conversation that keeps failing is not retried
 for ever: after a few tries the owner is handed the conversation and the founder is alerted, so a customer is never left in silence
 (INV-12). A conversation the AI must not answer (INV-10) is never touched."""
@@ -80,7 +80,7 @@ class Reconciler:
                     await c.execute("UPDATE conversations SET state='idle', last_recovery_at=now() WHERE id=%s", (cid,))
                     gave_up = True
                 else:
-                    await emit(c, "conversation.eot_recheck", {"conversation_id": cid, "message_id": msgs[0]["id"], "version": conv["version"], "rechecks": 0},
+                    await emit(c, "conversation.turn_requested", {"conversation_id": cid, "message_id": msgs[0]["id"], "version": conv["version"]},
                                business_id=bid, ordering_key=f"conv:{cid}", entity_key=f"conversation:{cid}", entity_version=conv["version"])
                     await c.execute("UPDATE conversations SET recovery_attempts = recovery_attempts + 1, last_recovery_at = now() WHERE id=%s", (cid,))
                     gave_up = False

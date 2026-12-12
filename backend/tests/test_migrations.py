@@ -60,7 +60,7 @@ def test_an_installation_at_0040_updates_to_today_with_its_data(tmp_path: Path):
         run_migrations(owner, before)
         old_timing = {"read_delay": {"mu": 7.0, "sigma": 0.3, "min_ms": 800, "max_ms": 4000}, "slower_multiplier": 2.5,
                       "part_gap": {"mu": 7.31, "sigma": 0.25, "min_ms": 1000, "max_ms": 2000}}
-        old_conv = {"history_tokens": 6000, "split_over_chars": 320, "business_hours_behavior": "slower", "max_wait_ms": 9000}
+        old_conv = {"history_tokens": 6000, "split_over_chars": 320, "business_hours_behavior": "slower", "max_wait_ms": 9000, "owner_pause_minutes": 45}
         with psycopg.connect(_with_db(SUPER, name), autocommit=True) as c:
             bid = c.execute("INSERT INTO businesses (name, timing_params, conversation_settings) VALUES ('Old Shop', %s, %s) RETURNING id",
                             (psycopg.types.json.Jsonb(old_timing), psycopg.types.json.Jsonb(old_conv))).fetchone()[0]
@@ -75,7 +75,8 @@ def test_an_installation_at_0040_updates_to_today_with_its_data(tmp_path: Path):
         assert "slower_multiplier" not in timing and timing["read_delay"]["max_ms"] == 0
         assert (timing["part_gap"]["min_ms"], timing["part_gap"]["max_ms"]) == (300, 300)              # ADR 0068
         assert conv["history_tokens"] == 1500 and conv["split_over_chars"] == 160                         # 0041/0046, ADR 0069
-        assert conv["business_hours_behavior"] == "reply_normally" and conv["max_wait_ms"] == 9000         # the owner's own choice is kept
+        assert conv["business_hours_behavior"] == "reply_normally" and conv["owner_pause_minutes"] == 45   # the owner's own choice is kept
+        assert "max_wait_ms" not in conv                                                                  # 0051: the end-of-turn wait is gone (ADR 0073)
         assert (kind, stock, minutes) == ("product", 4, None)                                              # ADR 0067: an existing item is a product
         assert forced is True
         assert run_migrations(owner) == []                                      # a second update changes nothing

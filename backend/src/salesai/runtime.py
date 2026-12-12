@@ -32,7 +32,7 @@ from salesai.modules.channels.otp import OtpSender
 from salesai.modules.channels.owner_send import OwnerSender
 from salesai.modules.channels.router import WebhookRouter
 from salesai.modules.channels.simulator import SimulatorNetwork
-from salesai.modules.conversations import ConversationIntake, HeuristicEOT, JevEOT, TurnWorker
+from salesai.modules.conversations import ConversationIntake, TurnWorker
 from salesai.modules.conversations.recovery import Reconciler
 from salesai.modules.conversations.timers import TimerService
 from salesai.modules.delivery.sender import OutboundSender
@@ -46,15 +46,6 @@ from salesai.queue.worker import HandlerRegistry, StalenessResolver, WorkerRunne
 from salesai.vision import PictureReader, make_describer
 
 log = logging.getLogger("salesai.runtime")
-
-
-def _build_eot(settings: Settings) -> Any:
-    """The rules decide when the customer has finished; with a key, a small fast decision model can release a turn early when it is confident (ADR 0057)."""
-    rules = HeuristicEOT()
-    if settings.eot_provider == "jev" and settings.eot_key:
-        return JevEOT(rules, api_key=settings.eot_key, base_url=settings.eot_base_url, model=settings.eot_model, after_ms=settings.eot_after_ms,
-                      release_p=settings.eot_release_p, timeout_ms=settings.eot_timeout_ms)
-    return rules
 
 
 def _client_mail_transport(settings: Settings) -> Any:
@@ -102,7 +93,7 @@ class Runtime:
                                          settings.llm_effort_planner, settings.llm_effort_writer, settings.llm_effort_check),
                                   llm_checks=settings.llm_stage_provider("check") != "local",
                                   skip_check_when_low_risk=settings.tiering_skip_check_when_low_risk)
-        self.turns = TurnWorker(db, self.agent, _build_eot(settings), max_turns_per_10min=settings.max_ai_turns_per_conversation_10min,
+        self.turns = TurnWorker(db, self.agent, max_turns_per_10min=settings.max_ai_turns_per_conversation_10min,
                                alert_turns_per_10min=settings.alert_ai_turns_per_conversation_10min)
         self.media = MediaStore(settings)                       # pictures (ADR 0064): S3 in real use, the database locally
         self.sender = OutboundSender(db, self.channels, self.media)
@@ -154,7 +145,7 @@ class Runtime:
         self.registry.add("inbound.events", "route_webhook", self.router.route_webhook)                      # gateway: read Meta
         self.registry.add("conversation.events", "channel_event", self.intake.handle)                       # agent: act on it
         self.registry.add("conversation.events", "plan_timers", self.timers.handle)
-        self.registry.add("conversation.turns", "eot_check", self.turns.eot_check)
+        self.registry.add("conversation.turns", "start_turn", self.turns.start_turn)
         self.registry.add("conversation.turns", "nudge", self.turns.nudge)
         self.registry.add("outbound.actions", "execute", self.sender.execute)
         self.registry.add("outbound.actions", "send_otp", self.otp.send_otp)            # the gateway sends what the web asked for
