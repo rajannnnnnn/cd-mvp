@@ -10,12 +10,10 @@ Standard-library Python only (3.10+). Not part of the product and nothing in the
     python tools/meta-playground/playground.py subscribe              subscribe the app to the WABA (needed for webhooks)
     python tools/meta-playground/playground.py selftest               offline: the webhook handshake and signature checks
 
-Keys come from the environment, else from deploy/all.env (or --env FILE). Secrets are never printed.
-    META_APP_ID, META_APP_SECRET
-    WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_BUSINESS_ACCOUNT_ID, WHATSAPP_GRAPH_API_VERSION,
-    WHATSAPP_WEBHOOK_VERIFY_TOKEN, WHATSAPP_TEST_RECIPIENT (the default `send --to`)
-    (the product's names also work: META_VERIFY_TOKEN, META_GRAPH_VERSION, PLATFORM_SENDER_PHONE_NUMBER_ID,
-     PLATFORM_WA_ACCESS_TOKEN, META_WABA_ID; the WHATSAPP_* name wins when both are set)
+Keys come from the environment, else from tools/meta-playground/.env next to this file (or --env FILE); copy .env.example
+to .env and fill it. Exactly these 8, nothing else is read. Secrets are never printed.
+    ours:   META_APP_ID, META_APP_SECRET, WHATSAPP_GRAPH_API_VERSION, WHATSAPP_WEBHOOK_VERIFY_TOKEN
+    client: WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_BUSINESS_ACCOUNT_ID, WHATSAPP_TEST_RECIPIENT (the default `send --to`)
 """
 from __future__ import annotations
 
@@ -35,7 +33,6 @@ from pathlib import Path
 from typing import Any
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parent.parent
 GRAPH = "https://graph.facebook.com"
 NEEDED_SCOPES = ("whatsapp_business_messaging", "whatsapp_business_management")
 
@@ -70,12 +67,11 @@ class Keys:
             return default
         self.app_id = get("META_APP_ID")
         self.app_secret = get("META_APP_SECRET")
-        # the names in the Meta dashboard's own sample (WHATSAPP_*) are read too, so keys can be pasted as they were given
-        self.verify_token = get("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "META_VERIFY_TOKEN")
-        self.version = get("WHATSAPP_GRAPH_API_VERSION", "META_GRAPH_VERSION", default="v21.0")
-        self.phone_number_id = get("WHATSAPP_PHONE_NUMBER_ID", "META_PHONE_NUMBER_ID", "PLATFORM_SENDER_PHONE_NUMBER_ID")
-        self.token = get("WHATSAPP_ACCESS_TOKEN", "META_ACCESS_TOKEN", "PLATFORM_WA_ACCESS_TOKEN")
-        self.waba_id = get("WHATSAPP_BUSINESS_ACCOUNT_ID", "META_WABA_ID")
+        self.verify_token = get("WHATSAPP_WEBHOOK_VERIFY_TOKEN")
+        self.version = get("WHATSAPP_GRAPH_API_VERSION", default="v25.0")
+        self.phone_number_id = get("WHATSAPP_PHONE_NUMBER_ID")
+        self.token = get("WHATSAPP_ACCESS_TOKEN")
+        self.waba_id = get("WHATSAPP_BUSINESS_ACCOUNT_ID")
         self.test_recipient = get("WHATSAPP_TEST_RECIPIENT")
 
     @property
@@ -152,7 +148,7 @@ def graph(keys: Keys, method: str, path: str, *, token: str, params: dict[str, A
 # ---------------------------------------------------------------------------------------------------------------- check
 
 def check(keys: Keys) -> int:
-    print(f"Real-Meta key check  (keys from {'environment / ' if any(os.environ.get(k) for k in ('META_APP_ID', 'PLATFORM_WA_ACCESS_TOKEN')) else ''}{keys.source}; Graph {keys.version})")
+    print(f"Real-Meta key check  (keys from {'environment / ' if any(os.environ.get(k) for k in ('META_APP_ID', 'WHATSAPP_ACCESS_TOKEN')) else ''}{keys.source}; Graph {keys.version})")
     failures = 0
     gone = keys.missing("app_id", "app_secret", "verify_token", "phone_number_id", "token")
     if gone:
@@ -170,7 +166,7 @@ def check(keys: Keys) -> int:
             bad(str(e), "check META_APP_ID and META_APP_SECRET (App settings > Basic in the Meta developer dashboard)")
             failures += 1
 
-    head("2. The access token (PLATFORM_WA_ACCESS_TOKEN)")
+    head("2. The access token (WHATSAPP_ACCESS_TOKEN)")
     wabas: list[str] = []
     if keys.token and app_ok:
         try:
@@ -205,7 +201,7 @@ def check(keys: Keys) -> int:
     elif keys.token:
         warn("not checked: the app keys did not pass, and the token is checked with them")
 
-    head("3. The phone number (PLATFORM_SENDER_PHONE_NUMBER_ID)")
+    head("3. The phone number (WHATSAPP_PHONE_NUMBER_ID)")
     if keys.phone_number_id and keys.token:
         try:
             n = graph(keys, "GET", keys.phone_number_id, token=keys.token, params={"fields": ",".join([
@@ -225,14 +221,14 @@ def check(keys: Keys) -> int:
     head("4. The WhatsApp Business Account")
     waba = keys.waba_id or (wabas[0] if wabas else "")
     if not waba:
-        warn("no WABA id: set META_WABA_ID (WhatsApp > API Setup) to check webhooks and templates")
+        warn("no WABA id: set WHATSAPP_BUSINESS_ACCOUNT_ID (WhatsApp > API Setup) to check webhooks and templates")
     elif keys.token:
         try:
             w = graph(keys, "GET", waba, token=keys.token, params={"fields": "id,name,currency,timezone_id"})
-            ok(f"WABA {w.get('name')!r} ({w.get('id')})" + ("" if keys.waba_id else "  (found from the token; set META_WABA_ID to pin it)"))
+            ok(f"WABA {w.get('name')!r} ({w.get('id')})" + ("" if keys.waba_id else "  (found from the token; set WHATSAPP_BUSINESS_ACCOUNT_ID to pin it)"))
             nums = graph(keys, "GET", f"{waba}/phone_numbers", token=keys.token, params={"fields": "id,display_phone_number"}).get("data", [])
             if keys.phone_number_id and keys.phone_number_id not in {str(x.get("id")) for x in nums}:
-                bad("the phone number is not in this WABA", "set META_WABA_ID to the WABA that owns the number")
+                bad("the phone number is not in this WABA", "set WHATSAPP_BUSINESS_ACCOUNT_ID to the WABA that owns the number")
                 failures += 1
             else:
                 ok(f"the number belongs to it ({len(nums)} number(s) in the WABA)")
@@ -253,7 +249,7 @@ def check(keys: Keys) -> int:
             subs = graph(keys, "GET", f"{keys.app_id}/subscriptions", token=keys.app_token).get("data", [])
             wa = next((s for s in subs if s.get("object") == "whatsapp_business_account"), None)
             if not wa:
-                warn("no WhatsApp webhook set on the app yet: set the callback address and META_VERIFY_TOKEN in the dashboard (WhatsApp > Configuration)")
+                warn("no WhatsApp webhook set on the app yet: set the callback address and WHATSAPP_WEBHOOK_VERIFY_TOKEN in the dashboard (WhatsApp > Configuration)")
             else:
                 fields = [f.get("name") for f in wa.get("fields") or []]
                 (ok if wa.get("active") else warn)(f"callback {wa.get('callback_url')}  active={wa.get('active')}")
@@ -278,7 +274,7 @@ def check(keys: Keys) -> int:
 def templates(keys: Keys) -> int:
     waba = keys.waba_id or _waba_from_token(keys)
     if not waba:
-        bad("no WABA id", "set META_WABA_ID")
+        bad("no WABA id", "set WHATSAPP_BUSINESS_ACCOUNT_ID")
         return 1
     data = graph(keys, "GET", f"{waba}/message_templates", token=keys.token,
                  params={"fields": "name,status,language,category", "limit": 100}).get("data", [])
@@ -327,7 +323,7 @@ def send(keys: Keys, to: str, text: str | None, template: str | None, lang: str)
 def subscribe(keys: Keys) -> int:
     waba = keys.waba_id or _waba_from_token(keys)
     if not waba:
-        bad("no WABA id", "set META_WABA_ID")
+        bad("no WABA id", "set WHATSAPP_BUSINESS_ACCOUNT_ID")
         return 1
     try:
         r = graph(keys, "POST", f"{waba}/subscribed_apps", token=keys.token)
@@ -387,7 +383,7 @@ def make_handler(keys: Keys, log_path: Path, echo: bool) -> type[BaseHTTPRequest
                 print(_c("32", "handshake: Meta verified this address (verify token matches)"))
                 self._send(200, challenge.encode())
             elif mode:
-                print(_c("31", "handshake REFUSED: the verify token Meta sent is not META_VERIFY_TOKEN"))
+                print(_c("31", "handshake REFUSED: the verify token Meta sent is not WHATSAPP_WEBHOOK_VERIFY_TOKEN"))
                 self._send(403, b"forbidden")
             else:
                 self._send(200, b"meta playground: listening")
@@ -427,7 +423,7 @@ def listen(keys: Keys, port: int, echo: bool, host: str = "0.0.0.0") -> int:  # 
     srv = ThreadingHTTPServer((host, port), make_handler(keys, log_path, echo))
     print(f"Listening on http://{host}:{port}  (every signed event is appended to {log_path})")
     print("Meta needs a public https address that reaches this port, e.g.:  cloudflared tunnel --url http://localhost:" + str(port))
-    print("Then in the dashboard (WhatsApp > Configuration): callback = that address, verify token = META_VERIFY_TOKEN, tick 'messages'.")
+    print("Then in the dashboard (WhatsApp > Configuration): callback = that address, verify token = WHATSAPP_WEBHOOK_VERIFY_TOKEN, tick 'messages'.")
     if echo:
         print("--echo: every text message is answered with 'echo: <text>' (proves receive + send end to end)")
     try:
@@ -490,7 +486,7 @@ def selftest() -> int:
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Real-Meta playground (WhatsApp Cloud API)")
-    p.add_argument("--env", default=str(ROOT / "deploy" / "all.env"), help="settings file (default: deploy/all.env)")
+    p.add_argument("--env", default=str(HERE / ".env"), help="settings file (default: .env next to this file)")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("check")
     sub.add_parser("templates")
