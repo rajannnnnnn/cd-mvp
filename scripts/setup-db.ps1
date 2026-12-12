@@ -17,6 +17,7 @@ param(
   [string]$SuperUser = 'postgres',
   [string]$SuperPassword = '',
   [string]$Database = 'salesai',
+  [string]$AdminDatabase = 'postgres',            # the database on the server the main login connects to first (the one in its URL)
   [string]$AppDbHost = 'host.docker.internal',     # how the app containers reach Postgres (use the machine's private address on other machines)
   [int]$AppDbPort = 5432,
   [switch]$ViaDocker,                               # psql runs in a throwaway postgres:16 container (no psql needed on this PC)
@@ -72,15 +73,18 @@ function Invoke-Psql([string]$db, [string[]]$psqlArgs, [string]$stdin = '') {
 Write-Host 'What this does: creates the database and roles, writes the five deploy\<part>\.env files, and (without -SkipMigrate) builds the tables.'
 Write-Host 'It needs from you right now: Postgres reachable and its superuser password. The Meta, model, mail and domain values are filled in afterwards and do not block this step.'
 Write-Host '1/4  Checking Postgres ...'
-Invoke-Psql 'postgres' @('-c', 'select 1') | Out-Null
+Invoke-Psql $AdminDatabase @('-c', 'select 1') | Out-Null
 
 Write-Host "2/4  Creating database '$Database' and the five app roles ..."
-$exists = if ($PgContainer) { docker exec -i $PgContainer psql -U $SuperUser -d postgres -tAc "select 1 from pg_database where datname='$Database'" }
-          elseif ($ViaDocker) { docker run --rm -e "PGPASSWORD=$SuperPassword" -e "PGSSLMODE=$(if ($SslMode) { $SslMode } else { 'prefer' })" postgres:16 psql -h (Docker-Host $PgHost) -p $PgPort -U $SuperUser -d postgres -tAc "select 1 from pg_database where datname='$Database'" }
-          else { $env:PGPASSWORD = $SuperPassword; psql -h $PgHost -p $PgPort -U $SuperUser -d postgres -tAc "select 1 from pg_database where datname='$Database'"; Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
-if (-not ("$exists".Trim() -eq '1')) { Invoke-Psql 'postgres' @('-c', "create database $Database") }
+$exists = if ($PgContainer) { docker exec -i $PgContainer psql -U $SuperUser -d $AdminDatabase -tAc "select 1 from pg_database where datname='$Database'" }
+          elseif ($ViaDocker) { docker run --rm -e "PGPASSWORD=$SuperPassword" -e "PGSSLMODE=$(if ($SslMode) { $SslMode } else { 'prefer' })" postgres:16 psql -h (Docker-Host $PgHost) -p $PgPort -U $SuperUser -d $AdminDatabase -tAc "select 1 from pg_database where datname='$Database'" }
+          else { $env:PGPASSWORD = $SuperPassword; psql -h $PgHost -p $PgPort -U $SuperUser -d $AdminDatabase -tAc "select 1 from pg_database where datname='$Database'"; Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue }
+if (-not ("$exists".Trim() -eq '1')) { Invoke-Psql $AdminDatabase @('-c', "create database $Database") }
 $pw = @{}
 foreach ($r in 'owner', 'user', 'pricing', 'system', 'console') { $pw[$r] = New-Hex 16 }
+# Run on every update: a login that already has a password keeps it (nothing running breaks); only a missing one gets a new password.
+$keyFor = @{ owner = 'MIGRATION_DATABASE_URL'; user = 'DATABASE_URL'; pricing = 'PRICING_DATABASE_URL'; system = 'SYSTEM_DATABASE_URL'; console = 'CONSOLE_DATABASE_URL' }
+foreach ($r in @($keyFor.Keys)) { $old = Keep-Or-New $keyFor[$r] { '' }; if ($old -match "^postgres(ql)?://app_${r}:([^@]+)@") { $pw[$r] = $Matches[2] } }
 $sql = Get-Content -Raw (Join-Path $root 'db\bootstrap_roles.sql')
 Invoke-Psql $Database @('-v', "owner_pw=$($pw.owner)", '-v', "user_pw=$($pw.user)", '-v', "pricing_pw=$($pw.pricing)", '-v', "system_pw=$($pw.system)", '-v', "console_pw=$($pw.console)") $sql
 

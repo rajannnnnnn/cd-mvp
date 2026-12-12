@@ -8,7 +8,8 @@
 #   5. the simulator (a separate plugin standing in for Meta) is started and a message from a pretend phone must reach the product.
 # Building needs no keys: an image is only code. The keys are read when a container starts.
 #   -NoPull   do not pull (you already did)        -LlmKey <key>   the LLM API key (saved; later runs do not ask)
-param([switch]$NoPull, [string]$LlmKey = '')
+#   -MigrateOnly   only the database: asks for the database URL alone, makes the database, its logins and the tables, and stops
+param([switch]$NoPull, [string]$LlmKey = '', [switch]$MigrateOnly)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..')
 [Environment]::CurrentDirectory = (Get-Location).Path
@@ -43,7 +44,7 @@ if (-not $NoPull) {
   if ($LASTEXITCODE -ne 0) { Say 'git pull did not finish (local changes, or the branch moved). Fix that first, then run this again.' 'Red'; exit 1 }
   if ((Get-FileHash $PSCommandPath).Hash -ne $before) {       # this very script came in with the pull: run the new one
     Say 'The update script itself changed: starting the new one.' 'Yellow'
-    $a = @('-NoPull'); if ($LlmKey) { $a += @('-LlmKey', $LlmKey) }
+    $a = @('-NoPull'); if ($LlmKey) { $a += @('-LlmKey', $LlmKey) }; if ($MigrateOnly) { $a += '-MigrateOnly' }
     & powershell -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath @a
     exit $LASTEXITCODE
   }
@@ -85,13 +86,13 @@ if ($old) {
 # The keys only a person has: asked for together, before anything else happens. (SES, Meta and vision keys join this list later, one line each.)
 $ask = [ordered]@{
   OPENAI_COMPAT_API_KEY = @{ q = 'LLM API key (OpenRouter, starts with sk-or-)'; hide = $true }
-  DATABASE_ADMIN_URL    = @{ q = 'Database URL, e.g. postgresql://postgres:password@host:5432/salesai (add ?sslmode=require for a cloud database)'; hide = $true }
+  DATABASE_ADMIN_URL    = @{ q = 'Database server URL, e.g. postgresql://postgres:password@host:5432 (an empty server is fine; add ?sslmode=require for a cloud one)'; hide = $true }
   S3_BUCKET             = @{ q = 'S3 bucket name'; hide = $false }
   S3_ACCESS_KEY_ID      = @{ q = 'S3 access key'; hide = $true }
   S3_SECRET_ACCESS_KEY  = @{ q = 'S3 secret key'; hide = $true }
 }
 if ($LlmKey) { Set-S 'OPENAI_COMPAT_API_KEY' $LlmKey.Trim() }
-$missing = @($ask.Keys | Where-Object { -not (Get-S $_) })
+$missing = @($ask.Keys | Where-Object { -not (Get-S $_) -and (-not $MigrateOnly -or $_ -eq 'DATABASE_ADMIN_URL') })
 if ($missing.Count) {
   Say "`nNeeded before anything starts ($($missing.Count) of $($ask.Count) still empty; saved in $all, asked only once):" 'Yellow'
   $n = 0; foreach ($k in $missing) { $n++; Write-Host "  $n. $($ask[$k].q)" }
@@ -131,20 +132,35 @@ if ($dirty) { Save-All }
 # the URL changes or one is missing.
 $dbKeys = 'DATABASE_URL', 'SYSTEM_DATABASE_URL', 'PRICING_DATABASE_URL', 'CONSOLE_DATABASE_URL', 'MIGRATION_DATABASE_URL'
 $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes($dbUrl))).Replace('-', '').Substring(0, 16)
-if ((Get-S 'DATABASE_LOGINS_FOR') -ne $sha -or @($dbKeys | Where-Object { -not (Get-S $_) }).Count) {
-  Say '== Database: making the limited logins on your database'
+# Every run, in order: the database exists, the logins exist (passwords kept), everything in it belongs to the schema owner; then the
+# migration job brings the tables to the latest. Nothing is ever dropped: migrations only add and change, forward, checksummed.
+if ($true) {
+  Say '== Database: making sure the database and its logins exist'
   $u = [Uri]($dbUrl -replace '^postgres://', 'postgresql://')
   $user, $pass = $u.UserInfo.Split(':', 2)
   $q = @{}; foreach ($kv in $u.Query.TrimStart('?').Split('&')) { if ($kv -match '^([^=]+)=(.*)$') { $q[$Matches[1]] = [Uri]::UnescapeDataString($Matches[2]) } }
-  $db = $u.AbsolutePath.Trim('/'); if (-not $db) { $db = 'salesai' }
+  # An empty server is enough: the URL's database is where the main login connects first; ChatDeal's own database is made next to it
+  # (named in the URL, or "salesai" when the URL names none or only the server's default one).
+  $adminDb = $u.AbsolutePath.Trim('/'); if (-not $adminDb) { $adminDb = 'postgres' }
+  $db = if ($adminDb -in @('postgres', 'defaultdb', 'template1')) { 'salesai' } else { $adminDb }
   $hostIn = if ($u.Host -in @('localhost', '127.0.0.1', '::1')) { 'host.docker.internal' } else { $u.Host }
   $port = if ($u.Port -gt 0) { $u.Port } else { 5432 }
   $a = @('-PgHost', $hostIn, '-PgPort', $port, '-SuperUser', [Uri]::UnescapeDataString($user), '-SuperPassword', [Uri]::UnescapeDataString($pass),
-         '-Database', $db, '-AppDbHost', $hostIn, '-AppDbPort', $port, '-ViaDocker', '-SkipMigrate')
+         '-Database', $db, '-AdminDatabase', $adminDb, '-AppDbHost', $hostIn, '-AppDbPort', $port, '-ViaDocker', '-SkipMigrate')
   if ($q['sslmode']) { $a += @('-SslMode', $q['sslmode']) }
   & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-db.ps1 @a
   if ($LASTEXITCODE -ne 0) { Say "The database URL did not work (above). Check it in ${all} (DATABASE_ADMIN_URL): the login needs to create logins and a database." 'Red'; exit 1 }
   $S = Read-All; Set-S 'DATABASE_LOGINS_FOR' $sha; Save-All
+}
+
+if ($MigrateOnly) {                         # only the database: the tables, with the image already here (built once if there is none)
+  docker image inspect chatdeal-backend:local *> $null
+  if ($LASTEXITCODE -ne 0) { Say '== Building the backend (there is no image yet)'; docker build -t chatdeal-backend:local backend; if ($LASTEXITCODE -ne 0) { Say 'The backend did not build (above).' 'Red'; exit 1 } }
+  Say '== Migrations'
+  docker compose --env-file $all -f deploy\db\docker-compose.yml run --rm migrate
+  if ($LASTEXITCODE -ne 0) { Say 'NOT DONE: the migrations or the database checks failed (above).' 'Red'; exit 1 }
+  Say 'The database is ready: database, logins and tables.' 'Green'
+  exit 0
 }
 
 # The simulator stands in for Meta (a separate plugin with its own data volume, ADR 0045): it and the product share one app secret and verify token.
