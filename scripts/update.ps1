@@ -62,10 +62,8 @@ function Read-All {
 }
 function Get-S([string]$k) { $v = $script:S[$k]; if ($v) { return [string]$v } else { return '' } }
 function Set-S([string]$k, [string]$v) { $script:S[$k] = $v; $script:dirty = $true }
-function Save-All {
-  $lines = @('# ChatDeal settings: the ONE file every part reads (written by the one command; edit a value here and run the command again).')
-  $lines += @($script:S.Keys | ForEach-Object { "$_=$($script:S[$_])" })
-  [System.IO.File]::WriteAllLines((Join-Path (Get-Location) $all), [string[]]$lines, $utf8)
+function Save-All {      # always in the layout of deploy\.env.example: groups, order and same-line notes (ADR 0081)
+  Write-Settings (Join-Path (Get-Location) $all) $script:S 'deploy\.env.example'
   $script:dirty = $false
 }
 $S = Read-All; $dirty = $false
@@ -127,7 +125,8 @@ $person = @($ask.Keys) + @('FOUNDER_PHONE', 'FOUNDER_EMAIL', 'FOUNDER_TOTP_SECRE
   'SMTP_PASSWORD', 'VISION_API_KEY', 'BRAND', 'CONTACT_EMAIL', 'INVOICE_SELLER_NAME', 'INVOICE_SELLER_ADDRESS', 'INVOICE_SELLER_GSTIN', 'PAYMENT_PROVIDER')
 $secrets = @('JWT_SECRET', 'OTP_SECRET', 'ADMIN_JWT_SECRET', 'MASTER_KEY', 'META_APP_SECRET', 'META_VERIFY_TOKEN',
   'DATABASE_URL', 'SYSTEM_DATABASE_URL', 'PRICING_DATABASE_URL', 'CONSOLE_DATABASE_URL', 'SCHEMA_OWNER_DATABASE_URL')      # the logins are re-applied on the server every run
-$fresh = [ordered]@{}; foreach ($k in $person + $secrets) { if (Get-S $k) { $fresh[$k] = Get-S $k } }
+$listed = @([System.IO.File]::ReadAllLines((Resolve-Path 'deploy\.env.example')) | ForEach-Object { if ($_ -match '^([A-Z][A-Z0-9_]*)=') { $Matches[1] } })
+$fresh = [ordered]@{}; foreach ($k in @($person + $secrets + $listed | Select-Object -Unique)) { if (Get-S $k) { $fresh[$k] = Get-S $k } }      # a value a person put in any listed setting is kept (ALERT_EMAIL_CC, CLIENT_EMAIL_FROM_*...); unknown leftovers are dropped
 $S = $fresh; $dirty = $true
 function New-Hex([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join '' }
 function New-B64([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) }
@@ -248,5 +247,6 @@ Say "`n== Where things are:"
 & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\info.ps1
 Write-Host ''
 if ($done.Count) { Say ('Started and verified: ' + ($done -join ', ')) 'Green' }
+Remove-ComposeSettings
 if ($notDone.Count) { Say ('NOT DONE: ' + ($notDone -join ', ') + '. Each one printed what it needs (lines marked FAIL above). Fix that in ' + $all + ' and run the command again: it only recreates (seconds).') 'Red'; exit 1 }
 Say 'Everything is up to date.' 'Green'

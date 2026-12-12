@@ -251,13 +251,16 @@ def _clean(text: str) -> dict[str, str]:
 
 def test_compose_is_always_given_a_copy_without_the_notes():
     """docker compose reads `KEY=      # note` as the value "# note" (tested with compose v5.6). The templates keep notes on the same line, so every
-    start script hands compose a cleaned copy (deploy/.env.compose) to fill in each compose file's ${...}."""
+    start script hands compose a cleaned copy, in the temp folder and never in the project (ADR 0081)."""
     scripts = DEPLOY.parent / "scripts"
     for name in ("update.ps1", "stack.ps1", "start-all.ps1"):
         text = (scripts / name).read_text()
         assert "settings.ps1" in text and "Get-ComposeSettings" in text, name
         assert not re.search(r"'--env-file', \$(all|envArg|settings)\b", text), f"{name} passes the raw settings file to compose"
-    assert "CHATDEAL_SETTINGS=" in (scripts / "stack.sh").read_text()
+    helper = (scripts / "settings.ps1").read_text()
+    assert "GetTempPath()" in helper and "Remove-ComposeSettings" in helper
+    sh = (scripts / "stack.sh").read_text()
+    assert "CHATDEAL_SETTINGS=" in sh and 'clean="$(mktemp)"' in sh and '> "$here/.env.compose"' not in sh
     cleaned = _clean((DEPLOY / ".env.example").read_text())
     assert cleaned["FOUNDER_PHONE"] == "" and cleaned["ALLOW_IPS"] == "0.0.0.0/0 ::/0" and cleaned["APP_ENV"] == "dev"
     assert not any("#" in v for v in cleaned.values())
@@ -297,9 +300,18 @@ def test_no_part_is_handed_the_whole_settings_file(part):
     assert "env_file" not in str(doc.get("x-" + part, "")) and "env_file:" not in (DEPLOY / part / "docker-compose.yml").read_text()
 
 
-def test_the_one_settings_file_and_its_cleaned_copy_are_never_committed():
+def test_the_one_settings_file_is_never_committed():
     ignore = (DEPLOY.parent / ".gitignore").read_text().replace("\\", "/")
-    assert "deploy/.env" in ignore and ".env.*" in ignore and "!.env.example" in ignore      # deploy/.env and deploy/.env.compose stay out of git
+    assert "deploy/.env" in ignore and ".env.*" in ignore and "!.env.example" in ignore
+
+
+def test_the_one_command_writes_deploy_env_in_the_template_layout_without_notes():
+    """ADR 0081: deploy/.env keeps the example's groups and order, with plain KEY=value (no note), so plain `docker compose --env-file ../.env`
+    reads it right; and a value a person put in any setting the example lists survives a run (not only a fixed list)."""
+    helper = (DEPLOY.parent / "scripts" / "settings.ps1").read_text()
+    assert "function Write-Settings" in helper and '$out.Add("$k=$v")' in helper
+    update = (DEPLOY.parent / "scripts" / "update.ps1").read_text()
+    assert "Write-Settings" in update and "$listed" in update
 
 
 def test_a_shared_value_survives_an_empty_line_in_a_parts_own_file():

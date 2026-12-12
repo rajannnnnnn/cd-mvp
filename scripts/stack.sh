@@ -117,9 +117,12 @@ run_part() {
   local envfile="${files[0]}"
   if [ ${#files[@]} -gt 1 ]; then envfile="$(mktemp)"; tmp_files+=("$envfile"); merge_env "${files[@]}" > "$envfile"; fi
   [ "$p" = admin ] && [ "$action" = up ] && admin_secret
-  # compose would read a note after an EMPTY value (KEY=   # note) as the value: give it a cleaned copy (deploy/.env.compose, git-ignored)
-  sed -E -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/^([A-Z][A-Z0-9_]*)=[[:space:]]*#.*$/\1=/' -e 's/[[:space:]]+#.*$//' "$envfile" > "$here/.env.compose"
-  export CHATDEAL_SETTINGS="$here/.env.compose"
+  # compose would read a note after an EMPTY value (KEY=   # note) as the value: give it a copy without the notes, in a temp file that is
+  # removed when the script ends (never in the project; ADR 0081)
+  rm -f "$here/.env.compose"
+  local clean; clean="$(mktemp)"; tmp_files+=("$clean")
+  sed -E -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/^([A-Z][A-Z0-9_]*)=[[:space:]]*#.*$/\1=/' -e 's/[[:space:]]+#.*$//' "$envfile" > "$clean"
+  export CHATDEAL_SETTINGS="$clean"
   local base=(docker compose --env-file "$CHATDEAL_SETTINGS" -f "$dir/docker-compose.yml")
   case "$action" in
     up)

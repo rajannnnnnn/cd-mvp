@@ -85,7 +85,8 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0078](0078-one-env-file-per-part-lists-no-local-database.md) | deploy/.env is the one settings file (was all.env); each part's folder lists its own lines; notes on the same line, compose gets a cleaned copy; no local database container |
 | [0079](0079-each-part-gets-only-its-own-settings.md) | Each part receives only the settings its compose file names (no env_file): fixes the INV-11 breach from ADR 0071 |
 | [0080](0080-console-deploy-confirms-the-authenticator.md) | The console's deployment makes the authenticator secret, shows its QR code and is done only after the app's code is confirmed |
+| [0081](0081-plain-compose-deploy-env-layout.md) | Plain docker compose from each folder with `--env-file ../.env`; deploy/.env in the template's layout without notes; no deploy/.env.compose |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0081**.
+reserved as noted. New ADRs continue from **0082**.

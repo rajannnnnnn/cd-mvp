@@ -36,6 +36,7 @@ foreach ($part in 'gateway', 'agent', 'web', 'admin') {
   docker @a 2>&1 | Out-Null
   Write-Host ("     {0}: {1}" -f $part, $(if ($LASTEXITCODE -eq 0) { 'started' } else { 'FAILED (run scripts\stack.ps1 ' + $part + ' to see why)' }))
 }
+Remove-ComposeSettings
 $sim = Join-Path $root 'tools\meta-sim'
 if (Test-Path (Join-Path $sim '.env')) {
   $a = @('compose', '--env-file', (Join-Path $sim '.env'), '-f', (Join-Path $sim 'docker-compose.yml'), 'up', '-d'); if ($Build) { $a += '--build' }

@@ -1,6 +1,6 @@
 # 0078: deploy/.env is the one settings file; each part's folder lists its own lines; no local database container
 
-Status: accepted (2026-12-12). Supersedes the file name in ADR 0071 (`deploy/all.env`).
+Status: accepted (2026-12-12). Supersedes the file name in ADR 0071 (`deploy/all.env`). Point 3's `deploy/.env.compose` is superseded by ADR 0081.
 
 ## Context
 - The one settings file was `deploy/all.env`; the founder wants the standard names: `deploy/.env` and `deploy/.env.example`.

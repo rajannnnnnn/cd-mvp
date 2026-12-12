@@ -179,6 +179,7 @@ function Invoke-Part([string]$part) {
   } finally { if ($merged) { Remove-Item -LiteralPath $merged -ErrorAction SilentlyContinue } }      # the merged copy holds every secret: it never outlives the command
 }
 
+Register-EngineEvent PowerShell.Exiting -Action { Remove-ComposeSettings } | Out-Null      # the noteless copy never outlives this script
 if ($Stack -eq 'all') {
   $order = if ($Action -eq 'down') { @('agent', 'gateway', 'admin', 'web') } else { @('migrate', 'web', 'admin', 'gateway', 'agent') }
   foreach ($p in $order) { Write-Host "== $p =="; Invoke-Part $p }
