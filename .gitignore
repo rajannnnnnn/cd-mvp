@@ -30,3 +30,6 @@ DockerInstaller.exe
 
 .chatdeal-built
 deploy/.old-settings/
+
+# real-Meta playground: received webhook payloads
+tools/meta-playground/*.jsonl
