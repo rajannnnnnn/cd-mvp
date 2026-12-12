@@ -74,6 +74,7 @@ def make_llm(s: Settings) -> StageRouter:
     fallback = None if s.llm_fallback_provider == "none" else one(s.llm_fallback_provider)
     routes: dict[str, LLMProvider] = {st: ResilientLLM(one(s.llm_stage_provider(st)), fallback, fallback_model=s.llm_fallback_model or None)
                                       for st in STAGES}
+    routes["compose"] = routes["planner"]      # the one-call path (ADR 0076) runs on the planner's vendor and model; never the rules tier: it must write too
     if s.tiering_enabled and s.llm_stage_provider("planner") != "local":       # rules in front of the model (ADR 0039); nothing to do for the stand-in
         routes["planner"] = TieredPlanner(routes["planner"], LocalRulesProvider(), intents=s.tiering_intents)
     return StageRouter(routes, default=routes["check"])

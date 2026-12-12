@@ -80,7 +80,8 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0073](0073-no-wait-for-the-customer-to-finish.md) | No wait for the customer to finish: a turn starts the moment a message is filed (supersedes turn detection in 0036 and 0057) |
 | [0074](0074-event-driven-hand-offs.md) | Event-driven hand-offs: Postgres LISTEN/NOTIFY wakes the relay, the workers and a running turn; a 0.5 s poll is only the backup |
 | [0075](0075-no-gap-between-reply-parts.md) | Not a millisecond of deliberate delay: reply parts back to back, order kept by the send queue (supersedes the 300 ms gap of 0068) |
+| [0076](0076-one-call-fast-path.md) | One model call per turn where safe (AGENT_CALLS=one): compose plans and drafts, prices as engine-filled placeholders; the writer when the draft does not fit |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0076**.
+reserved as noted. New ADRs continue from **0077**.

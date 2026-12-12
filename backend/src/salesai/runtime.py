@@ -96,7 +96,8 @@ class Runtime:
                                   Models(settings.llm_model_planner, settings.llm_model_writer, settings.llm_model_check,
                                          settings.llm_effort_planner, settings.llm_effort_writer, settings.llm_effort_check),
                                   llm_checks=settings.llm_stage_provider("check") != "local",
-                                  skip_check_when_low_risk=settings.tiering_skip_check_when_low_risk, waker=self.waker)
+                                  skip_check_when_low_risk=settings.tiering_skip_check_when_low_risk, waker=self.waker,
+                                  calls=settings.agent_calls)
         self.turns = TurnWorker(db, self.agent, max_turns_per_10min=settings.max_ai_turns_per_conversation_10min,
                                alert_turns_per_10min=settings.alert_ai_turns_per_conversation_10min)
         self.media = MediaStore(settings)                       # pictures (ADR 0064): S3 in real use, the database locally

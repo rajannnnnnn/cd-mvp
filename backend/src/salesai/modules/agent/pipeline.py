@@ -1,4 +1,7 @@
 """The agent pipeline: planner -> pricing engine -> writer -> reply checks -> commit.
+With AGENT_CALLS=one (ADR 0076): one compose call plans AND drafts -> the same rules and pricing engine -> the draft, its price placeholders
+filled from the engine, goes through the same reply checks; whenever it does not fit what the code decided, the writer step above writes the
+reply from that plan (the planner is not run again).
 
 Properties (Technical Design: LLM orchestration):
   * model output is structured and schema-validated; the model proposes, code validates and executes
@@ -14,11 +17,13 @@ import asyncio
 import contextlib
 import logging
 import random
+import re
 import time
 import uuid
 from collections.abc import Awaitable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from typing import Any, TypeVar
 
 from salesai.alerts import raise_alert
@@ -30,7 +35,7 @@ from salesai.modules.agent import policy as pol
 from salesai.modules.agent import prompts
 from salesai.modules.agent.llm import LLMProvider, LLMRequest, LLMUnavailable
 from salesai.modules.agent.llm.failure import alert_message, classify
-from salesai.modules.agent.models import CheckOutput, PlannerOutput, WriterOutput
+from salesai.modules.agent.models import CheckOutput, ComposeOutput, PlannerOutput, WriterOutput
 from salesai.modules.agent.shape import shape_reply
 from salesai.modules.agent.style import reply_hint
 from salesai.modules.delivery import plan_delivery
@@ -60,6 +65,15 @@ PLANNER_CACHE_KEYS: tuple[str, ...] = ("business",)
 WELCOME_AGAIN_AFTER = timedelta(days=3)  # a customer back after this long without a reply from us is welcomed again with the welcome picture
 CAPTION_MAX = 1024                     # WhatsApp's limit on an image caption: a longer part goes as plain text, without a picture (ADR 0064)
 WRITER_CACHE_KEYS: tuple[str, ...] = ("business_name", "honorific", "style_examples")
+COMPOSE_CACHE_KEYS: tuple[str, ...] = ("business", "honorific", "style_examples")
+
+# The one-call path (ADR 0076). A draft is used only for replies the model could write without the code's decision in front of it;
+# anything the rules or the pricing engine decide beyond that (a hand-over notice, an order, a qualifying question, a negotiated price)
+# is written by the writer step from the plan. A directive type nobody classified here sends the reply to the writer, never the other way.
+DRAFT_OK_DIRECTIVES = frozenset({"greeting", "thanks", "goodbye", "smalltalk", "ack", "ask_product", "clarify", "identity", "decline_out_of_scope",
+                                 "unsupported_media", "not_interested", "visit_ask_time", "nudge", "catalog", "product_info", "availability",
+                                 "info", "facts", "quote"})
+PLACEHOLDER = re.compile(r"\{\s*([a-z_]+)\s*:\s*([0-9a-fA-F-]{8,})\s*\}")
 
 
 @dataclass
@@ -170,12 +184,13 @@ class _Moved(Exception):  # noqa: N818  the customer wrote again: this turn is s
 class AgentService:
     def __init__(self, db: Database, llm: LLMProvider, pricing: PricingService, models: Models, *,
                  llm_checks: bool = True, skip_check_when_low_risk: bool = True, rng: random.Random | None = None, watch_s: float = WATCH_S,
-                 waker: Any = None):
+                 waker: Any = None, calls: str = "one"):
         self.db, self.llm, self.pricing, self.models = db, llm, pricing, models
         self.llm_checks = llm_checks
         self.skip_check_when_low_risk = skip_check_when_low_risk
         self.rng = rng
         self.watch_s = watch_s
+        self.calls = calls              # "one": compose, then the writer only when the draft does not fit (ADR 0076); "two": planner + writer
         self.waker = waker              # ADR 0074: told the moment this chat's version moves, so a stale call is dropped at once
         self._recovery_checked: dict[str, float] = {}      # step -> when its failure alerts were last checked for closing
 
@@ -224,13 +239,19 @@ class AgentService:
                 return await self._finish(ctx, plan, ["_limit"], usage, {"limit": True}, signals or {}, version, t0, trigger, fallback="daily_limit")
 
             prompt_refs: dict[str, str] = {}
+            first_stage = "compose" if self.calls == "one" else "planner"
+            draft: ComposeOutput | None = None
             try:
-                plan, out = await self._plan(ctx, usage, prompt_refs, trigger, version)
+                if self.calls == "one":
+                    plan, draft = await self._compose(ctx, usage, prompt_refs, trigger, version)
+                    out: PlannerOutput = draft
+                else:
+                    plan, out = await self._plan(ctx, usage, prompt_refs, trigger, version)
             except _Moved:
                 return TurnOutcome("superseded", reason="the customer wrote again while the AI was planning; the call was dropped", llm=usage.consolidated())
             except LLMUnavailable as e:
                 log.error("LLM unavailable at planning: %s", e)
-                await self._report_llm_failure("planner", e)
+                await self._report_llm_failure(first_stage, e)
                 raise                                   # no fixed message and no hand-over: the queue tries this turn again with a delay, the customer's messages stay unanswered
                                                         # until it works (and a newer message brings them into the next turn); the founder has been alerted (ADR 0061)
 
@@ -243,7 +264,7 @@ class AgentService:
             typing_started = await self._start_typing(ctx, plan, version, trigger)     # "typing..." while the words are being written, not after
             try:
                 plan.pictures = await self._choose_pictures(ctx, plan)      # before writing, so the words can go with the picture (ADR 0064)
-                parts, reaction, checks_log = await self._write_and_check(ctx, plan, usage, prompt_refs, version)
+                parts, reaction, checks_log = await self._reply(ctx, plan, draft, usage, prompt_refs, version)
             except _Moved:
                 return TurnOutcome("superseded", reason="the customer wrote again while the AI was writing; the call was dropped",
                                    route=route_of(plan, usage), llm=usage.consolidated())
@@ -254,7 +275,7 @@ class AgentService:
                 fallback = "checks_failed"
                 plan = self._holding_plan(ctx, "reply failed automated checks: " + ",".join(checks_log.get("failed", [])), "other", keep=plan)
                 parts, reaction = [], None       # nothing is sent that did not pass the checks; the owner is pinged and the AI answers the customer's next message
-            return await self._finish(ctx, plan, parts, usage, {"planner": out.model_dump(mode="json"), "checks": checks_log},
+            return await self._finish(ctx, plan, parts, usage, {"planner": out.model_dump(mode="json", exclude={"parts"} if draft is not None else None), "checks": checks_log},
                                       signals or {}, version, t0, trigger, prompt_refs, reaction=reaction, fallback=fallback, typing_started=typing_started)
 
     async def _choose_pictures(self, ctx: ctxmod.TurnContext, plan: pol.Plan) -> list[dict[str, Any]]:
@@ -407,6 +428,112 @@ class AgentService:
                                                    "pings": [{"reason": r, "note": n} for r, n in plan.handoffs], "gaps": plan.gaps})
         return plan, out
 
+    async def _compose(self, ctx: ctxmod.TurnContext, usage: Usage, prompt_refs: dict[str, str], trigger: str, version: int
+                       ) -> tuple[pol.Plan, ComposeOutput]:
+        """ONE model call that plans and drafts (ADR 0076). The plan goes through exactly the same rules and pricing engine as a planner's
+        (INV-1: the input is the planner's, floor-free, plus the writer's voice fields that do not depend on the plan)."""
+        cp = prompts.load("composer")
+        prompt_refs["composer"] = cp.ref
+        sales = ctx.business["sales_settings"] or {}
+        style = ctx.customer_style
+        inp = {**ctx.planner_input(trigger),
+               "honorific": sales.get("honorific"),
+               "style_examples": [{"situation": e["situation"], "customer_text": e["customer_text"], "owner_reply": e["owner_reply"]} for e in ctx.style_examples],
+               "first_reply": not ctx.has_prior_ai_message,
+               "customer_style": style, "reply_hint": reply_hint(style)}
+        req = LLMRequest("compose", cp.text, inp, self.models.planner, cp.ref, max_tokens=1600,
+                         cache_keys=COMPOSE_CACHE_KEYS, effort=self.models.planner_effort)
+        try:
+            res = await self._abortable(ctx, version, self.llm.generate(req, ComposeOutput))
+        except LLMUnavailable as e:
+            usage.failed("compose", e, req)
+            raise
+        usage.add(res, "compose", req)
+        await self._llm_ok("compose")
+        out: ComposeOutput = res.output
+        log.info("compose: intent=%s action=%s language=%s lead_stage=%s ask=%s product_refs=%d wants_human=%s complaint=%s draft_parts=%d",
+                 out.intent, out.action, out.language, out.lead_stage, out.ask, len(out.product_refs), out.wants_human, out.complaint, len(out.parts))
+        plan = await pol.build_plan(ctx, out, self.pricing, trigger=trigger)
+        usage.step("rules", "sales_rules", output={"show_picture": plan.show_picture, "intent": plan.intent, "lead_stage": plan.lead_stage, "directives": plan.directives,
+                                                   "pings": [{"reason": r, "note": n} for r, n in plan.handoffs], "gaps": plan.gaps})
+        return plan, out
+
+    async def _reply(self, ctx: ctxmod.TurnContext, plan: pol.Plan, draft: ComposeOutput | None, usage: Usage, prompt_refs: dict[str, str],
+                     version: int) -> tuple[list[str] | None, str | None, dict[str, Any]]:
+        """The words of the reply: the compose draft when it fits what the code decided and passes every check, else the writer (ADR 0076)."""
+        if draft is None:
+            return await self._write_and_check(ctx, plan, usage, prompt_refs, version)
+        if plan.silent:
+            usage.step("route", "reply_path", output={"path": "compose"})
+            return [], None, {"silent": True, "path": "compose"}
+        if not plan.directives:       # reaction only
+            usage.step("route", "reply_path", output={"path": "compose"})
+            return [], plan.reaction_emoji, {"reaction_only": True, "path": "compose"}
+        why, parts = self._draft_fits(plan, draft)
+        feedback: list[str] = []
+        if parts is not None:
+            checkctx = self._checkctx(ctx, plan)
+            result = chk.run_checks(parts, checkctx)
+            if result.ok and self.llm_checks and (needs_model_check(plan) or not chk.lexical(plan.language) or not self.skip_check_when_low_risk):
+                result = await self._llm_check(ctx, plan, parts, usage, prompt_refs, result, version)
+            attempt = {"ok": result.ok, "failures": [f"{f.check}: {f.detail}" for f in result.failures]}
+            usage.step("checks", "reply_checks", ok=result.ok, input={"parts": parts}, output=attempt)
+            if result.ok:
+                if draft.not_in_own_words and plan.own_words_gap:     # the business's own words did not answer it: log and ping, as the writer path does
+                    q, note = plan.own_words_gap
+                    plan.gaps.append(q)
+                    plan.handoffs.append(("unknown_answer", note))
+                usage.step("route", "reply_path", output={"path": "compose"})
+                log.info("reply: the compose draft was used (one model call)")
+                return parts, draft.reaction_emoji or plan.reaction_emoji, {"attempts": [attempt], "path": "compose"}
+            for name in result.checks():
+                VALIDATOR_REJECTIONS.labels(name).inc()
+            why = "checks_failed: " + ", ".join(result.checks())
+            feedback = attempt["failures"]
+        usage.step("route", "reply_path", output={"path": "compose->writer", "reason": why})
+        log.info("reply: the compose draft was not used (%s); the writer writes it from the plan", why)
+        parts2, reaction, checks_log = await self._write_and_check(ctx, plan, usage, prompt_refs, version, feedback=feedback)
+        return parts2, reaction, {**checks_log, "path": "compose->writer", "fallback_reason": why}
+
+    def _draft_fits(self, plan: pol.Plan, draft: ComposeOutput) -> tuple[str, list[str] | None]:
+        """Whether the draft can be sent as the reply to THIS plan, and the draft with the engine's prices put in. Returns (reason, None) when it
+        cannot: the writer then writes from the plan. Only the code decides prices: a draft carries a price only as `{price:<variant_id>}`, filled
+        here from a plain quote the engine issued for that variant in this turn."""
+        parts = [p.strip() for p in draft.parts if p and p.strip()]
+        if not parts:
+            return "no_draft", None
+        if draft.action != "reply":
+            return f"action_{draft.action}", None
+        other = sorted({d["type"] for d in plan.directives} - DRAFT_OK_DIRECTIVES)
+        if other:
+            return "decided_by_code: " + ",".join(other), None
+        if plan.pictures and not draft.show_picture:
+            return "picture_not_planned", None
+        prices: dict[str, str] = {}
+        for ev in plan.evaluations:
+            d = ev.decision
+            if d.kind != "quote" or d.semantics != "exact" or d.applied_offers or d.free_items or d.requires or d.urgency \
+                    or {v.kind for v in d.values} != {"price"}:
+                return f"price_decision_{d.kind}", None          # anything but a plain price (ranges, offers, negotiation) is the writer's
+            prices[str(ev.variant_id)] = _money(d.values[0].amount, d.values[0].currency)
+        filled: list[str] = []
+        for p in parts:
+            bad: list[str] = []
+
+            def put(m: re.Match[str], bad: list[str] = bad) -> str:
+                kind, vid = m.group(1).lower(), m.group(2).lower()
+                if kind == "price" and vid in prices:
+                    return prices[vid]
+                bad.append(kind)
+                return m.group(0)
+            text = PLACEHOLDER.sub(put, p)
+            if bad:
+                return "placeholder_not_issued", None
+            if "{" in text and "}" in text:
+                return "placeholder_malformed", None
+            filled.append(text)
+        return "", filled
+
     def _checkctx(self, ctx: ctxmod.TurnContext, plan: pol.Plan) -> chk.CheckContext:
         allowed = chk.numbers_in(" ".join(plan.allowed_texts))
         return chk.CheckContext(issued=frozenset(plan.issued), issued_percents=frozenset(plan.issued_percents),
@@ -414,8 +541,8 @@ class AgentService:
                                 sincere_identity_question=plan.sincere_identity_question, customer_script=plan.script, language=plan.language,
                                 customer_style=ctx.customer_style)
 
-    async def _write_and_check(self, ctx: ctxmod.TurnContext, plan: pol.Plan, usage: Usage, prompt_refs: dict[str, str], version: int
-                               ) -> tuple[list[str] | None, str | None, dict[str, Any]]:
+    async def _write_and_check(self, ctx: ctxmod.TurnContext, plan: pol.Plan, usage: Usage, prompt_refs: dict[str, str], version: int,
+                               *, feedback: list[str] | None = None) -> tuple[list[str] | None, str | None, dict[str, Any]]:
         if plan.silent:
             return [], None, {"silent": True}
         if not plan.directives:       # reaction only
@@ -440,7 +567,7 @@ class AgentService:
         }
         checkctx = self._checkctx(ctx, plan)
         log: dict[str, Any] = {"attempts": []}
-        feedback: list[str] = []
+        feedback = list(feedback or [])      # what the checks found in a compose draft, so the writer does not repeat it (ADR 0076)
         for _ in range(2):
             req = LLMRequest("writer", wp.text, {**base_input, **({"feedback": feedback} if feedback else {})}, self.models.writer, wp.ref, max_tokens=900,
                              cache_keys=WRITER_CACHE_KEYS, effort=self.models.writer_effort)
@@ -653,3 +780,27 @@ def _summary(plan: pol.Plan, ctx: ctxmod.TurnContext) -> str:
     if q.get("pending_order"):
         bits.append("order pending confirmation")
     return "; ".join(bits)
+
+
+def _money(amount: Any, currency: str) -> str:
+    """An engine-issued amount as the customer reads it: ₹ and Indian digit grouping for rupees (4,500 / 1,25,000), the currency code otherwise.
+    The checks read it back as exactly the issued number."""
+    q = Decimal(str(amount))
+    whole = q == q.to_integral_value()
+    n = f"{int(q)}" if whole else f"{q:.2f}"
+    head, _, frac = n.partition(".")
+    neg = head.startswith("-")
+    head = head.lstrip("-")
+    if currency == "INR" and len(head) > 3:
+        last3, rest = head[-3:], head[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.insert(0, rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.insert(0, rest)
+        head = ",".join([*groups, last3])
+    elif len(head) > 3:
+        head = f"{int(head):,}"
+    text = ("-" if neg else "") + head + (f".{frac}" if frac else "")
+    return f"₹{text}" if currency == "INR" else f"{text} {currency}"

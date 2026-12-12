@@ -79,6 +79,7 @@ def env(pg_urls: dict[str, str]) -> dict[str, str]:
         "OTP_CHANNEL": "simulator",
         "OWNER_WA_ALERTS": "true",           # the product defaults to off; the test world keeps the alert code under test, one test pins the default
         "LLM_PROVIDER": "local",             # the tests run the deterministic stand-in; the product itself defaults to OpenRouter
+        "AGENT_CALLS": "two",                # the suite pins the planner + writer path; tests/test_one_call.py switches to one call (ADR 0076)
         "MASTER_KEY": base64.b64encode(b"k" * 32).decode(),
         "JWT_SECRET": "test-jwt-secret-0123456789abcdefghij",
         "OTP_SECRET": "test-otp-secret-0123456789abcdefghij",

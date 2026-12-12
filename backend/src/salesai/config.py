@@ -155,6 +155,9 @@ class Settings(BaseSettings):
     openai_compat_thinking_tokens: int = Field(0, ge=0, le=32000)   # extra tokens per reply for a thinking model (Gemini 2.5, gpt-oss); billed only as used
     openai_compat_provider_sort: Literal["throughput", "latency", "price", ""] = "throughput"   # OpenRouter only: which host first ("" = OpenRouter's own choice)
     llm_json_mode: Literal["json_schema", "json_object"] = "json_schema"   # json_object for hosts without schema support
+    # ADR 0076: "one" = one model call plans and drafts the reply; the writer runs only when the draft does not fit what the code decided.
+    # "two" = the planner and the writer, always (the path before ADR 0076).
+    agent_calls: Literal["one", "two"] = "one"
     llm_model_planner: str = "openai/gpt-oss-20b"
     llm_model_writer: str = "openai/gpt-oss-20b"
     llm_model_check: str = "openai/gpt-oss-20b"

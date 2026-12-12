@@ -85,6 +85,14 @@ class WriterOutput(_M):
     not_in_own_words: bool = False     # the business's own description did not say what was asked: the question is logged and the business pinged
 
 
+class ComposeOutput(PlannerOutput):
+    """One call does the planner's job and the writer's (ADR 0076). The planning fields go through the same rules and pricing engine as a
+    planner's; `parts` is a draft that is used only when it fits what the code decided, with every price a `{price:<variant_id>}`
+    placeholder filled from the engine. Empty `parts` = the model leaves the words to the writer."""
+    parts: list[str] = Field(default_factory=list, max_length=4)
+    not_in_own_words: bool = False
+
+
 class CheckOutput(_M):
     scope_ok: bool = True
     claims_human: bool = False
