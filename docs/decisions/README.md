@@ -82,7 +82,8 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0075](0075-no-gap-between-reply-parts.md) | Not a millisecond of deliberate delay: reply parts back to back, order kept by the send queue (supersedes the 300 ms gap of 0068) |
 | [0076](0076-one-call-fast-path.md) | One model call per turn where safe (AGENT_CALLS=one): compose plans and drafts, prices as engine-filled placeholders; the writer when the draft does not fit |
 | [0077](0077-every-part-has-its-own-https-door.md) | Every part has its own HTTPS door; the webhook comes in through the gateway's own Caddy |
+| [0078](0078-one-env-file-per-part-lists-no-local-database.md) | deploy/.env is the one settings file (was all.env); each part's folder lists its own lines; notes on the same line, compose gets a cleaned copy; no local database container |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0078**.
+reserved as noted. New ADRs continue from **0079**.

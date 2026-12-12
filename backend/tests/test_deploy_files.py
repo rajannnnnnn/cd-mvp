@@ -118,7 +118,7 @@ def test_every_variable_a_service_passes_is_a_real_setting(sid, svc, part):
 @pytest.mark.parametrize("part", PARTS)
 def test_the_env_example_documents_every_variable_the_compose_file_uses(part):
     compose = (DEPLOY / part / "docker-compose.yml").read_text()
-    used = set(re.findall(r"\$\{([A-Z0-9_]+)", compose))
+    used = set(re.findall(r"\$\{([A-Z0-9_]+)", compose)) - {"CHATDEAL_SETTINGS"}            # set by the start scripts, not a setting
     documented = set(re.findall(r"^#? ?([A-Z0-9_]+)=", (DEPLOY / part / ".env.example").read_text(), re.M))   # `# KEY=` documents an optional one
     assert used <= documented, f"{part}: not in .env.example: {sorted(used - documented)}"
 
@@ -179,6 +179,9 @@ def test_the_webhook_has_its_own_door_in_the_gateway_and_none_in_web():
 
 
 def test_the_old_combined_deploy_files_are_gone():
+    # the all-in-one demo and everything that made or started a local Postgres container (the database is always external)
+    for gone in ("deploy/docker-compose.yml", "scripts/up.sh", "scripts/up.ps1", "scripts/demo.ps1", "scripts/server-setup.sh", "scripts/fresh-start.ps1", "scripts/setup-db.ps1"):
+        assert not (DEPLOY.parent / gone).exists(), gone
     assert not (DEPLOY / "standalone").exists()
 
 
@@ -228,50 +231,72 @@ def test_the_stand_in_wiring_script_only_writes_settings_each_part_documents_and
         assert all("${" + k in compose for k in keys), f"{part}: written but never passed to a container: {sorted(k for k in keys if '${' + k not in compose)}"
 
 
-@pytest.mark.parametrize("template", sorted([*DEPLOY.glob("*/.env.example"), DEPLOY.parent / ".env.example", DEPLOY / "all.env.example"]), ids=lambda p: str(p.relative_to(DEPLOY.parent)))
-def test_no_template_line_has_an_empty_value_followed_by_a_comment(template):
-    """`KEY=   # note` is read by docker compose as the value "# note", so an untouched optional setting becomes garbage (an address list, an API key).
-    A note goes on the line above; an empty setting is just `KEY=`."""
-    bad = [ln for ln in template.read_text().splitlines() if re.match(r"^[A-Z0-9_]+=\s+#", ln)]
-    assert not bad, f"{template.name}: put these notes on their own line: {[b.split('=')[0] for b in bad]}"
+@pytest.mark.parametrize("template", sorted([*DEPLOY.glob("*/.env.example"), DEPLOY / ".env.example"]), ids=lambda p: str(p.relative_to(DEPLOY.parent)))
+def test_no_template_comments_out_a_setting_or_names_one_in_a_note(template):
+    """Every setting is a real line (filled, or empty) with its note on the same line; none is commented out, and no note line names a setting."""
+    bad = [ln for ln in template.read_text().splitlines() if re.match(r"^#\s*[A-Z][A-Z0-9_]*\s*[=:]", ln)]
+    assert not bad, f"{template.name}: {bad[:3]}"
 
 
-# ---------------------------------------------------------------- the one shared file for an easy deploy (deploy/all.env)
+def _clean(text: str) -> dict[str, str]:
+    """The rule scripts/settings.ps1 (and stack.sh) apply before compose sees the file: a note is never part of a value."""
+    out = {}
+    for ln in text.splitlines():
+        m = re.match(r"^\s*([A-Z][A-Z0-9_]*)=(.*)$", ln)
+        if m:
+            v = m.group(2).strip()
+            out[m.group(1)] = "" if v.startswith("#") else re.sub(r"\s+#.*$", "", v)
+    return out
+
+
+def test_compose_is_always_given_a_copy_without_the_notes():
+    """docker compose reads `KEY=      # note` as the value "# note" (tested with compose v5.6). The templates keep notes on the same line, so every
+    start script hands compose a cleaned copy (deploy/.env.compose) and every compose file reads that copy."""
+    for part in ("gateway", "agent", "web", "admin"):
+        assert "env_file: ${CHATDEAL_SETTINGS:-../.env}" in (DEPLOY / part / "docker-compose.yml").read_text(), part
+    scripts = DEPLOY.parent / "scripts"
+    for name in ("update.ps1", "stack.ps1", "start-all.ps1"):
+        text = (scripts / name).read_text()
+        assert "settings.ps1" in text and "Get-ComposeSettings" in text, name
+        assert not re.search(r"'--env-file', \$(all|envArg|settings)\b", text), f"{name} passes the raw settings file to compose"
+    assert "CHATDEAL_SETTINGS=" in (scripts / "stack.sh").read_text()
+    cleaned = _clean((DEPLOY / ".env.example").read_text())
+    assert cleaned["FOUNDER_PHONE"] == "" and cleaned["ALLOW_IPS"] == "0.0.0.0/0 ::/0" and cleaned["APP_ENV"] == "dev"
+    assert not any("#" in v for v in cleaned.values())
+
+
+# ---------------------------------------------------------------- the one shared file for an easy deploy (deploy/.env)
 
 def _all_compose_vars() -> set[str]:
     return {v for part in PARTS for v in re.findall(r"\$\{([A-Z0-9_]+)", (DEPLOY / part / "docker-compose.yml").read_text())}
 
 
 def test_the_shared_env_example_only_names_settings_some_part_actually_uses():
-    """A line in deploy/all.env that no compose file passes on would be silently ignored: the operator edits it and nothing changes."""
-    text = (DEPLOY / "all.env.example").read_text()
+    """A line in deploy/.env that no compose file passes on would be silently ignored: the operator edits it and nothing changes."""
+    text = (DEPLOY / ".env.example").read_text()
     documented = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=", text, re.M))
-    assert documented, "deploy/all.env.example documents nothing"
+    assert documented, "deploy/.env.example documents nothing"
     unused = sorted(documented - _all_compose_vars())
-    assert not unused, f"in deploy/all.env.example but passed by no compose file: {unused}"
+    assert not unused, f"in deploy/.env.example but passed by no compose file: {unused}"
 
 
 def test_the_shared_env_example_covers_every_mandatory_setting_of_every_part():
     """Fill in this one file and each part starts: every setting a compose file requires (`${X:?...}`) is in it."""
-    documented = set(re.findall(r"^([A-Z][A-Z0-9_]*)=", (DEPLOY / "all.env.example").read_text(), re.M))
+    documented = set(re.findall(r"^([A-Z][A-Z0-9_]*)=", (DEPLOY / ".env.example").read_text(), re.M))
     required = set()
     for part in PARTS:
         required |= set(re.findall(r"\$\{([A-Z0-9_]+):\?", (DEPLOY / part / "docker-compose.yml").read_text()))
-    assert not (required - documented), f"required by a compose file but missing from deploy/all.env.example: {sorted(required - documented)}"
+    assert not (required - documented), f"required by a compose file but missing from deploy/.env.example: {sorted(required - documented)}"
 
 
-def test_the_shared_env_file_is_never_committed_and_the_scripts_read_it_before_the_parts_own_file():
-    ignore = (DEPLOY.parent / ".gitignore").read_text()
-    assert "deploy/all.env" in ignore.replace("\\", "/")
-    ps, sh = (DEPLOY.parent / "scripts" / "stack.ps1").read_text(), (DEPLOY.parent / "scripts" / "stack.sh").read_text()
-    assert ps.index("$shared") < ps.index("$envFile") and "all.env" in ps                 # the shared file comes first, so the part's own file wins
-    assert sh.index('here/all.env') < sh.index('"$dir/.env"') and "all.env" in sh
-    assert "Merge-Env" in ps and "merge_env" in sh                                        # an empty value in a part's own file must not blank one set in the shared file
+def test_the_one_settings_file_and_its_cleaned_copy_are_never_committed():
+    ignore = (DEPLOY.parent / ".gitignore").read_text().replace("\\", "/")
+    assert "deploy/.env" in ignore and ".env.*" in ignore and "!.env.example" in ignore      # deploy/.env and deploy/.env.compose stay out of git
 
 
 def test_a_shared_value_survives_an_empty_line_in_a_parts_own_file():
     """The rule the scripts implement, stated on the sample both files really have: copying a part's .env.example gives empty lines for settings that
-    all.env.example fills in once; the merge keeps the filled one."""
+    .env.example fills in once; the merge keeps the filled one."""
     def merge(*texts: str) -> dict[str, str]:
         out: dict[str, str] = {}
         for text in texts:

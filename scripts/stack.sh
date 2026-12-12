@@ -11,8 +11,8 @@
 #   scripts/stack.sh all                         migrate, then web, admin, gateway and agent: everything on one machine
 #   add --build to rebuild the image first
 #
-# Each part reads its own deploy/<part>/.env (copy .env.example) and, first, the optional shared deploy/all.env (copy all.env.example): one file for an easy deploy,
-# the part's own file wins. Either way a part is handed only the settings its own compose file names, so it gets only its own secrets.
+# Every part reads the ONE settings file deploy/.env (copy deploy/.env.example). deploy/<part>/.env.example lists the lines each part uses.
+# An older installation's deploy/all.env is moved to deploy/.env once, on its own.
 # The parts share the database and nothing else, so you can run any subset, on any machines.
 set -euo pipefail
 
@@ -87,12 +87,15 @@ run_part() {
   local p="$1" dir="$here/$1"
   [ -d "$dir" ] || { echo "unknown part '$p' (migrate | web | gateway | agent | admin | all)" >&2; exit 1; }
   local files=()
-  [ -f "$here/all.env" ] && files+=("$here/all.env")
-  [ -f "$dir/.env" ] && files+=("$dir/.env")
-  [ ${#files[@]} -gt 0 ] || { echo "Missing $dir/.env. Copy $dir/.env.example to $dir/.env and fill it in, or fill in the one shared file: copy $here/all.env.example to $here/all.env." >&2; exit 1; }
+  [ -f "$here/all.env" ] && [ ! -f "$here/.env" ] && mv "$here/all.env" "$here/.env" && echo "Moved deploy/all.env to deploy/.env (its new name)."
+  [ -f "$here/.env" ] && files+=("$here/.env")
+  [ ${#files[@]} -gt 0 ] || { echo "Missing $here/.env. Copy $here/.env.example to $here/.env and fill it in." >&2; exit 1; }
   local envfile="${files[0]}"
   if [ ${#files[@]} -gt 1 ]; then envfile="$(mktemp)"; tmp_files+=("$envfile"); merge_env "${files[@]}" > "$envfile"; fi
-  local base=(docker compose --env-file "$envfile" -f "$dir/docker-compose.yml")
+  # compose would read a note after an EMPTY value (KEY=   # note) as the value: give it a cleaned copy (deploy/.env.compose, git-ignored)
+  sed -E -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/^([A-Z][A-Z0-9_]*)=[[:space:]]*#.*$/\1=/' -e 's/[[:space:]]+#.*$//' "$envfile" > "$here/.env.compose"
+  export CHATDEAL_SETTINGS="$here/.env.compose"
+  local base=(docker compose --env-file "$CHATDEAL_SETTINGS" -f "$dir/docker-compose.yml")
   case "$action" in
     up)
       if [ "$p" = migrate ]; then

@@ -21,11 +21,14 @@ engineering decisions are recorded as ADRs.
 
 ## Run it
 
-```bash
-scripts/up.sh --demo          # Docker (Mac/Linux/WSL/Git Bash): whole product on one machine, with demo shops and conversations
-# Windows PowerShell:  powershell -ExecutionPolicy Bypass -File scripts\up.ps1 -Demo
-# then open http://localhost:8080  (marketing site), /app (the app)
+The database is always an existing Postgres server (a cloud database or your own); nothing here starts one.
+
+```powershell
+copy deploy\.env.example deploy\.env            # fill it in: MIGRATION_DATABASE_URL, the model key, S3, SES, Meta
+powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 migrate   # the database, its logins and the tables
+powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 all       # web, admin, gateway, agent
 ```
+(`scripts/stack.sh migrate` and `scripts/stack.sh all` on Mac/Linux.) Open `http://localhost:8080` for the owner app.
 Local development without Docker, tests, and every other command: **`docs/RUNNING.md`**.
 
 ## Read these, in this order

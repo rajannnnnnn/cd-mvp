@@ -7,6 +7,7 @@ Always: a URL whose login is one of ours (app_owner, from an older installation)
 from __future__ import annotations
 
 import logging
+import re
 import os
 import secrets
 from pathlib import Path
@@ -85,7 +86,10 @@ def read_settings(path: Path) -> dict[str, str]:
         for line in path.read_text(encoding="utf-8-sig").splitlines():
             if "=" in line and not line.lstrip().startswith("#"):
                 k, v = line.split("=", 1)
-                out[k.strip()] = v.strip()
+                v = re.sub(r"\s+#.*$", "", v.strip())          # a note after the value is not part of it
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":   # KEY="" is an empty value
+                    v = v[1:-1]
+                out[k.strip()] = "" if v.startswith("#") else v
     return out
 
 
@@ -106,7 +110,7 @@ def write_settings(path: Path, values: dict[str, str]) -> None:
 def ensure(main_url: str, settings_file: str = "") -> dict[str, str]:
     """Makes sure of the database, the logins and the ownership; returns each setting's URL. Safe to run any number of times."""
     if not main_url:
-        raise RuntimeError("MIGRATION_DATABASE_URL is empty: put the database server's main URL there (deploy/all.env), nothing else is needed.")
+        raise RuntimeError("MIGRATION_DATABASE_URL is empty: put the database server's main URL there (deploy/.env), nothing else is needed.")
     if not is_main_login(main_url):
         raise RuntimeError(f"MIGRATION_DATABASE_URL logs in as {urlsplit(main_url).username}, one of the logins this job makes itself. Put the "
                            "database server's MAIN login there (postgres, or the owner login your provider gives); the other URLs are filled in from it.")

@@ -23,19 +23,19 @@ x-gateway: &gateway
     timeout: 5s
     retries: 4
     start_period: 20s
-  env_file: ../all.env               # ALL settings, from the one file: none can go missing
+  env_file: ${CHATDEAL_SETTINGS:-../.env}   # ALL settings, from the one file (the start scripts give a copy with the notes removed)
   environment: &gateway-env
     # every setting comes from the one file (env_file above, ADR 0071); these logins are kept out of a running part (tenant isolation, INV-5)
     MIGRATION_DATABASE_URL: ""
     SCHEMA_OWNER_DATABASE_URL: ""
     CONSOLE_DATABASE_URL: ""
     PRICING_DATABASE_URL: ""
-    ENV: ${APP_ENV:?set APP_ENV in deploy/gateway/.env}
+    ENV: ${APP_ENV:?set APP_ENV in deploy/.env}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     TRUST_PROXY: ${TRUST_PROXY:-true}
-    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/gateway/.env}
-    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/gateway/.env}
-    # pictures (ADR 0064): S3 for every deployment, from deploy/all.env (the region is optional: found from the bucket)
+    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/.env}
+    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/.env}
+    # pictures (ADR 0064): S3 for every deployment, from deploy/.env (the region is optional: found from the bucket)
     MEDIA_STORAGE: ${MEDIA_STORAGE:-s3}
     S3_BUCKET: ${S3_BUCKET:-}
     S3_REGION: ${S3_REGION:-}
@@ -47,7 +47,7 @@ x-gateway: &gateway
     REDIS_URL: ${REDIS_URL:-}
     META_APP_ID: ${META_APP_ID:-}
     META_CONFIG_ID: ${META_CONFIG_ID:-}
-    META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/gateway/.env}
+    META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/.env}
     META_GRAPH_BASE: ${META_GRAPH_BASE:-https://graph.facebook.com}
     OTP_CHANNEL: ${OTP_CHANNEL:-whatsapp_cloud}
     PAYMENT_PROVIDER: manual            # production refuses `test`; the gateway never takes payments
@@ -60,8 +60,8 @@ services:
     ports: ["127.0.0.1:${RECEIVE_PORT:-8001}:8000"]
     environment:
       <<: *gateway-env
-      META_APP_SECRET: ${META_APP_SECRET:?set META_APP_SECRET in deploy/gateway/.env}
-      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:?set META_VERIFY_TOKEN in deploy/gateway/.env}
+      META_APP_SECRET: ${META_APP_SECRET:?set META_APP_SECRET in deploy/.env}
+      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:?set META_VERIFY_TOKEN in deploy/.env}
 
   inbound:
     <<: *gateway
@@ -78,8 +78,8 @@ services:
       <<: *gateway-env
       WORKER_QUEUES: outbound.actions
       WORKER_CONCURRENCY: ${SEND_CONCURRENCY:-8}
-      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY in deploy/gateway/.env}                   # opens each shop's WhatsApp token
-      META_APP_SECRET: ${META_APP_SECRET:?set META_APP_SECRET in deploy/gateway/.env}   # completes Embedded Signup for the web part
+      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY in deploy/.env}                   # opens each shop's WhatsApp token
+      META_APP_SECRET: ${META_APP_SECRET:?set META_APP_SECRET in deploy/.env}   # completes Embedded Signup for the web part
       PLATFORM_SENDER_PHONE_NUMBER_ID: ${PLATFORM_SENDER_PHONE_NUMBER_ID:-sim-platform}  # the platform's own number: sign-in codes, and
       PLATFORM_WA_ACCESS_TOKEN: ${PLATFORM_WA_ACCESS_TOKEN:-}                            #   alerts when a shop's own number is down
 

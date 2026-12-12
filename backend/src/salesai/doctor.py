@@ -321,7 +321,7 @@ async def _ses(s: Settings) -> Check:
         missing.insert(0, "EMAIL_TRANSPORT=ses")
     if missing:
         return Check("email", "fail", "Amazon SES is not set up: " + ", ".join(missing) + (" is" if len(missing) == 1 else " are") + " missing",
-                     "Fill in " + ", ".join(SES_NEEDS) + " in deploy/all.env (EMAIL_TRANSPORT=ses); ALERT_EMAIL_FROM must be verified in SES.")
+                     "Fill in " + ", ".join(SES_NEEDS) + " in deploy/.env (EMAIL_TRANSPORT=ses); ALERT_EMAIL_FROM must be verified in SES.")
     try:
         note = await asyncio.to_thread(ses_check, s.ses_region, s.ses_access_key_id, s.ses_secret_access_key, s.alert_email_from, s.alert_emails, send=False)
     except Exception as e:  # noqa: BLE001
@@ -339,7 +339,7 @@ async def _alerts(s: Settings) -> Check:
     if getattr(s, "alert_webhook_url", "") or getattr(s, "alert_whatsapp_numbers", ""):
         return Check("alerts", "ok", "alerts go to a webhook or WhatsApp number (email is not set up)")
     detail = "no alert destination is set: platform alerts appear in the founder console only and nobody is told"
-    hint = "Set ALERT_EMAIL_TO, ALERT_EMAIL_FROM, SES_REGION, SES_ACCESS_KEY_ID and SES_SECRET_ACCESS_KEY (or SMTP_*) in deploy/all.env or deploy/web/.env; then run this again."
+    hint = "Set ALERT_EMAIL_TO, ALERT_EMAIL_FROM, SES_REGION, SES_ACCESS_KEY_ID and SES_SECRET_ACCESS_KEY (or SMTP_*) in deploy/.env or deploy/web/.env; then run this again."
     return Check("alerts", "skip" if s.env == "dev" else "fail", detail, hint)
 
 

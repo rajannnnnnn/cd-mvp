@@ -20,32 +20,32 @@ services:
       timeout: 5s
       retries: 4
       start_period: 20s
-    env_file: ../all.env               # ALL settings, from the one file
+    env_file: ${CHATDEAL_SETTINGS:-../.env}   # ALL settings, from the one file (the start scripts give a copy with the notes removed)
     environment:
       MIGRATION_DATABASE_URL: ""       # the main login and the schema owner never reach a running part (INV-5)
       SCHEMA_OWNER_DATABASE_URL: ""
       PRICING_DATABASE_URL: ""
-      ENV: ${APP_ENV:?set APP_ENV in deploy/admin/.env}
+      ENV: ${APP_ENV:?set APP_ENV in deploy/.env}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       TRUST_PROXY: ${TRUST_PROXY:-true}
-      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/admin/.env}
-      SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/admin/.env}
-      CONSOLE_DATABASE_URL: ${CONSOLE_DATABASE_URL:?set CONSOLE_DATABASE_URL in deploy/admin/.env}   # the console's own login: the only one that can read admin sign-in secrets (ADR 0043)
+      DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/.env}
+      SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/.env}
+      CONSOLE_DATABASE_URL: ${CONSOLE_DATABASE_URL:?set CONSOLE_DATABASE_URL in deploy/.env}   # the console's own login: the only one that can read admin sign-in secrets (ADR 0043)
       QUEUE_BACKEND: ${QUEUE_BACKEND:-postgres}
       REDIS_URL: ${REDIS_URL:-}
       OTP_CHANNEL: ${OTP_CHANNEL:-whatsapp_cloud}
       SIMULATOR_ENABLED: "false"
       PAYMENT_PROVIDER: manual                            # the console confirms bank transfers and UPI payments by hand
-      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY in deploy/admin/.env}
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/admin/.env}
-      OTP_SECRET: ${OTP_SECRET:?set OTP_SECRET in deploy/admin/.env}
-      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in deploy/admin/.env}
-      ADMIN_ALLOWED_ORIGINS: ${ADMIN_ALLOWED_ORIGINS:?set ADMIN_ALLOWED_ORIGINS in deploy/admin/.env}
+      MASTER_KEY: ${MASTER_KEY:?set MASTER_KEY in deploy/.env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      OTP_SECRET: ${OTP_SECRET:?set OTP_SECRET in deploy/.env}
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in deploy/.env}
+      ADMIN_ALLOWED_ORIGINS: ${ADMIN_ALLOWED_ORIGINS:?set ADMIN_ALLOWED_ORIGINS in deploy/.env}
       ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:-}
-      FOUNDER_PHONE: ${FOUNDER_PHONE:?set FOUNDER_PHONE in deploy/admin/.env}
-      FOUNDER_EMAIL: ${FOUNDER_EMAIL:?set FOUNDER_EMAIL in deploy/admin/.env}
+      FOUNDER_PHONE: ${FOUNDER_PHONE:?set FOUNDER_PHONE in deploy/.env}
+      FOUNDER_EMAIL: ${FOUNDER_EMAIL:?set FOUNDER_EMAIL in deploy/.env}
       FOUNDER_TOTP_SECRET: ${FOUNDER_TOTP_SECRET:?set FOUNDER_TOTP_SECRET in deploy/admin/.env (make one with python -m salesai admin-enroll --new-secret)}
-      ADMIN_EMAIL_FROM: ${ADMIN_EMAIL_FROM:?set ADMIN_EMAIL_FROM in deploy/admin/.env}
+      ADMIN_EMAIL_FROM: ${ADMIN_EMAIL_FROM:?set ADMIN_EMAIL_FROM in deploy/.env}
       EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-ses}
       SES_REGION: ${SES_REGION:-}
       SES_ACCESS_KEY_ID: ${SES_ACCESS_KEY_ID:-}

@@ -20,18 +20,18 @@ x-agent: &agent
     timeout: 5s
     retries: 4
     start_period: 20s
-  env_file: ../all.env               # ALL settings, from the one file: none can go missing
+  env_file: ${CHATDEAL_SETTINGS:-../.env}   # ALL settings, from the one file (the start scripts give a copy with the notes removed)
   environment: &agent-env
     # every setting comes from the one file (env_file above, ADR 0071); these logins are kept out of a running part (tenant isolation, INV-5)
     MIGRATION_DATABASE_URL: ""
     SCHEMA_OWNER_DATABASE_URL: ""
     CONSOLE_DATABASE_URL: ""
     PRICING_DATABASE_URL: ""
-    ENV: ${APP_ENV:?set APP_ENV in deploy/agent/.env}
+    ENV: ${APP_ENV:?set APP_ENV in deploy/.env}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/agent/.env}
-    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/agent/.env}
-    # pictures (ADR 0064): S3 for every deployment, from deploy/all.env (the region is optional: found from the bucket)
+    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/.env}
+    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/.env}
+    # pictures (ADR 0064): S3 for every deployment, from deploy/.env (the region is optional: found from the bucket)
     MEDIA_STORAGE: ${MEDIA_STORAGE:-s3}
     S3_BUCKET: ${S3_BUCKET:-}
     S3_REGION: ${S3_REGION:-}
@@ -57,7 +57,7 @@ services:
       <<: *agent-env
       WORKER_QUEUES: conversation.events,conversation.turns,owner.notifications,platform.events
       # The login that can read price floors (INV-1) goes to this worker only: it decides the turns. The scheduler and every other part go without it.
-      PRICING_DATABASE_URL: ${PRICING_DATABASE_URL:?set PRICING_DATABASE_URL in deploy/agent/.env}
+      PRICING_DATABASE_URL: ${PRICING_DATABASE_URL:?set PRICING_DATABASE_URL in deploy/.env}
       WORKER_CONCURRENCY: ${AGENT_CONCURRENCY:-8}
       # The model: vendor, model and effort per step are settings (ADR 0034). Default: openai/gpt-oss-20b on every step.
       LLM_PROVIDER: ${LLM_PROVIDER:-openai_compat}

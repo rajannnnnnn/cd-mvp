@@ -9,7 +9,7 @@
 param([string]$BrowserHost = 'localhost', [int]$Port = 9100, [string]$SimBind = '127.0.0.1')
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $PSScriptRoot '..'
-$gw = Join-Path $root 'deploy\all.env'          # the one settings file (ADR 0071): the gateway's and the website's Meta lines both go there
+$gw = Join-Path $root 'deploy\.env'          # the one settings file (ADR 0071): the gateway's and the website's Meta lines both go there
 $web = $gw
 $sim = Join-Path $root 'tools\meta-sim\.env'
 if (-not (Test-Path $gw)) { throw "Missing $gw. Run the one command (scripts\update.ps1): it writes it." }
@@ -18,7 +18,7 @@ $utf8 = New-Object System.Text.UTF8Encoding($false)       # no byte-order mark: 
 function Read-Lines([string]$file) { if (Test-Path $file) { return @([System.IO.File]::ReadAllLines($file)) } else { return @() } }
 function Get-EnvValue([string]$file, [string]$key) {
   foreach ($l in Read-Lines $file) {
-    if ($l -match "^$key=(.*)$") { $v = $Matches[1].Trim(); if ($v.StartsWith('#')) { return '' }; return ($v -replace '\s+#.*$', '') }
+    if ($l -match "^$key=(.*)$") { $v = $Matches[1].Trim(); if ($v.StartsWith('#')) { return '' }; return (($v -replace '\s+#.*$', '') -replace '^"(.*)"$', '$1') }
   }
   return ''
 }

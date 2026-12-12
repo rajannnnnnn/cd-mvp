@@ -22,57 +22,34 @@ Five parts, each its own folder under `deploy/` with its own `.env` and its own 
 - **Inside a part**, services find each other by name (the web site proxies `/api` to its own `api` service). There is no cross-part link: every part has its own Caddy and its own domain (ADR 0077). Meta's webhook comes in through the gateway's own door (`WEBHOOK_DOMAIN`), never through the web site.
 - The same `QUEUE_BACKEND` everywhere (`postgres` by default; `redis` + `REDIS_URL` if you add Redis).
 
-## 2. One machine (what you have now)
+## 2. Settings and the database
 
-**Windows, shortest path** (with a Postgres container named `chatdeal-pg`, or any Postgres you have superuser access to): `scripts\setup-db.ps1` takes the superuser login once, creates the database and the five app roles with fresh passwords, writes the five `deploy\<part>\.env` files (database URLs plus the secrets you generate yourself: JWT, OTP, admin, master key, webhook token), and runs the migrations. The superuser login is used there and stored nowhere. Safe to run again: existing secrets are kept, database passwords are renewed. It is untested until your first run.
+**The database** is always an existing Postgres server (a cloud database, or one you run yourself); no script starts one. Put its main
+login in `MIGRATION_DATABASE_URL`; the `migrate` part makes sure of the database, the five limited logins and the tables, and writes the
+other four URLs into `deploy/.env` (ADR 0072). The login must be able to create roles with `BYPASSRLS`.
+
+**One settings file: `deploy/.env`** (copy `deploy/.env.example`). Every part reads it. Each group in it says which parts use it, and
+`deploy/<part>/.env.example` lists exactly the lines that part uses, with the same groups and notes. Notes sit on the same line as the
+setting; the start scripts hand docker compose a copy without the notes (`deploy/.env.compose`, git-ignored), because compose would read a
+note after an empty value as the value. The file is git-ignored; never commit or paste it.
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts\setup-db.ps1 -PgContainer chatdeal-pg -SuperPassword devpass
+powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 migrate   # first, and after every release
+powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 all       # or one part: web | gateway | agent | admin
 ```
 
-**A database of your own** (a server, or a cloud database such as RDS or Supabase): the one command asks for it on the first run, or reads it
-from `CHATDEAL_DATABASE_URL` (an admin login, e.g. `postgresql://postgres:PASSWORD@db.example.com:5432/postgres?sslmode=require`). Press Enter
-at the question to keep the database container on this computer. psql runs in a throwaway Docker container, so nothing else is needed on the
-PC. The admin password is used for that setup only and never saved; the app parts get their own limited logins (with the same `sslmode`).
-By hand: `scripts\setup-db.ps1 -ViaDocker -PgHost db.example.com -PgPort 5432 -SuperUser postgres -SuperPassword ... -SslMode require -AppDbHost db.example.com`.
-The admin login must be able to create roles with `BYPASSRLS` (the system login needs it); some managed databases allow that only to their
-own admin role.
+**If Docker on Windows says "error getting credentials ... logon session does not exist"**, run any command through `scripts\nocreds.ps1`,
+which hides Docker's saved-login helper for that one run. The lasting fix is to sign out of Windows and back in.
 
-The manual steps below are what it does, and what to do on Linux.
-
-**If Docker on Windows says "error getting credentials ... logon session does not exist"**, run any command through the helper `scripts\nocreds.ps1`, which hides Docker's saved-login helper for that one run: `.\scripts\nocreds.ps1 .\scripts\stack.ps1 db`. The lasting fix is to sign out of Windows and back in.
-
-```bash
-# 1. database (Postgres 16, outside Docker) and its roles
-psql -f db/bootstrap_roles.sql -v owner_pw=... -v user_pw=... -v pricing_pw=... -v system_pw=... -v console_pw=... <your db>
-# 2. fill in deploy/{db,web,gateway,agent,admin}/.env (copy each .env.example). Containers reach the database at host.docker.internal.
-# 3. start, in this order
-scripts/stack.sh db          # migrations: first, and after every release
-scripts/stack.sh all         # web, admin, gateway, agent (or one at a time: web | gateway | agent | admin)
-# 4. check what you filled in
-python -m salesai doctor     # (run with the same settings; see section 5)
-```
-
-**Who can reach each port.** The site (`:8080`) and the console (`:8082`) are reachable on every network address of the machine, so a phone or another PC on your network can open them. The webhook receiver (`:8001`) and Postgres are published to the machine itself only; a tunnel or proxy on the same machine reaches the receiver. To narrow the site or console, set `WEB_BIND` / `ADMIN_BIND` in that part's `.env` (`127.0.0.1` for this machine only, or a private address). Before go-live set `ADMIN_ALLOWED_IPS` so only your own address can open the console, and keep the machine's firewall on. The agent publishes no port.\n\nEach part brings its own Caddy, which gets and renews its certificate when its domain is set: `SITE_DOMAIN` (web), `WEBHOOK_DOMAIN` (gateway; Meta's callback is `https://<WEBHOOK_DOMAIN>/webhooks/whatsapp`), `ADMIN_DOMAIN` (console). On each part's server set its `*_BIND=0.0.0.0` and its ports to 80/443.
-
-### One file for an easy deploy: `deploy/all.env`
-
-Instead of filling in five `.env` files, copy `deploy/all.env.example` to `deploy/all.env` and fill it in once: the database addresses, the shared secrets, Meta, the model key, the SES keys and addresses, and your three founder settings.
-`scripts\stack.ps1` and `scripts/stack.sh` read it first and then the part's own `deploy/<part>/.env`; **the part's own file wins** where it has a value, and an empty line in a part's file never blanks a value you set in
-`all.env`. A part is still handed only the settings its own compose file names, so the web part's containers never receive the gateway's Meta secret even though it sits in the same file.
-`fresh-start.ps1` keeps writing the per-part files (they override `all.env`; delete a value there to let `all.env` decide). The file is git-ignored; never commit or paste it. One file on disk holds every secret:
-fine on your own machine, but a real server keeps separate per-part files or a secrets manager. (`deploy/.env` is a different file: the older all-in-one demo stack, `scripts/up.sh`, writes it.)
+**Who can reach each port.** Every port is this machine only (`127.0.0.1`) until its `*_BIND` setting says otherwise. Each part brings its own
+Caddy, which gets and renews its certificate when its domain is set: `SITE_DOMAIN` (web), `WEBHOOK_DOMAIN` (gateway; Meta's callback is
+`https://<WEBHOOK_DOMAIN>/webhooks/whatsapp`), `ADMIN_DOMAIN` (console). On each part's server set its `*_BIND=0.0.0.0` and its ports to
+80/443. Before go-live set `ADMIN_ALLOWED_IPS` so only your own address can open the console. The agent publishes no port.
 
 ### After `git pull`
 
 ```powershell
 git pull
-```
-
-- **Easy local deploy (what `fresh-start.ps1` set up):** run it again, *without* `-Reset`. It keeps your secrets and data, rebuilds the images, applies any new database migrations, and restarts everything. Then `scripts\info.ps1`.
-
-```powershell
-powershell -ExecutionPolicy Bypass -File scripts\fresh-start.ps1
 ```
 
 - **Part by part (a real server, or when you only changed one part):** migrations first, then each part with `-Build` so it runs the new code. Check what you filled in with `doctor`.
@@ -86,7 +63,7 @@ scripts\stack.ps1 admin -Build     # only if you run the founder console
 ```
 
   On Linux or macOS use `scripts/stack.sh <part> --build` the same way. Migrations are append-only and checked: never edit one that has been applied.
-- **What to look at in a release:** `git log` and `docs/PROGRESS.md` say what changed; a **new or changed setting** is added to the matching `deploy/<part>/.env.example` (and to `deploy/all.env.example`), so compare your file with the example. The release that added the founder login needs `FOUNDER_PHONE`, `FOUNDER_EMAIL`, `FOUNDER_TOTP_SECRET` and `ADMIN_EMAIL_FROM` for the admin part, and the SES settings for sending mail.
+- **What to look at in a release:** `git log` and `docs/PROGRESS.md` say what changed; a **new or changed setting** is added to the matching `deploy/<part>/.env.example` (and to `deploy/.env.example`), so compare your file with the example. The release that added the founder login needs `FOUNDER_PHONE`, `FOUNDER_EMAIL`, `FOUNDER_TOTP_SECRET` and `ADMIN_EMAIL_FROM` for the admin part, and the SES settings for sending mail.
 - **Roll back:** `git checkout <the previous commit>`, then rebuild the same way. A database migration is not undone by this: restore a backup if one must be reversed.
 
 ## 3. Many machines, and copies

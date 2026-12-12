@@ -2,7 +2,7 @@
 #
 #   powershell -ExecutionPolicy Bypass -File scripts\info.ps1
 #
-# fresh-start.ps1 and stack.ps1 call this when they finish, so a deployment always ends with the same clear picture.
+# stack.ps1 calls this when they finish, so a deployment always ends with the same clear picture.
 param([switch]$Quiet)
 $ErrorActionPreference = 'Continue'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -10,10 +10,10 @@ $m = [Environment]::GetEnvironmentVariable('Path', 'Machine'); $u = [Environment
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Write-Host 'Docker is not on the PATH.' -ForegroundColor Yellow; exit 1 }
 
 function Get-EnvValue([string]$file, [string]$key) {
-  foreach ($rel in @($file, 'deploy\all.env')) {        # the part's own file first; then the optional shared one
+  foreach ($rel in @($file, 'deploy\.env')) {        # the part's own file first; then the optional shared one
     $f = Join-Path $root $rel
     if (-not (Test-Path $f)) { continue }
-    foreach ($l in [System.IO.File]::ReadAllLines($f)) { if ($l -match "^$key=(.*)$") { $v = $Matches[1].Trim(); if ($v.StartsWith('#')) { $v = '' }; $v = ($v -replace '\s+#.*$', ''); if ($v) { return $v } } }
+    foreach ($l in [System.IO.File]::ReadAllLines($f)) { if ($l -match "^$key=(.*)$") { $v = $Matches[1].Trim(); if ($v.StartsWith('#')) { $v = '' }; $v = ($v -replace '\s+#.*$', '') -replace '^"(.*)"$', '$1'; if ($v) { return $v } } }
   }
   return ''
 }
@@ -30,7 +30,6 @@ foreach ($line in $raw) {
   $p = $line -split '\|', 3
   if ($p.Count -lt 3) { continue }
   $name = $p[0]
-  if ($name -match '^chatdeal-pg$') { $svc = 'database'; $comp = 'postgres' }
   elseif ($name -match '^meta-sim') { $svc = 'simulator'; $comp = 'phones' }
   elseif ($name -match '^chatdeal-([a-z]+)-([a-z]+)-\d+$') { $svc = $Matches[1]; $comp = $Matches[2] }
   else { continue }

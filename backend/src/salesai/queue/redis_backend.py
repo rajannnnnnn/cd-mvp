@@ -15,7 +15,7 @@ Every state transition is one Lua script, so each is atomic and workers on any n
   dd:{queue}:{key}         dedupe marker (TTL)
 
 All keys share the hash tag `{salesai:q}` so the scripts also work on a single-slot Redis Cluster. Durability comes
-from Redis persistence (AOF `appendonly yes`; see deploy/docker-compose.yml). Time is read inside the scripts from
+from Redis persistence (AOF `appendonly yes` on the Redis server). Time is read inside the scripts from
 the Redis server clock, so worker machines need no synchronized clocks.
 Redis is standalone or Sentinel in v1; shard by queue prefix if one instance is ever too small."""
 from __future__ import annotations

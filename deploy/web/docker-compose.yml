@@ -19,19 +19,19 @@ x-web: &web
     timeout: 5s
     retries: 4
     start_period: 20s
-  env_file: ../all.env               # ALL settings, from the one file: none can go missing
+  env_file: ${CHATDEAL_SETTINGS:-../.env}   # ALL settings, from the one file (the start scripts give a copy with the notes removed)
   environment: &web-env
     # every setting comes from the one file (env_file above, ADR 0071); these logins are kept out of a running part (tenant isolation, INV-5)
     MIGRATION_DATABASE_URL: ""
     SCHEMA_OWNER_DATABASE_URL: ""
     CONSOLE_DATABASE_URL: ""
     PRICING_DATABASE_URL: ""
-    ENV: ${APP_ENV:?set APP_ENV in deploy/web/.env}
+    ENV: ${APP_ENV:?set APP_ENV in deploy/.env}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     TRUST_PROXY: ${TRUST_PROXY:-true}
-    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/web/.env}
-    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/web/.env}
-    # pictures (ADR 0064): S3 for every deployment, from deploy/all.env (the region is optional: found from the bucket)
+    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/.env}
+    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/.env}
+    # pictures (ADR 0064): S3 for every deployment, from deploy/.env (the region is optional: found from the bucket)
     MEDIA_STORAGE: ${MEDIA_STORAGE:-s3}
     S3_BUCKET: ${S3_BUCKET:-}
     S3_REGION: ${S3_REGION:-}
@@ -55,9 +55,9 @@ services:
     command: ["api"]
     environment:
       <<: *web-env
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in deploy/web/.env}
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/web/.env}
-      OTP_SECRET: ${OTP_SECRET:?set OTP_SECRET in deploy/web/.env}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in deploy/.env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      OTP_SECRET: ${OTP_SECRET:?set OTP_SECRET in deploy/.env}
       OTP_ACCEPT_ANY: ${OTP_ACCEPT_ANY:-false}
       OTP_MIN_INTERVAL_S: ${OTP_MIN_INTERVAL_S:-20}
       OTP_PER_PHONE_PER_HOUR: ${OTP_PER_PHONE_PER_HOUR:-5}
@@ -69,7 +69,7 @@ services:
       META_CONFIG_ID: ${META_CONFIG_ID:-}
       META_SDK_URL: ${META_SDK_URL:-https://connect.facebook.net/en_US/sdk.js}
       META_SIGNUP_ORIGINS: ${META_SIGNUP_ORIGINS:-https://www.facebook.com,https://web.facebook.com}
-      META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/web/.env}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/.env}
     expose: ["8000"]
 
   scheduler:
@@ -108,7 +108,7 @@ services:
       # The WhatsApp copy of a Critical alert goes out from the platform's own sender
       PLATFORM_SENDER_PHONE_NUMBER_ID: ${PLATFORM_SENDER_PHONE_NUMBER_ID:-sim-platform}
       PLATFORM_WA_ACCESS_TOKEN: ${PLATFORM_WA_ACCESS_TOKEN:-}
-      META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/web/.env}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/.env}
       META_GRAPH_BASE: ${META_GRAPH_BASE:-https://graph.facebook.com}
 
   site:

@@ -1,6 +1,6 @@
 # THE ONE COMMAND behind chatdeal.ps1 (ADR 0071). Simple on purpose:
 #   1. on the chatdeal-mvp-launch-ready branch, pull
-#   2. ONE settings file, deploy\all.env (never an .env.example). The keys only a person has are asked for together, at the start:
+#   2. ONE settings file, deploy\.env (never an .env.example). The keys only a person has are asked for together, at the start:
 #      the LLM API key, the database URL, the S3 bucket name, the S3 access key, the S3 secret key. Everything else is made here.
 #   3. code changed since the last build (a pull brought something, or the first run): remove the containers and images and build once,
 #      properly. Nothing changed: recreate the containers from the images already here with the current settings (seconds, no build).
@@ -14,7 +14,9 @@ $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..')
 [Environment]::CurrentDirectory = (Get-Location).Path
 $Branch = 'chatdeal-mvp-launch-ready'
-$all = 'deploy\all.env'
+$all = 'deploy\.env'
+. (Join-Path $PSScriptRoot 'settings.ps1')
+if ((Test-Path 'deploy\all.env') -and -not (Test-Path $all)) { Move-Item 'deploy\all.env' $all; Write-Host 'Moved deploy\all.env to deploy\.env (its new name).' -ForegroundColor Yellow }
 $utf8 = New-Object System.Text.UTF8Encoding($false)          # no byte-order mark: docker compose would read it as part of the first key
 function Say($m, $c = 'Cyan') { Write-Host $m -ForegroundColor $c }
 
@@ -55,7 +57,7 @@ $head = (git rev-parse HEAD 2>$null | Out-String).Trim()
 function Read-All {
   $o = [ordered]@{}
   if (Test-Path $all) { foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path $all))) {
-    if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = $Matches[2].Trim(); if ($v.StartsWith('#')) { $v = '' }; $v = ($v -replace '\s+#.*$', ''); $o[$Matches[1]] = $v } } }
+    if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $k = $Matches[1]; $v = $Matches[2].Trim(); if ($v.StartsWith('#')) { $v = '' }; $v = ($v -replace '\s+#.*$', '') -replace '^"(.*)"$', '$1'; $o[$k] = $v } } }
   return $o
 }
 function Get-S([string]$k) { $v = $script:S[$k]; if ($v) { return [string]$v } else { return '' } }
@@ -68,13 +70,13 @@ function Save-All {
 }
 $S = Read-All; $dirty = $false
 
-# Older installations kept settings in deploy\<part>\.env, and those won over deploy\all.env, so a value put in the common file was
+# Older installations kept settings in deploy\<part>\.env, and those won over deploy\.env, so a value put in the common file was
 # silently ignored. Bring in once what the one file does not have yet (the one file always wins), then put the old files aside.
 $old = @('migrate', 'web', 'gateway', 'agent', 'admin') | Where-Object { Test-Path "deploy\$_\.env" }
 if ($old) {
   foreach ($p in $old) {
     foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path "deploy\$p\.env"))) {
-      if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = ($Matches[2].Trim() -replace '\s+#.*$', ''); if ($v -and -not $v.StartsWith('#') -and -not (Get-S $Matches[1]) -and -not ($Matches[1] -eq 'MIGRATION_DATABASE_URL' -and $v -match '://app_')) { Set-S $Matches[1] $v } }
+      if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $k = $Matches[1]; $v = ($Matches[2].Trim() -replace '\s+#.*$', '') -replace '^"(.*)"$', '$1'; if ($v -and -not $v.StartsWith('#') -and -not (Get-S $k) -and -not ($k -eq 'MIGRATION_DATABASE_URL' -and $v -match '://app_')) { Set-S $k $v } }
     }
   }
   Save-All
@@ -150,30 +152,12 @@ $sha = [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().Compute
 # Every run, in order: the database exists, the logins exist (passwords kept), everything in it belongs to the schema owner; then the
 # migration job brings the tables to the latest. Nothing is ever dropped: migrations only add and change, forward, checksummed.
 # (ADR 0072: the migration job itself now does this from MIGRATION_DATABASE_URL on every run, before the tables)
-if ($false) {
-  Say '== Database: making sure the database and its logins exist'
-  $u = [Uri]($dbUrl -replace '^postgres://', 'postgresql://')
-  $user, $pass = $u.UserInfo.Split(':', 2)
-  $q = @{}; foreach ($kv in $u.Query.TrimStart('?').Split('&')) { if ($kv -match '^([^=]+)=(.*)$') { $q[$Matches[1]] = [Uri]::UnescapeDataString($Matches[2]) } }
-  # An empty server is enough: the URL's database is where the main login connects first; ChatDeal's own database is made next to it
-  # (named in the URL, or "chatdeal" when the URL names none or only the server's default one).
-  $adminDb = $u.AbsolutePath.Trim('/'); if (-not $adminDb) { $adminDb = 'postgres' }
-  $db = if ($adminDb -in @('postgres', 'defaultdb', 'template1')) { 'chatdeal' } else { $adminDb }
-  $hostIn = if ($u.Host -in @('localhost', '127.0.0.1', '::1')) { 'host.docker.internal' } else { $u.Host }
-  $port = if ($u.Port -gt 0) { $u.Port } else { 5432 }
-  $a = @('-PgHost', $hostIn, '-PgPort', $port, '-SuperUser', [Uri]::UnescapeDataString($user), '-SuperPassword', [Uri]::UnescapeDataString($pass),
-         '-Database', $db, '-AdminDatabase', $adminDb, '-AppDbHost', $hostIn, '-AppDbPort', $port, '-ViaDocker', '-SkipMigrate')
-  if ($q['sslmode']) { $a += @('-SslMode', $q['sslmode']) }
-  & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\setup-db.ps1 @a
-  if ($LASTEXITCODE -ne 0) { Say "The database URL did not work (above). Check it in ${all} (DATABASE_ADMIN_URL): the login needs to create logins and a database." 'Red'; exit 1 }
-  $S = Read-All; Set-S 'DATABASE_LOGINS_FOR' $sha; Save-All
-}
 
 if ($MigrateOnly) {                         # only the database: the tables, with the image already here (built once if there is none)
   docker image inspect chatdeal-backend:local *> $null
   if ($LASTEXITCODE -ne 0) { Say '== Building the backend (there is no image yet)'; docker build -t chatdeal-backend:local backend; if ($LASTEXITCODE -ne 0) { Say 'The backend did not build (above).' 'Red'; exit 1 } }
   Say '== Migrations'
-  docker compose --env-file $all -f deploy\migrate\docker-compose.yml run --rm migrate
+  docker compose --env-file (Get-ComposeSettings $all) -f deploy\migrate\docker-compose.yml run --rm migrate
   if ($LASTEXITCODE -ne 0) { Say 'NOT DONE: the migrations or the database checks failed (above).' 'Red'; exit 1 }
   Say 'The database is ready: database, logins and tables.' 'Green'
   exit 0
@@ -212,7 +196,7 @@ if ($built -ne $head) {
   }
 }
 $rebuild = $codeChanged -or [bool]$imgMissing.Count
-function Compose([string]$part) { @('compose', '--env-file', $all, '-f', "deploy\$part\docker-compose.yml") }
+function Compose([string]$part) { @('compose', '--env-file', (Get-ComposeSettings $all), '-f', "deploy\$part\docker-compose.yml") }
 function Sim { @('compose', '--env-file', 'tools\meta-sim\.env', '-f', 'tools\meta-sim\docker-compose.yml') }
 function Build-Retry([string[]]$cmd, [string]$what) {
   for ($i = 1; $i -le 3; $i++) {

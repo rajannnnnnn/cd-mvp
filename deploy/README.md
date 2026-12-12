@@ -71,6 +71,3 @@ part with its own image, built from `frontend/`.
 under the application's production rules, holds exactly the secrets its part needs and no more, passes only settings the
 application knows, and has every variable it uses documented in its `.env.example`. Add a secret to a service and the test
 fails until the change is deliberate.
-
-The older all-in-one demo (`scripts/up.sh --demo`, `deploy/docker-compose.yml`) is separate and unchanged: one machine, a
-Postgres container, demo flags on. It is not for production.

@@ -5,7 +5,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -Errors      follow only warnings and errors
 #   powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1 -Build       rebuild the images first (after changing code)
 #
-# It starts Docker Desktop if it is not running, the database, the four parts (gateway, agent, web, admin) and the Meta simulator. Nothing is
+# It starts Docker Desktop if it is not running, the four parts (gateway, agent, web, admin) and the Meta simulator. Nothing is
 # rebuilt unless you ask (-Build). Stopping: scripts\stack.ps1 <part> -Action down, or Docker Desktop.
 param([switch]$NoLogs, [switch]$Errors, [switch]$Build)
 $ErrorActionPreference = 'Continue'
@@ -24,17 +24,15 @@ if (-not (Test-Engine)) {
 }
 Write-Host '     Docker is running.' -ForegroundColor Green
 
-Write-Host '2/4  The database ...'
-docker start chatdeal-pg 2>$null | Out-Null
-for ($i = 0; $i -lt 30; $i++) { docker exec chatdeal-pg pg_isready -U postgres 2>$null | Out-Null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep 2 }
-if ($LASTEXITCODE -ne 0) { Write-Host '     the database (chatdeal-pg) did not come up: docker logs chatdeal-pg' -ForegroundColor Red; exit 1 }
-Write-Host '     database ready.' -ForegroundColor Green
+Write-Host '2/4  The database: external (MIGRATION_DATABASE_URL in deploy\.env), nothing to start here.'
 
 Write-Host '3/4  The parts and the Meta simulator ...'
+$settings = Join-Path $root 'deploy\.env'     # the ONE settings file every part reads
+. (Join-Path $PSScriptRoot 'settings.ps1')
+if (-not (Test-Path $settings)) { Write-Host '     no deploy\.env: copy deploy\.env.example to deploy\.env and fill it in.' -ForegroundColor Red; exit 1 }
 foreach ($part in 'gateway', 'agent', 'web', 'admin') {
   $dir = Join-Path $root "deploy\$part"
-  if (-not (Test-Path (Join-Path $dir '.env'))) { Write-Host "     ${part}: no deploy\${part}\.env (run scripts\setup-db.ps1 first), skipped" -ForegroundColor Yellow; continue }
-  $a = @('compose', '--env-file', (Join-Path $dir '.env'), '-f', (Join-Path $dir 'docker-compose.yml'), 'up', '-d'); if ($Build) { $a += '--build' }
+  $a = @('compose', '--env-file', (Get-ComposeSettings $settings), '-f', (Join-Path $dir 'docker-compose.yml'), 'up', '-d'); if ($Build) { $a += '--build' }
   docker @a 2>&1 | Out-Null
   Write-Host ("     {0}: {1}" -f $part, $(if ($LASTEXITCODE -eq 0) { 'started' } else { 'FAILED (run scripts\stack.ps1 ' + $part + ' to see why)' }))
 }

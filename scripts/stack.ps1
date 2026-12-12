@@ -9,8 +9,8 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 all                       migrate, then web, admin, gateway and agent: everything on one machine
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 gateway -Only receive,inbound   start only some of a part's services (also with -Action logs | down)
 #   ... -Action logs | ps | down           -Build to rebuild the image first
-# Each part reads its own deploy\<part>\.env (copy .env.example) and, first, the optional shared deploy\all.env (copy all.env.example): one file for an easy deploy, the part's own
-# file wins. Either way a part is handed only the settings its own compose file names, so it gets only its own secrets.
+# Every part reads the ONE settings file deploy\.env (copy deploy\.env.example). deploy\<part>\.env.example lists the lines each part uses.
+# An older installation's deploy\all.env is moved to deploy\.env once, on its own.
 # The parts share the database and nothing else, so you can run any subset, on any machines.   Frontend alone: scripts\dev-frontend.ps1
 param(
   [Parameter(Mandatory)][ValidateSet('migrate', 'web', 'gateway', 'agent', 'admin', 'all')][string]$Stack,
@@ -23,12 +23,15 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $deploy = Join-Path $PSScriptRoot '..\deploy'
-$shared = Join-Path $deploy 'all.env'      # the one settings file every part reads (ADR 0071)
+$shared = Join-Path $deploy '.env'      # the one settings file every part reads (ADR 0071)
+. (Join-Path $PSScriptRoot 'settings.ps1')
+$oldShared = Join-Path $deploy 'all.env'  # its old name
+if ((Test-Path $oldShared) -and -not (Test-Path $shared)) { Move-Item $oldShared $shared; Write-Host 'Moved deploy\all.env to deploy\.env (its new name).' -ForegroundColor Yellow }
 
 # Before anything starts: which settings of this part are still empty. Mandatory ones are named so you know what to fill in; nothing is blocked here
 # (the part itself prints the exact report if it cannot start, and `python -m salesai doctor <role>` checks everything).
 # Layered settings: the shared file first, then the part's own; a later file wins, but an EMPTY value never blanks one set earlier (a part's .env copied from its
-# example is full of empty lines, and docker compose would otherwise treat each as "set to nothing" and wipe what you filled in once in deploy\all.env).
+# example is full of empty lines, and docker compose would otherwise treat each as "set to nothing" and wipe what you filled in once in deploy\.env).
 function Merge-Env([string[]]$files, [string]$part) {
   $o = [ordered]@{}
   foreach ($f in $files) { foreach ($l in [System.IO.File]::ReadAllLines($f)) {
@@ -55,7 +58,7 @@ function Show-EnvReport([string]$part, [string[]]$envFiles) {
       admin = @(); migrate = @()
     }
     $values = @{}
-    foreach ($line in ($envFiles | ForEach-Object { Get-Content $_ })) { if ($line -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = $Matches[2].Trim(); if ($v.StartsWith('#')) { $v = '' }; if ($v -or -not $values.ContainsKey($Matches[1])) { $values[$Matches[1]] = $v } } }
+    foreach ($line in ($envFiles | ForEach-Object { Get-Content $_ })) { if ($line -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $k = $Matches[1]; $v = ($Matches[2].Trim() -replace '\s+#.*$', '') -replace '^"(.*)"$', '$1'; if ($v.StartsWith('#')) { $v = '' }; if ($v -or -not $values.ContainsKey($k)) { $values[$k] = $v } } }
     $missing = @($need[$part] | Where-Object { -not $values[$_] })
     $optional = @($nice[$part] | Where-Object { -not $values[$_] })
     if ($part -eq 'agent' -and $values['LLM_PROVIDER'] -eq 'openai_compat' -and -not $values['OPENAI_COMPAT_API_KEY']) { $missing += 'OPENAI_COMPAT_API_KEY (the model key)' }
@@ -118,11 +121,11 @@ function Invoke-Part([string]$part) {
   $dir = Join-Path $deploy $part
   $envFile = Join-Path $dir '.env'
   $files = @(); if (Test-Path $shared) { $files += $shared }      # the ONE settings file (ADR 0071); an .env.example is never read
-  if ($files.Count -eq 0) { throw "Missing deploy\all.env. Run the one command (scripts\update.ps1): it asks for the keys and writes it." }
+  if ($files.Count -eq 0) { throw "Missing deploy\.env. Run the one command (scripts\update.ps1): it asks for the keys and writes it." }
   Show-EnvReport $part $files
   $merged = $null
   $envArg = if ($files.Count -gt 1) { $merged = Merge-Env $files $part; $merged } else { $files[0] }
-  $base = @('compose', '--env-file', $envArg, '-f', (Join-Path $dir 'docker-compose.yml'))
+  $base = @('compose', '--env-file', (Get-ComposeSettings $envArg), '-f', (Join-Path $dir 'docker-compose.yml'))
   try {
   switch ($Action) {
     'up' {
