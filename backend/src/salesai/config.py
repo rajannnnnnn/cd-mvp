@@ -74,7 +74,11 @@ class Settings(BaseSettings):
     recovery_max_attempts: int = Field(3, ge=1)               # after this many tries the owner is handed the chat and the founder is alerted
     recovery_queued_reply_s: float = Field(120.0, ge=0)       # a reply planned this long ago and still not sent is requested again
     recovery_mailbox_s: float = Field(60.0, ge=0)             # a hand-off row between components nobody picked up for this long is requested again
-    relay_poll_ms: int = 100
+    relay_poll_ms: int = 100                 # the relay's own poll, used only while database notifications are not flowing
+    # event-driven hand-offs (ADR 0074): the database notifies the waiting part the moment there is work. The backup poll catches a
+    # notification that was ever missed; while the notification connection is down, every part falls back to its own fast poll.
+    wake_enabled: bool = True
+    wake_backup_poll_ms: int = Field(500, ge=50, le=10_000)
     blob_backend: Literal["fs"] = "fs"
     blob_path: str = "./.data/blobs"
 

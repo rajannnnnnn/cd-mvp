@@ -67,7 +67,7 @@ class WorkerRunner:
                  staleness: StalenessResolver | None = None, worker_id: str = "w-0",
                  concurrency: int = 8, tenant_cap: int | None = 2, poll_s: float = 0.05,
                  handler_timeout_s: float = 90.0, lease_s: int = 30, heartbeat_s: float | None = None,
-                 shutdown_grace_s: float = 20.0):
+                 shutdown_grace_s: float = 20.0, waker: Any = None):
         self.queue, self.registry, self.queues = queue, registry, queues
         self.staleness = staleness or StalenessResolver()
         self.worker_id, self.concurrency, self.tenant_cap = worker_id, concurrency, tenant_cap
@@ -76,6 +76,9 @@ class WorkerRunner:
         self.shutdown_grace_s = shutdown_grace_s
         self._inflight: set[asyncio.Task[Any]] = set()
         self._releasing = False
+        # ADR 0074: woken by the database the moment a job of these queues is ready, or one finishes (which frees its chat's place in line)
+        self.waker = waker
+        self._wake = waker.jobs(queues) if waker is not None else None
 
     async def _heartbeat(self, job: Job, work: asyncio.Future[Any], lost: asyncio.Event) -> None:
         """Renew the lease while the handler runs. If the job is no longer ours, stop the handler: its result must not be applied."""
@@ -146,8 +149,15 @@ class WorkerRunner:
         await asyncio.gather(*(self.handle(j) for j in jobs))
         return len(jobs)
 
+    def _finished(self, t: asyncio.Task[Any]) -> None:
+        self._inflight.discard(t)
+        if self._wake is not None:
+            self._wake.set()                           # a free slot: look again at once
+
     async def run(self, stop: asyncio.Event) -> None:
         while not stop.is_set():
+            if self._wake is not None:
+                self._wake.clear()                     # before looking, so a notification that arrives while claiming is not lost
             free = self.concurrency - len(self._inflight)
             claimed: list[Job] = []
             if free > 0:
@@ -159,10 +169,13 @@ class WorkerRunner:
             for j in claimed:
                 t = asyncio.create_task(self.handle(j))
                 self._inflight.add(t)
-                t.add_done_callback(self._inflight.discard)
+                t.add_done_callback(self._finished)
             if not claimed:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), self.poll_s * random.uniform(1, 2))  # noqa: S311
+                if self._wake is not None:
+                    await self._wake.wait(self.waker.poll_s(self.poll_s * random.uniform(1, 2)), stop)  # noqa: S311
+                else:
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(stop.wait(), self.poll_s * random.uniform(1, 2))  # noqa: S311
         if self._inflight:
             _, pending = await asyncio.wait(self._inflight, timeout=self.shutdown_grace_s)
             if pending:                                # not finished inside the grace: release them rather than wait for a lease

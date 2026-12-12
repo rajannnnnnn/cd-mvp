@@ -160,7 +160,7 @@ def route_of(plan: pol.Plan, usage: Usage, *, checks: dict[str, Any] | None = No
 
 
 T = TypeVar("T")
-WATCH_S = 0.25            # how often a running model call looks for a newer customer message
+WATCH_S = 0.25            # how often a running model call looks for a newer customer message, while database notifications are not flowing
 
 
 class _Moved(Exception):  # noqa: N818  the customer wrote again: this turn is stale, so the call in flight is dropped (INV-7)
@@ -169,12 +169,14 @@ class _Moved(Exception):  # noqa: N818  the customer wrote again: this turn is s
 
 class AgentService:
     def __init__(self, db: Database, llm: LLMProvider, pricing: PricingService, models: Models, *,
-                 llm_checks: bool = True, skip_check_when_low_risk: bool = True, rng: random.Random | None = None, watch_s: float = WATCH_S):
+                 llm_checks: bool = True, skip_check_when_low_risk: bool = True, rng: random.Random | None = None, watch_s: float = WATCH_S,
+                 waker: Any = None):
         self.db, self.llm, self.pricing, self.models = db, llm, pricing, models
         self.llm_checks = llm_checks
         self.skip_check_when_low_risk = skip_check_when_low_risk
         self.rng = rng
         self.watch_s = watch_s
+        self.waker = waker              # ADR 0074: told the moment this chat's version moves, so a stale call is dropped at once
         self._recovery_checked: dict[str, float] = {}      # step -> when its failure alerts were last checked for closing
 
     # ------------------------------------------------------------------ public
@@ -355,12 +357,23 @@ class AgentService:
         would waste its time and its tokens, and, because the turns of one conversation run one after another, would hold the NEXT turn (the one that answers the
         new message) behind it. The call is cancelled instead and the turn ends as superseded; the next turn takes both messages together."""
         task = asyncio.ensure_future(call)
+        watch = self.waker.conversation(ctx.conv["id"]) if self.waker is not None else contextlib.nullcontext()
         try:
-            while True:
-                done, _ = await asyncio.wait({task}, timeout=self.watch_s)
-                if done:
-                    return task.result()
-                if await self._conversation_moved(ctx.business["id"], ctx.conv["id"], version):
+            with watch as moved:
+                while True:
+                    if moved is None:
+                        done, _ = await asyncio.wait({task}, timeout=self.watch_s)
+                    else:           # wake on the call finishing OR the database saying the customer wrote again; the backup poll still looks
+                        bell = asyncio.ensure_future(moved.wait(self.waker.poll_s(self.watch_s)))
+                        done, _ = await asyncio.wait({task, bell}, return_when=asyncio.FIRST_COMPLETED)
+                        bell.cancel()
+                        done &= {task}
+                    if done:
+                        return task.result()
+                    if moved is not None:
+                        moved.clear()       # before reading, so a notification that lands while reading wakes the next look at once
+                    if not await self._conversation_moved(ctx.business["id"], ctx.conv["id"], version):
+                        continue
                     task.cancel()
                     with contextlib.suppress(asyncio.CancelledError, Exception):
                         await task

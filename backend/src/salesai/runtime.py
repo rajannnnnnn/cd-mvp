@@ -10,6 +10,7 @@ from typing import Any
 from salesai.config import Settings, get_settings
 from salesai.db import Database
 from salesai.events.relay import OutboxRelay
+from salesai.wake import Waker
 from salesai.media import MediaStore
 from salesai.modules.agent import AgentService, Models
 from salesai.modules.agent.llm.factory import make_llm
@@ -82,6 +83,9 @@ class Runtime:
                                         platform_phone_number_id=settings.platform_sender_phone_number_id,
                                         platform_token=settings.platform_wa_access_token)
         self.relay = OutboxRelay(db, queue)
+        # one LISTEN connection per process (ADR 0074); started by the long-running roles only, so tests and one-shot tools never open it
+        self.waker: Waker | None = (Waker(settings.system_database_url, settings.wake_backup_poll_ms / 1000)
+                                    if settings.wake_enabled and settings.queue_backend == "postgres" and settings.system_database_url else None)
         self.router = WebhookRouter(db)                         # the gateway reads Meta's webhook
         self.intake = ConversationIntake(db, queue)             # the agent acts on what the gateway handed over
         self.registry = HandlerRegistry()
@@ -92,7 +96,7 @@ class Runtime:
                                   Models(settings.llm_model_planner, settings.llm_model_writer, settings.llm_model_check,
                                          settings.llm_effort_planner, settings.llm_effort_writer, settings.llm_effort_check),
                                   llm_checks=settings.llm_stage_provider("check") != "local",
-                                  skip_check_when_low_risk=settings.tiering_skip_check_when_low_risk)
+                                  skip_check_when_low_risk=settings.tiering_skip_check_when_low_risk, waker=self.waker)
         self.turns = TurnWorker(db, self.agent, max_turns_per_10min=settings.max_ai_turns_per_conversation_10min,
                                alert_turns_per_10min=settings.alert_ai_turns_per_conversation_10min)
         self.media = MediaStore(settings)                       # pictures (ADR 0064): S3 in real use, the database locally
@@ -130,6 +134,8 @@ class Runtime:
         return cls(s, db, queue)
 
     async def close(self) -> None:
+        if self.waker is not None:
+            await self.waker.stop()
         await self.channels.cloud.aclose()
         await self.db.close()
 
@@ -169,7 +175,8 @@ class Runtime:
                             concurrency=kw.pop("concurrency", self.settings.worker_concurrency),
                             tenant_cap=kw.pop("tenant_cap", self.settings.worker_tenant_cap),
                             lease_s=kw.pop("lease_s", self.settings.worker_lease_s),
-                            shutdown_grace_s=kw.pop("shutdown_grace_s", self.settings.worker_shutdown_grace_s), **kw)
+                            shutdown_grace_s=kw.pop("shutdown_grace_s", self.settings.worker_shutdown_grace_s),
+                            waker=kw.pop("waker", self.waker), **kw)
 
 
 def make_queue(db: Database, s: Settings) -> Queue:

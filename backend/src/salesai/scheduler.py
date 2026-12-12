@@ -227,7 +227,7 @@ class Scheduler:
                     await self._sleep(stop, 5)
                     continue
                 if relay_task is None or relay_task.done():
-                    relay_task = asyncio.create_task(self.rt.relay.run(stop, self.rt.settings.relay_poll_ms))
+                    relay_task = asyncio.create_task(self.rt.relay.run(stop, self.rt.settings.relay_poll_ms, self.rt.waker))
                 try:
                     await self.rt.queue.reap_expired()
                     if "timers" in self.duties:

@@ -125,6 +125,8 @@ async def run(role: str) -> None:
         serve(create_app(rt, role))
     elif role in ("worker", "scheduler"):
         serve(health_app(rt, role))
+    if rt.waker is not None and role in ("worker", "scheduler", "all"):
+        await rt.waker.start()                  # ADR 0074: hand-offs are event-driven from here on
     if role in ("worker", "all"):
         runner = rt.worker()
         tasks.append(asyncio.create_task(runner.run(stop)))
