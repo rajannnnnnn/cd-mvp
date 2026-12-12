@@ -30,3 +30,5 @@ DockerInstaller.exe
 
 .chatdeal-built
 deploy/.old-settings/
+tools/meta-playground/*.jsonl
+tools/meta-playground/.env
