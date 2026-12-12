@@ -74,7 +74,7 @@ $old = @('db', 'web', 'gateway', 'agent', 'admin') | Where-Object { Test-Path "d
 if ($old) {
   foreach ($p in $old) {
     foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path "deploy\$p\.env"))) {
-      if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = ($Matches[2].Trim() -replace '\s+#.*$', ''); if ($v -and -not $v.StartsWith('#') -and -not (Get-S $Matches[1])) { Set-S $Matches[1] $v } }
+      if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = ($Matches[2].Trim() -replace '\s+#.*$', ''); if ($v -and -not $v.StartsWith('#') -and -not (Get-S $Matches[1]) -and -not ($Matches[1] -eq 'MIGRATION_DATABASE_URL' -and $v -match '://app_')) { Set-S $Matches[1] $v } }
     }
   }
   Save-All
@@ -107,6 +107,7 @@ if ($missing.Count) {
   }
   Save-All
 }
+if ((Get-S 'MIGRATION_DATABASE_URL') -match '://app_') { Say 'MIGRATION_DATABASE_URL holds an old app_owner login: give the database server''s main URL instead.' 'Yellow'; $sec = Read-Host 'Database server URL (hidden)' -AsSecureString; Set-S 'MIGRATION_DATABASE_URL' ([Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)).Trim()); Save-All }
 $dbUrl = Get-S 'MIGRATION_DATABASE_URL'
 if ($dbUrl -notmatch '^postgres(ql)?://') { Say "The database URL must start with postgresql:// (it is saved as MIGRATION_DATABASE_URL in ${all}: fix it there or delete the line to be asked again)." 'Red'; exit 1 }
 
