@@ -104,7 +104,7 @@ async def check_logins(s: Any) -> tuple[bool, str, str]:
         if not url:
             continue
         try:
-            async with await psycopg.AsyncConnection.connect(url, connect_timeout=5, autocommit=True) as c:
+            async with await psycopg.AsyncConnection.connect(url, connect_timeout=20, autocommit=True) as c:
                 await c.execute("SELECT 1")
         except Exception as e:  # noqa: BLE001
             return False, f"{var} did not connect: {type(e).__name__}", f"Check {var}: host, port, database name, and the login's password."
@@ -114,7 +114,7 @@ async def check_logins(s: Any) -> tuple[bool, str, str]:
 
 async def _refused(url: str, sql: str) -> bool:
     try:
-        async with await psycopg.AsyncConnection.connect(url, connect_timeout=5, autocommit=True) as c:
+        async with await psycopg.AsyncConnection.connect(url, connect_timeout=20, autocommit=True) as c:
             await c.execute(sql)
     except psycopg.errors.InsufficientPrivilege:
         return True

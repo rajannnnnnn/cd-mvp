@@ -40,7 +40,7 @@ class _Ping(BaseModel):
 
 
 async def _connect(url: str) -> psycopg.AsyncConnection[Any]:
-    return await psycopg.AsyncConnection.connect(url, connect_timeout=5, autocommit=True)
+    return await psycopg.AsyncConnection.connect(url, connect_timeout=20, autocommit=True)
 
 
 async def _database(s: Settings) -> Check:
@@ -347,7 +347,11 @@ async def verify(s: Settings) -> list[Check]:
     role, queues = s.role, s.queues
     agent = role == "all" or (role == "worker" and "conversation.turns" in queues)
     gateway = role in ("ingress", "all") or (role == "worker" and "outbound.actions" in queues)
-    out = [await _database(s), await _migrations(s), await _tables(s)]
+    out = [await _database(s), await _migrations(s)]
+    if role in ("migrate", "all"):
+        # The table reads (every table, each login, inside a shop's scope) run once, in the migration job, which holds every login:
+        # repeated in every container they made each start take minutes against a database far away.
+        out.append(await _tables(s))
     if role in ("api", "admin", "all"):
         out.append(await _separation(s))
     if role in ("api", "all") or gateway or agent:      # the API stores pictures, the gateway and the agent send and read them

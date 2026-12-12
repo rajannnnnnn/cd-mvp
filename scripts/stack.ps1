@@ -69,7 +69,7 @@ function Show-EnvReport([string]$part, [string[]]$envFiles) {
 # A deployment is not done when the containers start: it is done when the part has really talked to what it depends on. After every `up`, each part runs the product's own
 # check (`python -m salesai doctor <role> --deploy`): a login to the database with each of its logins, every migration applied, and, for the agent, a REAL call to the model with the
 # configured key (the stand-in model fails it), for the gateway Meta reachable and the platform token accepted. Any failure stops here with a non-zero exit. There is no way to skip it.
-function Wait-Part($base, [int]$seconds = 180) {
+function Wait-Part($base, [int]$seconds = 600) {      # a database far away (another region) makes the start-up checks slower
   $end = (Get-Date).AddSeconds($seconds)
   while ($true) {
     $ids = @(docker @base ps -q --all | Where-Object { $_ })

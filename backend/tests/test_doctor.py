@@ -66,12 +66,12 @@ async def test_the_agents_deployment_check_fails_without_a_real_model_call(rt):
     agent = rt.settings.model_copy(update={"role": "worker", "worker_queues": "conversation.turns"})
     c = by_name(await run_checks(agent, deploy=True))
     assert c["model"].status == "fail" and "stand-in" in c["model"].detail            # the stand-in model is a skip in the plain doctor and a failure here
-    assert set(c) == {"database", "migrations", "tables", "model", "picture reading", "pictures"}
+    assert set(c) == {"database", "migrations", "model", "picture reading", "pictures"}
 
 
 async def test_each_part_is_checked_for_what_it_needs_and_nothing_can_be_skipped(rt):
     api = by_name(await run_checks(rt.settings.model_copy(update={"role": "api"}), deploy=True))
-    assert set(api) == {"database", "migrations", "tables", "separation", "pictures"}, api
+    assert set(api) == {"database", "migrations", "separation", "pictures"}, api
     assert all(c.status == "ok" for n, c in api.items() if n != "pictures"), api
     mig = by_name(await run_checks(rt.settings.model_copy(update={"role": "migrate"}), deploy=True))
     assert set(mig) == {"database", "migrations", "tables"} and all(c.status == "ok" for c in mig.values())
