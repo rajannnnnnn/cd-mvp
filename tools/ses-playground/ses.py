@@ -212,7 +212,10 @@ def check(keys: Keys) -> int:
 
     head("3. The sender and the recipient (SES_FROM, SES_TO)")
     if not keys.sender:
-        warn("SES_FROM is empty: set the address mail comes from (it must be verified in SES, or its domain)")
+        bad("SES_FROM is empty", "set the address mail comes from: it must be verified in SES (the address, or its domain)")
+        failed = True
+    if not keys.to:
+        warn("SES_TO is empty: set where the test mail goes (in the sandbox it must be verified too)")
     for label, raw in (("SES_FROM", keys.sender), ("SES_TO", keys.to)):
         if not raw:
             continue
