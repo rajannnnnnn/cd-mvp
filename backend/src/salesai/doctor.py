@@ -307,23 +307,29 @@ async def _meta(s: Settings) -> Check:
     return Check("meta", "ok", f"token accepted (id {who})")
 
 
-SES_NEEDS = ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO")
+SES_NEEDS = ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO")          # the timers: alerts and shop mail
+SES_NEEDS_CONSOLE = ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ADMIN_EMAIL_FROM", "FOUNDER_EMAIL")    # the console: its sign-in codes
 
 
 async def _ses(s: Settings) -> Check:
-    """Mail (founder, 12 Dec 2026: Amazon SES is mandatory for every deployment, like S3). The parts that send mail: the shop API
-    (receipts, support), the console (its sign-in codes) and the timers (alerts to the founder). A real call that proves the keys
-    and the region (SES's send limit); nothing is sent. Not skippable, not even in development."""
+    """Mail (founder, 12 Dec 2026: Amazon SES is mandatory for every deployment, like S3). The parts that send mail: the web part's
+    timers (receipts and support mail to shops, alerts to the founder) and the console (its sign-in codes, from ADMIN_EMAIL_FROM to
+    FOUNDER_EMAIL). The shop API only queues mail, so it holds no SES key (INV-11, ADR 0082). Each is asked for what it sends with.
+    A real call that proves the keys and the region (SES's send limit); nothing is sent. Not skippable, not even in development."""
+    console = s.role == "admin"
+    needs = SES_NEEDS_CONSOLE if console else SES_NEEDS
     have = {"SES_REGION": s.ses_region, "SES_ACCESS_KEY_ID": s.ses_access_key_id, "SES_SECRET_ACCESS_KEY": s.ses_secret_access_key,
-            "ALERT_EMAIL_FROM": s.alert_email_from, "ALERT_EMAIL_TO": ",".join(s.alert_emails)}
-    missing = [k for k in SES_NEEDS if not have[k]]
+            "ALERT_EMAIL_FROM": s.alert_email_from, "ALERT_EMAIL_TO": ",".join(s.alert_emails),
+            "ADMIN_EMAIL_FROM": s.admin_email_from, "FOUNDER_EMAIL": s.founder_email}
+    missing = [k for k in needs if not have[k]]
     if s.email_transport != "ses":
         missing.insert(0, "EMAIL_TRANSPORT=ses")
     if missing:
         return Check("email", "fail", "Amazon SES is not set up: " + ", ".join(missing) + (" is" if len(missing) == 1 else " are") + " missing",
-                     "Fill in " + ", ".join(SES_NEEDS) + " in deploy/.env (EMAIL_TRANSPORT=ses); ALERT_EMAIL_FROM must be verified in SES.")
+                     "Fill in " + ", ".join(needs) + " in deploy/.env (EMAIL_TRANSPORT=ses); " + needs[3] + " must be verified in SES.")
     try:
-        note = await asyncio.to_thread(ses_check, s.ses_region, s.ses_access_key_id, s.ses_secret_access_key, s.alert_email_from, s.alert_emails, send=False)
+        sender, to = (s.admin_email_from, [s.founder_email]) if console else (s.alert_email_from, s.alert_emails)
+        note = await asyncio.to_thread(ses_check, s.ses_region, s.ses_access_key_id, s.ses_secret_access_key, sender, to, send=False)
     except Exception as e:  # noqa: BLE001
         return Check("email", "fail", f"SES did not answer: {type(e).__name__}: {str(e)[:120]}",
                      "Check SES_REGION (where the sender is verified) and the access key and secret (they need ses:GetSendQuota and ses:SendEmail).")
@@ -379,7 +385,7 @@ async def verify(s: Settings) -> list[Check]:
         out.append(await _separation(s))
     if role in ("api", "all") or gateway or agent:      # the API stores pictures, the gateway and the agent send and read them
         out.append(await _media(s))
-    if role in ("api", "admin", "scheduler", "all"):        # the parts that send mail
+    if role in ("admin", "scheduler", "all"):        # the parts that send mail. The shop API only queues it; its scheduler sends (ADR 0082)
         out.append(await _ses(s))
     if role in ("scheduler", "all"):
         out.append(await _alerts(s))

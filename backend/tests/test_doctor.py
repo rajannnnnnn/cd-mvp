@@ -71,8 +71,8 @@ async def test_the_agents_deployment_check_fails_without_a_real_model_call(rt):
 
 async def test_each_part_is_checked_for_what_it_needs_and_nothing_can_be_skipped(rt):
     api = by_name(await run_checks(rt.settings.model_copy(update={"role": "api"}), deploy=True))
-    assert set(api) == {"database", "migrations", "separation", "pictures", "email"}, api
-    assert all(c.status == "ok" for n, c in api.items() if n not in ("pictures", "email")), api
+    assert set(api) == {"database", "migrations", "separation", "pictures"}, api          # the shop API only queues mail: no SES check, no SES key
+    assert all(c.status == "ok" for n, c in api.items() if n != "pictures"), api
     mig = by_name(await run_checks(rt.settings.model_copy(update={"role": "migrate"}), deploy=True))
     assert set(mig) == {"database", "migrations", "tables"} and all(c.status == "ok" for c in mig.values())
     assert not any(c.status == "skip" for c in api.values())
@@ -89,11 +89,16 @@ async def test_mail_not_in_ses_fails_every_mail_sending_part_even_in_dev(rt):
     # founder, 12 Dec 2026: SES is mandatory; the parts that send mail cannot deploy without it, and every missing value is named
     bare = {"env": "dev", "email_transport": "smtp", "ses_region": "", "ses_access_key_id": "", "ses_secret_access_key": "",
             "alert_email_from": "", "alert_email_to": ""}
-    for role in ("api", "admin", "scheduler"):
-        c = by_name(await run_checks(rt.settings.model_copy(update={"role": role, **bare}), deploy=True))
-        assert c["email"].status == "fail", role
-        for name in ("EMAIL_TRANSPORT=ses", "SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO"):
-            assert name in c["email"].detail, (role, name)
+    c = by_name(await run_checks(rt.settings.model_copy(update={"role": "scheduler", **bare}), deploy=True))      # the web part's timers send it
+    assert c["email"].status == "fail"
+    for name in ("EMAIL_TRANSPORT=ses", "SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO"):
+        assert name in c["email"].detail, name
+    c = by_name(await run_checks(rt.settings.model_copy(update={"role": "admin", **bare, "admin_email_from": "", "founder_email": ""}), deploy=True))
+    assert c["email"].status == "fail"                                    # the console sends its sign-in codes: asked for ITS sender and recipient
+    for name in ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ADMIN_EMAIL_FROM", "FOUNDER_EMAIL"):
+        assert name in c["email"].detail, name
+    assert "ALERT_EMAIL" not in c["email"].detail
+    assert "email" not in by_name(await run_checks(rt.settings.model_copy(update={"role": "api", **bare}), deploy=True))   # queues mail only
     for queues in ("conversation.turns", "outbound.actions"):          # the agent and the gateway send no mail: not asked for it
         c = by_name(await run_checks(rt.settings.model_copy(update={"role": "worker", "worker_queues": queues, **bare}), deploy=True))
         assert "email" not in c, queues
@@ -104,7 +109,7 @@ async def test_ses_that_does_not_answer_fails_with_the_reason(rt, monkeypatch):
     def boom(*a, **k):
         raise RuntimeError("InvalidClientTokenId: The security token included in the request is invalid")
     monkeypatch.setattr(doctor, "ses_check", boom)
-    s = rt.settings.model_copy(update={"role": "api", "email_transport": "ses", "ses_region": "ap-south-1", "ses_access_key_id": "AKIAEXAMPLE",
+    s = rt.settings.model_copy(update={"role": "scheduler", "email_transport": "ses", "ses_region": "ap-south-1", "ses_access_key_id": "AKIAEXAMPLE",
                                        "ses_secret_access_key": "x" * 20, "alert_email_from": "a@b.co", "alert_email_to": "c@d.co"})
     c = by_name(await run_checks(s, deploy=True))["email"]
     assert c.status == "fail" and "InvalidClientTokenId" in c.detail and "SES_REGION" in c.hint
