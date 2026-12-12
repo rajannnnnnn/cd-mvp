@@ -19,12 +19,26 @@ x-web: &web
     timeout: 5s
     retries: 4
     start_period: 20s
+  env_file: ../all.env               # ALL settings, from the one file: none can go missing
   environment: &web-env
+    # every setting comes from the one file (env_file above, ADR 0071); these logins are kept out of a running part (tenant isolation, INV-5)
+    MIGRATION_DATABASE_URL: ""
+    SCHEMA_OWNER_DATABASE_URL: ""
+    CONSOLE_DATABASE_URL: ""
+    PRICING_DATABASE_URL: ""
     ENV: ${APP_ENV:?set APP_ENV in deploy/web/.env}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
     TRUST_PROXY: ${TRUST_PROXY:-true}
     DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/web/.env}
     SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/web/.env}
+    # pictures (ADR 0064): S3 for every deployment, from deploy/all.env (the region is optional: found from the bucket)
+    MEDIA_STORAGE: ${MEDIA_STORAGE:-s3}
+    S3_BUCKET: ${S3_BUCKET:-}
+    S3_REGION: ${S3_REGION:-}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+    S3_PREFIX: ${S3_PREFIX:-pictures}
     QUEUE_BACKEND: ${QUEUE_BACKEND:-postgres}
     REDIS_URL: ${REDIS_URL:-}
     OTP_CHANNEL: ${OTP_CHANNEL:-whatsapp_cloud}

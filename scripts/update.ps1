@@ -69,12 +69,12 @@ function Save-All {
 $S = Read-All; $dirty = $false
 
 # Older installations kept settings in deploy\<part>\.env, and those won over deploy\all.env, so a value put in the common file was
-# silently ignored. Bring them in once (the part's value is the one that was running), then put the old files aside.
+# silently ignored. Bring in once what the one file does not have yet (the one file always wins), then put the old files aside.
 $old = @('db', 'web', 'gateway', 'agent', 'admin') | Where-Object { Test-Path "deploy\$_\.env" }
 if ($old) {
   foreach ($p in $old) {
     foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path "deploy\$p\.env"))) {
-      if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = ($Matches[2].Trim() -replace '\s+#.*$', ''); if ($v -and -not $v.StartsWith('#')) { Set-S $Matches[1] $v } }
+      if ($l -match '^\s*([A-Z][A-Z0-9_]*)=(.*)$') { $v = ($Matches[2].Trim() -replace '\s+#.*$', ''); if ($v -and -not $v.StartsWith('#') -and -not (Get-S $Matches[1])) { Set-S $Matches[1] $v } }
     }
   }
   Save-All
@@ -110,21 +110,31 @@ if ($missing.Count) {
 $dbUrl = Get-S 'MIGRATION_DATABASE_URL'
 if ($dbUrl -notmatch '^postgres(ql)?://') { Say "The database URL must start with postgresql:// (it is saved as MIGRATION_DATABASE_URL in ${all}: fix it there or delete the line to be asked again)." 'Red'; exit 1 }
 
-# Everything else is made here, never copied from an example. A value that is already set is kept.
+# NEVER TRUST WHAT IS THERE (founder, 12 Dec 2026): the file is rebuilt from scratch on every run. Kept: only what a person gave (the
+# asked keys and the optional person settings below) and the secrets that must survive a restart (MASTER_KEY encrypts the shops'
+# WhatsApp tokens: a new one would disconnect every shop). The database logins are re-applied on the server by the migration every run.
+# Everything else is computed fresh below. Nothing is ever copied from an example.
+$person = @($ask.Keys) + @('FOUNDER_PHONE', 'FOUNDER_EMAIL', 'FOUNDER_TOTP_SECRET', 'ADMIN_EMAIL_FROM', 'ADMIN_ALLOWED_ORIGINS', 'ALERT_EMAIL_TO', 'ALERT_EMAIL_FROM',
+  'CLIENT_EMAIL_FROM', 'EMAIL_TRANSPORT', 'SES_REGION', 'SES_ACCESS_KEY_ID', 'SES_SECRET_ACCESS_KEY', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURITY', 'SMTP_USERNAME',
+  'SMTP_PASSWORD', 'VISION_API_KEY', 'BRAND', 'CONTACT_EMAIL', 'INVOICE_SELLER_NAME', 'INVOICE_SELLER_ADDRESS', 'INVOICE_SELLER_GSTIN', 'PAYMENT_PROVIDER')
+$secrets = @('JWT_SECRET', 'OTP_SECRET', 'ADMIN_JWT_SECRET', 'MASTER_KEY', 'META_APP_SECRET', 'META_VERIFY_TOKEN',
+  'DATABASE_URL', 'SYSTEM_DATABASE_URL', 'PRICING_DATABASE_URL', 'CONSOLE_DATABASE_URL', 'SCHEMA_OWNER_DATABASE_URL')      # the logins are re-applied on the server every run
+$fresh = [ordered]@{}; foreach ($k in $person + $secrets) { if (Get-S $k) { $fresh[$k] = Get-S $k } }
+$S = $fresh; $dirty = $true
 function New-Hex([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join '' }
 function New-B64([int]$bytes) { $b = New-Object byte[] $bytes; [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b) }
 function Default([string]$k, $v) { if (-not (Get-S $k)) { Set-S $k ([string]$v) } }
 Default 'JWT_SECRET' (New-Hex 32); Default 'OTP_SECRET' (New-Hex 32); Default 'ADMIN_JWT_SECRET' (New-Hex 32); Default 'MASTER_KEY' (New-B64 32)
 Set-S 'APP_ENV' 'dev'                                        # Meta keys are not in yet: the simulator stands in for Meta, which needs dev mode
 Set-S 'MEDIA_STORAGE' 's3'                                   # pictures always in S3 (WhatsApp fetches each from a link); the region is found from the bucket
-Default 'META_GRAPH_VERSION' 'v21.0'
-Default 'LLM_PROVIDER' 'openai_compat'; Default 'OPENAI_COMPAT_BASE_URL' 'https://openrouter.ai/api/v1'; Default 'OPENAI_COMPAT_THINKING_TOKENS' '800'
-foreach ($k in 'LLM_MODEL_PLANNER', 'LLM_MODEL_WRITER', 'LLM_MODEL_CHECK') { Default $k 'openai/gpt-oss-20b' }
-Default 'LLM_EFFORT_PLANNER' 'low'; Default 'LLM_EFFORT_WRITER' 'low'
+Set-S 'META_GRAPH_VERSION' 'v21.0'
+Set-S 'LLM_PROVIDER' 'openai_compat'; Set-S 'OPENAI_COMPAT_BASE_URL' 'https://openrouter.ai/api/v1'; Set-S 'OPENAI_COMPAT_THINKING_TOKENS' '800'
+foreach ($k in 'LLM_MODEL_PLANNER', 'LLM_MODEL_WRITER', 'LLM_MODEL_CHECK') { Set-S $k 'openai/gpt-oss-20b' }
+Set-S 'LLM_EFFORT_PLANNER' 'low'; Set-S 'LLM_EFFORT_WRITER' 'low'
 if ((Get-S 'LLM_EFFORT_WRITER') -eq 'medium') { Set-S 'LLM_EFFORT_WRITER' 'low' }      # ADR 0070: medium took 8-20 s a reply
-Default 'WEB_PORT' '8085'; Default 'RECEIVE_PORT' '8001'
-Default 'ALLOWED_ORIGINS' "http://localhost:$(Get-S 'WEB_PORT')"
-Default 'WEBHOOK_UPSTREAM' "host.docker.internal:$(Get-S 'RECEIVE_PORT')"
+Set-S 'WEB_PORT' '8085'; Set-S 'RECEIVE_PORT' '8001'
+Set-S 'ALLOWED_ORIGINS' "http://localhost:$(Get-S 'WEB_PORT')"
+Set-S 'WEBHOOK_UPSTREAM' "host.docker.internal:$(Get-S 'RECEIVE_PORT')"
 if ($dirty) { Save-All }
 
 # The database: ONE URL is given. Each part logs in with its own limited login on that same database (tenant isolation, INV: the main
@@ -172,7 +182,7 @@ if ($LASTEXITCODE -ne 0) { Say 'Could not wire the simulator (above).' 'Red'; ex
 $simEnv = [System.IO.File]::ReadAllLines((Resolve-Path 'tools\meta-sim\.env')) | ForEach-Object { if ($_ -match '^SIM_WEBHOOK_URL=') { "SIM_WEBHOOK_URL=http://host.docker.internal:$(Get-S 'RECEIVE_PORT')/webhooks/whatsapp" } else { $_ } }
 [System.IO.File]::WriteAllLines((Resolve-Path 'tools\meta-sim\.env'), [string[]]$simEnv, $utf8)
 $S = Read-All
-Default 'META_SDK_ORIGIN' "http://localhost:$simPort"; if ($dirty) { Save-All }
+Set-S 'META_SDK_ORIGIN' "http://localhost:$simPort"; if ($dirty) { Save-All }
 
 # the founder console needs the founder's own four settings; without them it is not started (nobody else can fill them in)
 $founder = -not (@('FOUNDER_PHONE', 'FOUNDER_EMAIL', 'FOUNDER_TOTP_SECRET', 'ADMIN_EMAIL_FROM') | Where-Object { -not (Get-S $_) })
