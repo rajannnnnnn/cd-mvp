@@ -63,7 +63,8 @@ def explain(exc: BaseException, role: str = "") -> str:
 def advisories(s: Any) -> list[str]:
     """Optional settings that are not set. Printed as warnings; they never block a start."""
     out: list[str] = []
-    if s.role in ("api", "scheduler", "all", "web") and not s.alert_emails:
+    sends_alerts = s.role == "all" or (s.role == "scheduler" and getattr(s, "scheduler_component", "all") in ("web", "all"))   # only the web timers send them
+    if sends_alerts and not s.alert_emails:
         out.append("ALERT_EMAIL_TO (and SMTP_HOST or SES_REGION) are not set: platform alerts will appear in the console only, not by email.")
     if s.role in ("api", "all", "web") and str(getattr(s, "invoice_seller_name", "")).startswith("["):
         out.append("INVOICE_SELLER_NAME / ADDRESS / GSTIN still hold the placeholder text: invoices will show it.")

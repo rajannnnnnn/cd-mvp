@@ -291,9 +291,10 @@ async def verify(s: Settings) -> list[Check]:
         todo.append(_separation(s))
     if role in ("api", "all") or gateway or agent:      # the API stores pictures, the gateway and the agent send and read them
         todo.append(_media(s))
-    if role in ("admin", "scheduler", "all"):        # the parts that send mail. The shop API only queues it; its scheduler sends (ADR 0082)
+    mail_timers = role == "all" or (role == "scheduler" and s.scheduler_component in ("web", "all"))   # only the web part's timers send mail and alerts
+    if role == "admin" or mail_timers:               # the parts that send mail. The shop API only queues it; the web timers send it (ADR 0082)
         todo.append(_ses(s))
-    if role in ("scheduler", "all"):
+    if mail_timers:
         todo.append(_alerts(s))
     if agent:
         todo.append(_model_probe(s))           # ONE model call; picture reading is not probed at start-up (it never blocks, ADR 0065)

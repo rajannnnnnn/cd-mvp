@@ -89,7 +89,10 @@ async def test_mail_not_in_ses_fails_every_mail_sending_part_even_in_dev(rt):
     # founder, 12 Dec 2026: SES is mandatory; the parts that send mail cannot deploy without it, and every missing value is named
     bare = {"env": "dev", "email_transport": "smtp", "ses_region": "", "ses_access_key_id": "", "ses_secret_access_key": "",
             "alert_email_from": "", "alert_email_to": ""}
-    c = by_name(await run_checks(rt.settings.model_copy(update={"role": "scheduler", **bare}), deploy=True))      # the web part's timers send it
+    for part in ("gateway", "agent"):             # their timers send no mail and no alerts: not asked for SES or an alert address
+        c = by_name(await run_checks(rt.settings.model_copy(update={"role": "scheduler", "scheduler_component": part, **bare}), deploy=True))
+        assert "email" not in c and "alerts" not in c, part
+    c = by_name(await run_checks(rt.settings.model_copy(update={"role": "scheduler", "scheduler_component": "web", **bare}), deploy=True))      # the web part's timers send it
     assert c["email"].status == "fail"
     for name in ("EMAIL_TRANSPORT=ses", "SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO"):
         assert name in c["email"].detail, name
