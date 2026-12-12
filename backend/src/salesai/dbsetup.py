@@ -3,7 +3,7 @@ in order: the database exists, the five limited logins exist (a password already
 schema owner; then the migrations run AS the schema owner. Nothing is ever dropped. The other parts' database URLs are written into
 the one settings file (mounted at SETTINGS_FILE), so the person fills in one URL and nothing else.
 
-A URL whose login is already one of ours (app_owner, an older installation) is used as it is: no database or login is made."""
+Always: a URL whose login is one of ours (app_owner, from an older installation) is refused with a clear message, never used half-way."""
 from __future__ import annotations
 
 import logging
@@ -104,6 +104,11 @@ def write_settings(path: Path, values: dict[str, str]) -> None:
 
 def ensure(main_url: str, settings_file: str = "") -> dict[str, str]:
     """Makes sure of the database, the logins and the ownership; returns each setting's URL. Safe to run any number of times."""
+    if not main_url:
+        raise RuntimeError("MIGRATION_DATABASE_URL is empty: put the database server's main URL there (deploy/all.env), nothing else is needed.")
+    if not is_main_login(main_url):
+        raise RuntimeError(f"MIGRATION_DATABASE_URL logs in as {urlsplit(main_url).username}, one of the logins this job makes itself. Put the "
+                           "database server's MAIN login there (postgres, or the owner login your provider gives); the other URLs are filled in from it.")
     p = urlsplit(main_url)
     admin_db = p.path.lstrip("/")
     db = "salesai" if admin_db in DEFAULT_DBS else admin_db
