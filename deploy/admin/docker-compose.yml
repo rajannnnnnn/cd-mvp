@@ -72,8 +72,17 @@ services:
     restart: unless-stopped
     depends_on: [api]
     environment:
-      SITE_ADDRESS: ":80"
+      SITE_ADDRESS: ${ADMIN_DOMAIN:-:80}           # Caddy: a domain (console.example.com) gets a free HTTPS certificate on its own; empty = plain http on :80
       API_BASE: ${API_BASE:-}                        # empty = same origin: the console's server proxies only /admin/v1 and /api/v1/operator
       API_UPSTREAM: api:8000
       ALLOW_IPS: ${ALLOW_IPS:-0.0.0.0/0 ::/0}
-    ports: ["${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8082}:80"]      # this machine only by default; ADMIN_BIND=0.0.0.0 publishes it to the network (a real server puts a TLS proxy in front)
+    ports:
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_PORT:-8082}:80"         # http; with ADMIN_DOMAIN on a server of its own: ADMIN_BIND=0.0.0.0, ADMIN_PORT=80
+      - "${ADMIN_BIND:-127.0.0.1}:${ADMIN_TLS_PORT:-8444}:443"    # https; on a server of its own: ADMIN_TLS_PORT=443
+    volumes:
+      - admin_caddy_data:/data        # the certificates, kept across recreates
+      - admin_caddy_config:/config
+
+volumes:
+  admin_caddy_data:
+  admin_caddy_config:
