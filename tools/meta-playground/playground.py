@@ -11,9 +11,11 @@ Standard-library Python only (3.10+). Not part of the product and nothing in the
     python tools/meta-playground/playground.py selftest               offline: the webhook handshake and signature checks
 
 Keys come from the environment, else from deploy/all.env (or --env FILE). Secrets are never printed.
-    META_APP_ID, META_APP_SECRET, META_VERIFY_TOKEN, META_GRAPH_VERSION
-    PLATFORM_SENDER_PHONE_NUMBER_ID, PLATFORM_WA_ACCESS_TOKEN   (or META_PHONE_NUMBER_ID, META_ACCESS_TOKEN)
-    META_WABA_ID                                                (optional: found from the token when empty)
+    META_APP_ID, META_APP_SECRET
+    WHATSAPP_ACCESS_TOKEN, WHATSAPP_PHONE_NUMBER_ID, WHATSAPP_BUSINESS_ACCOUNT_ID, WHATSAPP_GRAPH_API_VERSION,
+    WHATSAPP_WEBHOOK_VERIFY_TOKEN, WHATSAPP_TEST_RECIPIENT (the default `send --to`)
+    (the product's names also work: META_VERIFY_TOKEN, META_GRAPH_VERSION, PLATFORM_SENDER_PHONE_NUMBER_ID,
+     PLATFORM_WA_ACCESS_TOKEN, META_WABA_ID; the WHATSAPP_* name wins when both are set)
 """
 from __future__ import annotations
 
@@ -68,19 +70,21 @@ class Keys:
             return default
         self.app_id = get("META_APP_ID")
         self.app_secret = get("META_APP_SECRET")
-        self.verify_token = get("META_VERIFY_TOKEN")
-        self.version = get("META_GRAPH_VERSION", default="v21.0")
-        self.phone_number_id = get("META_PHONE_NUMBER_ID", "PLATFORM_SENDER_PHONE_NUMBER_ID")
-        self.token = get("META_ACCESS_TOKEN", "PLATFORM_WA_ACCESS_TOKEN")
-        self.waba_id = get("META_WABA_ID")
+        # the names in the Meta dashboard's own sample (WHATSAPP_*) are read too, so keys can be pasted as they were given
+        self.verify_token = get("WHATSAPP_WEBHOOK_VERIFY_TOKEN", "META_VERIFY_TOKEN")
+        self.version = get("WHATSAPP_GRAPH_API_VERSION", "META_GRAPH_VERSION", default="v21.0")
+        self.phone_number_id = get("WHATSAPP_PHONE_NUMBER_ID", "META_PHONE_NUMBER_ID", "PLATFORM_SENDER_PHONE_NUMBER_ID")
+        self.token = get("WHATSAPP_ACCESS_TOKEN", "META_ACCESS_TOKEN", "PLATFORM_WA_ACCESS_TOKEN")
+        self.waba_id = get("WHATSAPP_BUSINESS_ACCOUNT_ID", "META_WABA_ID")
+        self.test_recipient = get("WHATSAPP_TEST_RECIPIENT")
 
     @property
     def app_token(self) -> str:
         return f"{self.app_id}|{self.app_secret}"
 
     def missing(self, *names: str) -> list[str]:
-        label = {"app_id": "META_APP_ID", "app_secret": "META_APP_SECRET", "verify_token": "META_VERIFY_TOKEN",
-                 "phone_number_id": "PLATFORM_SENDER_PHONE_NUMBER_ID", "token": "PLATFORM_WA_ACCESS_TOKEN"}
+        label = {"app_id": "META_APP_ID", "app_secret": "META_APP_SECRET", "verify_token": "WHATSAPP_WEBHOOK_VERIFY_TOKEN",
+                 "phone_number_id": "WHATSAPP_PHONE_NUMBER_ID", "token": "WHATSAPP_ACCESS_TOKEN"}
         return [label[n] for n in names if not getattr(self, n)]
 
 
@@ -438,7 +442,7 @@ def selftest() -> int:
     class K(Keys):
         def __init__(self) -> None:
             self.app_id, self.app_secret, self.verify_token, self.version = "1", "test-app-secret", "test-verify-token", "v21.0"
-            self.phone_number_id = self.token = self.waba_id = ""
+            self.phone_number_id = self.token = self.waba_id = self.test_recipient = ""
             self.source = Path("(selftest)")
     keys, log_path = K(), HERE / "selftest-events.jsonl"
     srv = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(keys, log_path, echo=False))
@@ -493,7 +497,7 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("subscribe")
     sub.add_parser("selftest")
     s = sub.add_parser("send")
-    s.add_argument("--to", required=True, help="the customer's number with country code, e.g. 919812345678")
+    s.add_argument("--to", help="the customer's number with country code, e.g. 919812345678 (default: WHATSAPP_TEST_RECIPIENT)")
     s.add_argument("--text")
     s.add_argument("--template")
     s.add_argument("--lang", default="en_US")
@@ -512,7 +516,11 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "subscribe":
             return subscribe(keys)
         if a.cmd == "send":
-            return send(keys, a.to, a.text, a.template, a.lang)
+            to = a.to or keys.test_recipient
+            if not to:
+                bad("no recipient", "give --to 91XXXXXXXXXX or set WHATSAPP_TEST_RECIPIENT")
+                return 1
+            return send(keys, to, a.text, a.template, a.lang)
         return listen(keys, a.port, a.echo)
     except urllib.error.URLError as e:
         bad(f"could not reach Meta: {e.reason}", "check this machine's internet access to graph.facebook.com")
