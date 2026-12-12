@@ -87,7 +87,8 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0080](0080-console-deploy-confirms-the-authenticator.md) | The console's deployment makes the authenticator secret, shows its QR code and is done only after the app's code is confirmed |
 | [0081](0081-plain-compose-deploy-env-layout.md) | Plain docker compose from each folder with `--env-file ../.env`; deploy/.env in the template's layout without notes; no deploy/.env.compose |
 | [0082](0082-mail-check-asks-each-part-for-what-it-sends.md) | The mail check asks each part for what it sends with: the web timers (alert addresses), the console (its sender and the founder); the shop API only queues mail and holds no SES key |
+| [0083](0083-start-up-checks-are-pings.md) | Start-up checks are pings, all at the same time: one SELECT 1 per login, one S3 write, one SES call, one model call; separation once in the migration; no per-table reads |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0083**.
+reserved as noted. New ADRs continue from **0084**.

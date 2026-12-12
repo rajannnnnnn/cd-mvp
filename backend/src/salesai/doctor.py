@@ -21,7 +21,7 @@ from salesai.migrate import migrations_dir
 from salesai.modules.agent import prompts
 from salesai.modules.agent.llm import factory
 from salesai.modules.agent.llm.base import LLMRequest, cost_micros_inr
-from salesai.modules.agent.models import CheckOutput, PlannerOutput, WriterOutput
+from salesai.modules.agent.models import PlannerOutput
 from salesai.modules.alerting.email_sink import ses_check, smtp_check
 
 Status = Literal["ok", "fail", "skip"]
@@ -61,42 +61,8 @@ async def _migrations(s: Settings) -> Check:
     return Check("migrations", "ok", f"{len(want)} applied")
 
 
-async def _tables(s: Settings) -> Check:
-    """Every table and view each of this part's logins may read, read for real: once as the login, and once inside a shop's scope
-    (app.business_id set, so every row-level policy runs). A table that is broken, a policy that errors or a grant that went missing
-    fails the deployment here instead of in a customer's chat."""
-    logins = [("app_user", s.database_url), ("app_system", s.system_database_url), ("app_pricing", s.pricing_database_url), ("app_console", s.console_database_url)]
-    read, problems = 0, []
-    for name, url in logins:
-        if not url:
-            continue
-        try:
-            async with await _connect(url) as c:
-                rels = [r[0] for r in await (await c.execute(
-                    """SELECT quote_ident(c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-                       WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'p', 'm') AND has_table_privilege(current_user, c.oid, 'SELECT')
-                       ORDER BY 1""")).fetchall()]
-                for rel in rels:
-                    try:
-                        async with c.transaction():
-                            await c.execute("SELECT set_config('app.business_id', '00000000-0000-0000-0000-000000000000', true)")
-                            await c.execute(f"SELECT * FROM {rel} LIMIT 1")     # noqa: S608 (names come from the catalog, quoted)
-                        await c.execute(f"SELECT * FROM {rel} LIMIT 1")         # noqa: S608
-                        read += 1
-                    except Exception as e:  # noqa: BLE001
-                        problems.append(f"{name} cannot read {rel}: {type(e).__name__}: {str(e).splitlines()[0][:90]}")
-                if not rels:
-                    problems.append(f"{name} can read no table at all")
-        except Exception as e:  # noqa: BLE001
-            problems.append(f"{name} cannot log in: {type(e).__name__}")
-    if problems:
-        return Check("tables", "fail", "; ".join(problems[:4]) + (f" (+{len(problems) - 4} more)" if len(problems) > 4 else ""),
-                     "Re-run the migrations (deploy/migrate) so every table and grant is in place; if a table is named, its migration or grant is broken.")
-    return Check("tables", "ok", f"{read} table reads across this part's logins, each also inside a shop's scope")
-
-
 async def _media(s: Settings) -> Check:
-    """Pictures (ADR 0064): S3 is required for every deployment (founder, 11 Dec 2026), a real write, read back and delete in the bucket.
+    """Pictures (ADR 0064): S3 is required for every deployment (founder, 11 Dec 2026): one real write to the bucket (ADR 0083).
     WhatsApp fetches each picture from a link, so pictures kept in the database (MEDIA_STORAGE=db, the tests' setting) never deploy."""
     from salesai.media import MediaStore
     store = MediaStore(s)
@@ -105,40 +71,9 @@ async def _media(s: Settings) -> Check:
                      "Set MEDIA_STORAGE=s3, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY (S3_REGION optional) in deploy/web, gateway and agent .env; the one command asks for them.")
     problem = await store.check_reachable()
     if problem:
-        return Check("pictures", "fail", f"the S3 bucket {s.s3_bucket} could not be written and read: {problem}",
+        return Check("pictures", "fail", f"the S3 bucket {s.s3_bucket} could not be written: {problem}",
                      "Check S3_BUCKET and the access keys (they need s3:GetBucketLocation, s3:PutObject, s3:GetObject and s3:DeleteObject on the bucket).")
-    return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written, read back and cleaned up")
-
-
-def _probe_png() -> bytes:
-    """A small grey square, made here so the check needs no file."""
-    import struct
-    import zlib
-    w = h = 32
-    raw = b"".join(b"\x00" + b"\x80\x80\x80" * w for _ in range(h))
-
-    def chunk(kind: bytes, data: bytes) -> bytes:
-        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-
-
-async def _vision(s: Settings) -> Check:
-    """Picture reading (ADR 0065) is optional and never blocks a deployment: this check only reports. Without a key it is off; with
-    one, a real picture is read so a wrong key or a model without image input shows up here, not in the logs."""
-    from salesai.vision import VisionError, make_describer
-    d = make_describer(s)
-    if not d.enabled:
-        return Check("picture reading", "skip", "off (no VISION_API_KEY): pictures are described by the business's own words only",
-                     "Optional. Set VISION_API_KEY (and VISION_MODEL) on the agent part to let the AI read what each picture shows.")
-    try:
-        got = await d.describe(_probe_png(), "image/png", kind="business", product=None, note="a plain grey square")
-    except VisionError as e:
-        return Check("picture reading", "skip", f"the vision model could not read a test picture ({e}); pictures still go out, described by the business",
-                     "Check VISION_API_KEY, VISION_BASE_URL and that VISION_MODEL accepts images.")
-    finally:
-        if hasattr(d, "aclose"):
-            await d.aclose()
-    return Check("picture reading", "ok", f"{got.model} read a test picture in {got.latency_ms} ms")
+    return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written")
 
 
 async def _separation(s: Settings) -> Check:
@@ -218,10 +153,9 @@ async def _model_probe(s: Settings) -> Check:
     cand = _probe_candidates()
     history = [{"who": "customer", "sender": "customer", "kind": "text", "body": "Hi"}, {"who": "assistant (you, the AI)", "sender": "ai", "kind": "text", "body": "Hello! Welcome to Probe Sarees. How can I help you today?"}]
     business = {"name": "Probe Sarees", "profile": {"about": "A small saree shop.", "hours": "10am to 8pm, every day", "delivery": "Free delivery within the city"}, "sales": {}}
-    cases = [  # (customer words, language label, script label): English, and an Indian script so that a re-encoding host or proxy shows up
-        ("Do you have a green cotton saree? What is the price?", "en", "latin"),
-        ("मुझे हरी कॉटन साड़ी चाहिए, क्या आपके पास है?", "hi", "devanagari"),
-    ]
+    # ONE call (founder, 12 Dec 2026: "just one should be enough"): the planner with its real prompt proves the key, the model, the host,
+    # the JSON answer and the token limits. The other steps use the same key and host.
+    cases = [("Do you have a green cotton saree? What is the price?", "en", "latin")]
     done: list[str] = []
     for text, lang, script in cases:
         pr = prompts.load("planner")
@@ -242,33 +176,8 @@ async def _model_probe(s: Settings) -> Check:
         if bad:
             return Check("model", "fail", f"planner ({lang}): {bad}", "See the setting named; LLM_PRICES, OPENAI_COMPAT_THINKING_TOKENS, LLM_EFFORT_PLANNER, LLM_MODEL_PLANNER, the host, the network.")
         done.append(f"planner/{lang} {res.latency_ms}ms {res.output_tokens}/{1200 + s.openai_compat_thinking_tokens}tok")
-        wp = prompts.load("writer")
-        writer_in = {"language": lang, "script": script, "business_name": business["name"], "customer_name": None, "honorific": None, "style_examples": [],
-                     "directives": [{"type": "answer_availability", "product": "Green Cotton Saree", "availability": "in_stock"}, {"type": "ask_for", "what": "which colour or size they prefer"}],
-                     "reaction_emoji": None, "first_reply": False, "history": [{"sender": m["sender"], "text": m["body"]} for m in history],
-                     "customer_just_said": [text], "customer_style": {}, "reply_hint": ""}
-        wreq = LLMRequest("writer", wp.text, writer_in, s.llm_model_writer, wp.ref, max_tokens=900, cache_keys=("business_name", "honorific", "style_examples"), effort=s.llm_effort_writer)
-        try:
-            wres = await llm.generate(wreq, WriterOutput)
-        except Exception as e:  # noqa: BLE001
-            return Check("model", "fail", f"writer ({lang}): {str(e)[:200]}", "Check LLM_MODEL_WRITER, OPENAI_COMPAT_THINKING_TOKENS and LLM_EFFORT_WRITER (a reasoning model spends part of the limit on thinking).")
-        parts = [p.strip() for p in wres.output.parts if p and p.strip()]
-        bad = _judge("writer", wres, 900, s) or ("the reply came back empty" if not parts else None) or ("text came back garbled (the host or a proxy re-encodes it)" if any(_garbled(p) for p in parts) else None)
-        if bad:
-            return Check("model", "fail", f"writer ({lang}): {bad}", "See the setting named; LLM_PRICES, OPENAI_COMPAT_THINKING_TOKENS, LLM_EFFORT_WRITER, LLM_MODEL_WRITER, the host, the network.")
-        done.append(f"writer/{lang} {wres.latency_ms}ms {wres.output_tokens}/{900 + s.openai_compat_thinking_tokens}tok")
-    cp = prompts.load("checker")
-    creq = LLMRequest("check", cp.text, {"parts": parts, "business": business["name"], "allowed_facts": [{"type": "answer_availability", "product": "Green Cotton Saree", "availability": "in_stock"}],
-                                         "language": "hi", "must_disclose": False, "facts": "10am to 8pm, every day"}, s.llm_model_check, cp.ref, max_tokens=400, effort=s.llm_effort_check)
-    try:
-        cres = await llm.generate(creq, CheckOutput)
-    except Exception as e:  # noqa: BLE001
-        return Check("model", "fail", f"check: {str(e)[:200]}", "Check LLM_MODEL_CHECK, OPENAI_COMPAT_THINKING_TOKENS and LLM_EFFORT_CHECK.")
-    bad = _judge("check", cres, 400, s)
-    if bad:
-        return Check("model", "fail", f"check: {bad}", "See the setting named; LLM_PRICES, OPENAI_COMPAT_THINKING_TOKENS, LLM_EFFORT_CHECK, LLM_MODEL_CHECK, the host, the network.")
-    done.append(f"check {cres.latency_ms}ms {cres.output_tokens}/{400 + s.openai_compat_thinking_tokens}tok")
-    return Check("model", "ok", "real prompts, English and Hindi, every answer complete and valid: " + "; ".join(done))
+
+    return Check("model", "ok", "one real call with the planner's prompt, complete and valid: " + "; ".join(done))
 
 
 async def _email(s: Settings, send: bool) -> Check:
@@ -339,9 +248,8 @@ async def _ses(s: Settings) -> Check:
 async def _alerts(s: Settings) -> Check:
     """Do platform alerts (a model that cannot be reached, a part that is down, a failed payment) reach a person? One working destination is enough. With none set, the alert is
     still raised and shown in the founder console, but nobody is told: in development that is a skip that says so, anywhere else a deployment is not done."""
-    mail = await _email(s, False)
-    if mail.status != "skip":
-        return Check("alerts", mail.status, "founder alert email: " + mail.detail, mail.hint)
+    if s.alert_emails and s.alert_email_from and (s.ses_region if s.email_transport == "ses" else s.smtp_host):     # settings only: SES itself is called once, by the mail check
+        return Check("alerts", "ok", f"founder alerts go by email to {len(s.alert_emails)} address(es)")
     if getattr(s, "alert_webhook_url", "") or getattr(s, "alert_whatsapp_numbers", ""):
         return Check("alerts", "ok", "alerts go to a webhook or WhatsApp number (email is not set up)")
     detail = "no alert destination is set: platform alerts appear in the founder console only and nobody is told"
@@ -376,27 +284,24 @@ async def verify(s: Settings) -> list[Check]:
     role, queues = s.role, s.queues
     agent = role == "all" or (role == "worker" and "conversation.turns" in queues)
     gateway = role in ("ingress", "all") or (role == "worker" and "outbound.actions" in queues)
-    out = [await _database(s), await _migrations(s)]
-    if role in ("migrate", "all"):
-        # The table reads (every table, each login, inside a shop's scope) run once, in the migration job, which holds every login:
-        # repeated in every container they made each start take minutes against a database far away.
-        out.append(await _tables(s))
-    if role in ("api", "admin", "all"):
-        out.append(await _separation(s))
+    # A start-up check is a ping, not an audit (founder, 12 Dec 2026): one SELECT 1 per database login, the list of applied migrations, and
+    # each outside service once. The tables themselves are the migration's job. Every check runs at the same time (ADR 0083).
+    todo = [_database(s), _migrations(s)]
+    if role in ("migrate", "all"):                   # the login separation (INV-1) once, in the job that holds every login
+        todo.append(_separation(s))
     if role in ("api", "all") or gateway or agent:      # the API stores pictures, the gateway and the agent send and read them
-        out.append(await _media(s))
+        todo.append(_media(s))
     if role in ("admin", "scheduler", "all"):        # the parts that send mail. The shop API only queues it; its scheduler sends (ADR 0082)
-        out.append(await _ses(s))
+        todo.append(_ses(s))
     if role in ("scheduler", "all"):
-        out.append(await _alerts(s))
+        todo.append(_alerts(s))
     if agent:
-        out.append(await _model_probe(s))
-        out.append(await _vision(s))                # reports only: picture reading never blocks (ADR 0065)
+        todo.append(_model_probe(s))           # ONE model call; picture reading is not probed at start-up (it never blocks, ADR 0065)
     if gateway:
-        out.append(await _meta_reach(s))
+        todo.append(_meta_reach(s))
         if s.platform_wa_access_token:
-            out.append(await _meta(s))
-    return out
+            todo.append(_meta(s))
+    return list(await asyncio.gather(*todo))
 
 
 async def run_checks(s: Settings, *, send_mail: bool = False, deploy: bool = False) -> list[Check]:

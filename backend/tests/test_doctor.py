@@ -66,15 +66,15 @@ async def test_the_agents_deployment_check_fails_without_a_real_model_call(rt):
     agent = rt.settings.model_copy(update={"role": "worker", "worker_queues": "conversation.turns"})
     c = by_name(await run_checks(agent, deploy=True))
     assert c["model"].status == "fail" and "stand-in" in c["model"].detail            # the stand-in model is a skip in the plain doctor and a failure here
-    assert set(c) == {"database", "migrations", "model", "picture reading", "pictures"}
+    assert set(c) == {"database", "migrations", "model", "pictures"}            # one model call; picture reading is not probed at start-up
 
 
 async def test_each_part_is_checked_for_what_it_needs_and_nothing_can_be_skipped(rt):
     api = by_name(await run_checks(rt.settings.model_copy(update={"role": "api"}), deploy=True))
-    assert set(api) == {"database", "migrations", "separation", "pictures"}, api          # the shop API only queues mail: no SES check, no SES key
+    assert set(api) == {"database", "migrations", "pictures"}, api          # pings only (ADR 0083); the shop API only queues mail: no SES check, no SES key
     assert all(c.status == "ok" for n, c in api.items() if n != "pictures"), api
     mig = by_name(await run_checks(rt.settings.model_copy(update={"role": "migrate"}), deploy=True))
-    assert set(mig) == {"database", "migrations", "tables"} and all(c.status == "ok" for c in mig.values())
+    assert set(mig) == {"database", "migrations", "separation"} and all(c.status == "ok" for c in mig.values())   # the login separation (INV-1) once, in the migration
     assert not any(c.status == "skip" for c in api.values())
 
 
@@ -178,10 +178,10 @@ async def test_a_healthy_model_passes_with_the_real_prompts_and_the_production_l
     fake = FakeModel()
     monkeypatch.setattr(factory, "make_llm", lambda s: fake)
     c = by_name(await run_checks(_real(rt), deploy=True))["model"]
-    assert c.status == "ok" and "English and Hindi" in c.detail, c
+    assert c.status == "ok" and "one real call" in c.detail, c
     stages = [(st, mt) for st, mt, _m, _p in fake.calls]
-    assert stages == [("planner", 1200), ("writer", 900), ("planner", 1200), ("writer", 900), ("check", 400)]            # the limits a customer turn really uses
-    assert all(ref.startswith(("planner", "writer", "checker")) for _s, _mt, _m, ref in fake.calls)                    # the shipped prompts, not a stand-in
+    assert stages == [("planner", 1200)]            # ONE call (ADR 0083), with the limit a customer turn really uses
+    assert all(ref.startswith("planner") for _s, _mt, _m, ref in fake.calls)                    # the shipped prompt, not a stand-in
 
 
 async def test_a_model_that_goes_wrong_in_any_of_these_ways_fails_the_deployment(rt, monkeypatch):

@@ -2,6 +2,7 @@
 that first sets app.business_id, so Postgres Row-Level Security applies (INV-5)."""
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -96,19 +97,19 @@ def required(row: dict[str, Any] | None, what: str = "row") -> dict[str, Any]:
 
 # ------------------------------------------------------------------ checks for `python -m salesai doctor` (kept here: they name the floor and console logins, INV-1)
 async def check_logins(s: Any) -> tuple[bool, str, str]:
-    """Connect with every configured login. Returns (ok, detail, hint)."""
-    urls = [("DATABASE_URL", s.database_url), ("SYSTEM_DATABASE_URL", s.system_database_url), ("MIGRATION_DATABASE_URL", s.migration_database_url),
-            ("PRICING_DATABASE_URL", s.pricing_database_url), ("CONSOLE_DATABASE_URL", s.console_database_url)]
-    seen = []
-    for var, url in urls:
-        if not url:
-            continue
-        try:
-            async with await psycopg.AsyncConnection.connect(url, connect_timeout=20, autocommit=True) as c:
-                await c.execute("SELECT 1")
-        except Exception as e:  # noqa: BLE001
-            return False, f"{var} did not connect: {type(e).__name__}", f"Check {var}: host, port, database name, and the login's password."
-        seen.append("shop" if var == "DATABASE_URL" else var.removesuffix("_DATABASE_URL").lower())
+    """One ping (SELECT 1) with every configured login, all at once. Returns (ok, detail, hint)."""
+    urls = [(var, url) for var, url in (("DATABASE_URL", s.database_url), ("SYSTEM_DATABASE_URL", s.system_database_url),
+            ("MIGRATION_DATABASE_URL", s.migration_database_url), ("PRICING_DATABASE_URL", s.pricing_database_url),
+            ("CONSOLE_DATABASE_URL", s.console_database_url)) if url]
+
+    async def ping(url: str) -> None:
+        async with await psycopg.AsyncConnection.connect(url, connect_timeout=20, autocommit=True) as c:
+            await c.execute("SELECT 1")
+    results = await asyncio.gather(*(ping(url) for _, url in urls), return_exceptions=True)
+    for (var, _), r in zip(urls, results):
+        if isinstance(r, BaseException):
+            return False, f"{var} did not connect: {type(r).__name__}", f"Check {var}: host, port, database name, and the login's password."
+    seen = ["shop" if var == "DATABASE_URL" else var.removesuffix("_DATABASE_URL").lower() for var, _ in urls]
     return True, f"connected as {', '.join(seen)}", ""
 
 
@@ -125,9 +126,11 @@ async def _refused(url: str, sql: str) -> bool:
 
 async def check_separation(s: Any) -> list[str]:
     """What is wrong with the separation of logins: the shop's login must not read a floor, the shared platform login must not read the console's secrets."""
+    floors, console = await asyncio.gather(_refused(s.database_url, "SELECT 1 FROM price_floors LIMIT 1"),
+                                           _refused(s.system_database_url, "SELECT 1 FROM admin_credentials LIMIT 1"))
     problems = []
-    if not await _refused(s.database_url, "SELECT 1 FROM price_floors LIMIT 1"):
+    if not floors:
         problems.append("DATABASE_URL's login can read price floors (INV-1)")
-    if not await _refused(s.system_database_url, "SELECT 1 FROM admin_credentials LIMIT 1"):
+    if not console:
         problems.append("SYSTEM_DATABASE_URL's login can read the console's sign-in secrets")
     return problems

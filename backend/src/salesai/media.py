@@ -134,15 +134,13 @@ class MediaStore:
         return f"{base}/api/v1/media/{row['id']}?e={expires}&s={signature(self.s, row['id'], expires)}"
 
     async def check_reachable(self) -> str | None:
-        """For the deployment check: None when the bucket can be written and read, else what is wrong."""
+        """For the start-up check: None when the bucket takes a write, else what is wrong. ONE call (ADR 0083): a tiny object at one fixed
+        key, overwritten every start, so nothing piles up."""
         if self.backend != "s3":
             return None
-        probe = f"{(self.s.s3_prefix or '').strip('/')}/_deploy_check/{uuid.uuid4()}.txt".lstrip("/")
+        probe = f"{(self.s.s3_prefix or '').strip('/')}/_deploy_check.txt".lstrip("/")
         try:
             await self._call("put_object", Bucket=self.s.s3_bucket, Key=probe, Body=b"ok", ContentType="text/plain")
-            got = await self._call("get_object", Bucket=self.s.s3_bucket, Key=probe)
-            body = await asyncio.to_thread(got["Body"].read)
-            await self._call("delete_object", Bucket=self.s.s3_bucket, Key=probe)
-            return None if body == b"ok" else "read back something different"
+            return None
         except Exception as e:  # noqa: BLE001
             return f"{type(e).__name__}: {str(e)[:160]}"
