@@ -437,6 +437,10 @@ class Settings(BaseSettings):
                 raise ValueError(f"PAYMENT_PROVIDER={self.payment_provider} settles invoices without taking money; use PAYMENT_PROVIDER=manual in production")
             if self.role == "admin" and (not self.admin_origins or "*" in self.admin_origins):
                 raise ValueError("ADMIN_ALLOWED_ORIGINS must name the console's own origin in production (never empty or *)")
+            if self.role == "admin" and any(not o.startswith("https://") for o in self.admin_origins):
+                raise ValueError("ADMIN_ALLOWED_ORIGINS must be https:// addresses in production")
+            if self.role in ("api", "all") and "*" in self.origins:
+                raise ValueError("ALLOWED_ORIGINS must name the owner app's own origin in production, never *")
             weak = ("change-me", "dev-", "test-")
             for name in ("jwt_secret", "otp_secret", "admin_jwt_secret", "meta_app_secret", "meta_verify_token"):
                 if any(w in getattr(self, name).lower() for w in weak):

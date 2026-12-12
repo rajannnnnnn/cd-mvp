@@ -140,7 +140,6 @@ Set-S 'LLM_EFFORT_PLANNER' 'low'; Set-S 'LLM_EFFORT_WRITER' 'low'
 if ((Get-S 'LLM_EFFORT_WRITER') -eq 'medium') { Set-S 'LLM_EFFORT_WRITER' 'low' }      # ADR 0070: medium took 8-20 s a reply
 Set-S 'WEB_PORT' '8085'; Set-S 'RECEIVE_PORT' '8001'
 Set-S 'ALLOWED_ORIGINS' "http://localhost:$(Get-S 'WEB_PORT')"
-Set-S 'WEBHOOK_UPSTREAM' "host.docker.internal:$(Get-S 'RECEIVE_PORT')"
 if ($dirty) { Save-All }
 
 # The database: ONE URL is given. Each part logs in with its own limited login on that same database (tenant isolation, INV: the main

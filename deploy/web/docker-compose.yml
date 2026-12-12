@@ -124,7 +124,6 @@ services:
       SITE_ADDRESS: ${SITE_DOMAIN:-:80}            # Caddy: a domain (app.example.com) gets a free HTTPS certificate on its own; empty = plain http on :80 behind a proxy
       API_BASE: ${API_BASE:-}                       # empty = same origin: the site proxies /api to the API below
       API_UPSTREAM: api:8000
-      INGRESS_UPSTREAM: ${WEBHOOK_UPSTREAM:-host.docker.internal:8001}   # the gateway's `receive`, so one public address serves both
       ALLOW_IPS: ${ALLOW_IPS:-0.0.0.0/0 ::/0}
       META_SDK_ORIGIN: ${META_SDK_ORIGIN:-https://connect.facebook.net}   # the one host the site's security policy lets the sign-up script come from
     extra_hosts: ["host.docker.internal:host-gateway"]

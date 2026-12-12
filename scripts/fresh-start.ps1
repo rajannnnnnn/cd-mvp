@@ -174,7 +174,6 @@ foreach ($k in 'LLM_MODEL_PLANNER', 'LLM_MODEL_WRITER', 'LLM_MODEL_CHECK') { Set
 Set-EnvValue $web 'WEB_PORT' "$WebPort"
 Set-EnvValue $web 'ALLOWED_ORIGINS' "http://localhost:$WebPort"
 Set-EnvValue $web 'META_SDK_ORIGIN' "http://localhost:$PortSim"
-Set-EnvValue $web 'WEBHOOK_UPSTREAM' "host.docker.internal:$PortRecv"
 Set-EnvValue 'deploy\gateway\.env' 'RECEIVE_PORT' "$PortRecv"
 Set-EnvValue 'tools\meta-sim\.env' 'SIM_WEBHOOK_URL' "http://host.docker.internal:$PortRecv/webhooks/whatsapp"
 Write-Host 'done.' -ForegroundColor Green

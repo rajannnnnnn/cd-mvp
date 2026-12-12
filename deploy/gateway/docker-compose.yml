@@ -4,11 +4,12 @@
 #   send       the only way out to Meta: replies, owner alerts, sign-in codes, and connecting a number for the web part.
 #              Holds the WhatsApp tokens. Checks the 24-hour window and the per-number limit at the moment of sending
 #   scheduler  this part's own timer: its raw-request log, and moving events along
+#   proxy      Caddy: the part's own HTTPS door for Meta (ADR 0077). WEBHOOK_DOMAIN set = a free certificate, renewed on its own
 #
 #   scripts/stack.sh gateway          Scale one part:  scripts/stack.sh gateway --scale send=2
 #
 # Needs deploy/gateway/.env (copy .env.example). Start the database job (deploy/migrate) first.
-# Only `receive` is published (127.0.0.1:8001); point your public tunnel or proxy for Meta at it.
+# Meta reaches it through `proxy` (WEBHOOK_PORT / WEBHOOK_TLS_PORT). `receive` is also published on 127.0.0.1:8001 for this machine only.
 # Each part is given only the secrets it uses (INV-11).
 name: chatdeal-gateway
 
@@ -88,3 +89,21 @@ services:
     environment:
       <<: *gateway-env
       SCHEDULER_COMPONENT: gateway
+
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [receive]
+    environment:
+      WEBHOOK_ADDRESS: ${WEBHOOK_DOMAIN:-:80}       # a domain (hook.example.com) gets a free HTTPS certificate on its own; empty = plain http on :80
+    ports:
+      - "${WEBHOOK_BIND:-127.0.0.1}:${WEBHOOK_PORT:-8090}:80"      # http; on its server with WEBHOOK_DOMAIN set: WEBHOOK_BIND=0.0.0.0, WEBHOOK_PORT=80
+      - "${WEBHOOK_BIND:-127.0.0.1}:${WEBHOOK_TLS_PORT:-8445}:443" # https; on its server: WEBHOOK_TLS_PORT=443
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - webhook_caddy_data:/data      # the certificates: kept across recreates
+      - webhook_caddy_config:/config
+
+volumes:
+  webhook_caddy_data:
+  webhook_caddy_config:

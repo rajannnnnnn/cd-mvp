@@ -19,7 +19,7 @@ import yaml
 from salesai.config import Settings
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
-PARTS = ("db", "web", "gateway", "agent", "admin")
+PARTS = ("migrate", "web", "gateway", "agent", "admin")
 
 SECRETS = {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "META_APP_SECRET", "META_VERIFY_TOKEN", "PLATFORM_WA_ACCESS_TOKEN",
            "OPENAI_COMPAT_API_KEY", "ANTHROPIC_API_KEY", "SMTP_PASSWORD", "ADMIN_JWT_SECRET", "FOUNDER_TOTP_SECRET", "SES_SECRET_ACCESS_KEY"}
@@ -27,7 +27,7 @@ SECRETS = {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "META_APP_SECRET", "META_VE
 # What each service may hold. This table is the architecture, written as a test: a secret added to a service must be added here
 # deliberately, with a reason.
 EXPECTED_SECRETS: dict[str, set[str]] = {
-    "db/migrate": set(),
+    "migrate/migrate": set(),
     "web/api": {"JWT_SECRET", "OTP_SECRET"},                                   # no master key and no admin secret: the public app cannot reach the console (ADR 0028)
     "admin/api": {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "ADMIN_JWT_SECRET", "FOUNDER_TOTP_SECRET", "SMTP_PASSWORD", "SES_SECRET_ACCESS_KEY"},   # the console: master key for a pilot number by hand, its own secret, the founder's authenticator secret, and what it needs to email a sign-in code (ADR 0056)
     "admin/site": set(),
@@ -36,6 +36,7 @@ EXPECTED_SECRETS: dict[str, set[str]] = {
     "gateway/inbound": set(),
     "gateway/send": {"MASTER_KEY", "META_APP_SECRET", "PLATFORM_WA_ACCESS_TOKEN"},
     "gateway/scheduler": set(),
+    "gateway/proxy": set(),                                                    # Caddy: the HTTPS door for Meta, holds nothing (ADR 0077)
     "agent/agent": {"OPENAI_COMPAT_API_KEY", "ANTHROPIC_API_KEY"},             # the model key; never a WhatsApp token or the master key
     "agent/scheduler": set(),
 }
@@ -125,7 +126,7 @@ def test_the_env_example_documents_every_variable_the_compose_file_uses(part):
 @pytest.mark.parametrize("part", PARTS)
 def test_every_part_builds_the_same_backend_image(part):
     doc = yaml.safe_load((DEPLOY / part / "docker-compose.yml").read_text())
-    images = {svc.get("image") for n, svc in doc["services"].items() if n != "site"}
+    images = {svc.get("image") for n, svc in doc["services"].items() if n not in ("site", "proxy")}
     assert images == {"${BACKEND_IMAGE:-chatdeal-backend:local}"}                  # one artifact, run in different modes
 
 
@@ -150,7 +151,7 @@ def test_every_setting_a_part_documents_actually_reaches_its_containers(part):
 
 def test_the_only_services_that_publish_a_port_are_the_ones_meant_to():
     published = {sid for sid, svc, _ in _services() if svc.get("ports")}
-    assert published == {"web/site", "gateway/receive", "admin/site"}             # the website, Meta's webhook and the founder's console, nothing else
+    assert published == {"web/site", "gateway/proxy", "gateway/receive", "admin/site"}   # the website, Meta's webhook (its door, and `receive` for this machine) and the console
 
 
 def test_published_ports_are_this_machine_only_by_default_and_widened_only_by_setting():
@@ -159,10 +160,22 @@ def test_published_ports_are_this_machine_only_by_default_and_widened_only_by_se
     for sid, svc, _ in _services():
         for port in svc.get("ports", []):
             text = str(port)
-            if sid in ("web/site", "admin/site"):
-                assert text.startswith(("${WEB_BIND:-127.0.0.1}:", "${ADMIN_BIND:-127.0.0.1}:")), f"{sid} is not private by default, or cannot be widened by setting: {text}"
+            if sid in ("web/site", "admin/site", "gateway/proxy"):
+                assert text.startswith(("${WEB_BIND:-127.0.0.1}:", "${ADMIN_BIND:-127.0.0.1}:", "${WEBHOOK_BIND:-127.0.0.1}:")), f"{sid} is not private by default, or cannot be widened by setting: {text}"
             else:
                 assert text.startswith("127.0.0.1:"), f"{sid} publishes {text} beyond this machine"
+
+
+def test_the_webhook_has_its_own_door_in_the_gateway_and_none_in_web():
+    """ADR 0077: every part runs on its own server, so Meta's webhook comes in through the gateway's own Caddy, never through the web site:
+    a web deploy or crash cannot stop customer messages. The gateway's door serves the webhook and a health check, and nothing else."""
+    gw = (DEPLOY / "gateway" / "Caddyfile").read_text()
+    routes = re.findall(r"handle (/\S+)", gw)
+    assert routes == ["/webhooks/whatsapp", "/healthz"] and "reverse_proxy receive:8000" in gw and "respond 404" in gw
+    web = (DEPLOY.parent / "frontend" / "deploy" / "Caddyfile").read_text()
+    assert "/webhooks" not in re.sub(r"#.*", "", web) and "INGRESS_UPSTREAM" not in web
+    proxy = yaml.safe_load((DEPLOY / "gateway" / "docker-compose.yml").read_text())["services"]["proxy"]
+    assert proxy["environment"]["WEBHOOK_ADDRESS"] == "${WEBHOOK_DOMAIN:-:80}"
 
 
 def test_the_old_combined_deploy_files_are_gone():
