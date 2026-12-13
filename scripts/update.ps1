@@ -248,7 +248,7 @@ if ($done -contains 'migrate') {
   $jobs = foreach ($p in $parts) {
     Start-Job -Name $p -ArgumentList $p, $here -ScriptBlock {
       param($p, $d) Set-Location $d
-      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p 2>&1 | Out-String
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p 2>&1 | ForEach-Object { "$_" } | Out-String   # docker's progress goes to stderr: plain text, not error records
       [pscustomobject]@{ part = $p; out = $out; code = $LASTEXITCODE }
     }
   }

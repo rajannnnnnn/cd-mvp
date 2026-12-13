@@ -23,7 +23,7 @@ function Write-Settings([string]$path, $values, [string]$template) {
   [System.IO.File]::WriteAllLines($path, [string[]]$out, (New-Object System.Text.UTF8Encoding($false)))
 }
 
-$script:composeCopy = Join-Path ([System.IO.Path]::GetTempPath()) "chatdeal-compose.env"
+$script:composeCopy = Join-Path ([System.IO.Path]::GetTempPath()) "chatdeal-compose-$PID.env"   # one per process: parts start at the same time and must not share (or delete) one copy
 function Get-ComposeSettings([string]$settings) {
   $old = Join-Path (Split-Path $settings -Parent) '.env.compose'
   if (Test-Path $old) { Remove-Item -LiteralPath $old -Force -ErrorAction SilentlyContinue }          # the copy used to live next to the file
