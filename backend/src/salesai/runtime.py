@@ -113,8 +113,9 @@ class Runtime:
         self.sim = SimulatorNetwork(db, settings.meta_app_secret)
         self.alerts = build_alert_router(db, self.channels, settings)
         self.mail = MailDispatcher(db, deliver=_client_mail_transport(settings), sender_for=settings.client_sender, bcc_for=settings.client_bcc,
-                                   site_url=settings.owner_site_url, per_minute=settings.client_email_per_minute, enabled=settings.client_mail_enabled)
-        self.billing = BillingService(db, ManualProvider(settings.payment_instructions) if settings.payment_provider == "manual" else MockGateway() if settings.payment_provider == "mock" else TestGateway(), seller={"name": settings.invoice_seller_name, "address": settings.invoice_seller_address, "gstin": settings.invoice_seller_gstin})
+                                   site_url=settings.owner_site_url, per_minute=settings.client_email_per_minute, enabled=settings.client_mail_enabled,
+                                   attach=lambda t, b, d: self.billing.mail_attachments(t, b, d))     # the invoice PDF on a payment receipt (ADR 0084)
+        self.billing = BillingService(db, ManualProvider(settings.payment_instructions) if settings.payment_provider == "manual" else MockGateway() if settings.payment_provider == "mock" else TestGateway(), seller={"name": settings.invoice_seller_name, "address": settings.invoice_seller_address, "gstin": settings.invoice_seller_gstin}, documents=self.media)
         self.meta_usage = MetaUsage(db, rates_inr=settings.meta_rates, free_service_per_number=settings.meta_free_service_per_number)
         self.timers = TimerService(db)                           # the agent's own clock: follow-back and take-over (ADR 0038)
         self.reconciler = Reconciler(db, timers=self.timers, stuck_after_s=settings.recovery_stuck_after_s, retry_after_s=settings.recovery_retry_after_s,

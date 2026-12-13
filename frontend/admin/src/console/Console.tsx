@@ -3,7 +3,7 @@ import { isPhone, toE164 } from '@/lib/phone'
 import { useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, AlertOctagon, Building2, CircleDollarSign, Download, Inbox, LifeBuoy, Plus, RotateCw, Trash2, Webhook } from 'lucide-react'
-import { api, ok, type Schemas } from '../adminApi'
+import { ApiError, api, call, ok, type Me, type Schemas } from '../adminApi'
 import { Badge, Confirm, EmptyState, ErrorNote, Field, Modal, Segmented, Skeleton, Spinner, Stat, Switch, useToast } from '@/ui'
 import { ago, cx, inr, phone as fmtPhone } from '@/lib/format'
 import { StatusBadge, Thread } from '@/features/support/Thread'
@@ -46,18 +46,142 @@ function NewBusinessModal({ onClose }: { onClose: () => void }) {
   )
 }
 
+/* Deleting a business (ADR 0086): the name, a reason and a fresh authenticator code, always. A business that makes money is never deleted at once: the
+   request waits for the other admin (or, with one admin, for the same admin a day later). These routes are called by path until the schema is regenerated. */
+type Tenant = Schemas['TenantRow'] & { plan_label?: string; subscription_status?: string | null; trial_ends_at?: string | null; makes_money?: boolean }
+interface DelReq {
+  id: string; business_id: string | null; business_name: string; reason: string; money: { reasons?: string[]; plan?: string | null; status?: string | null; received_90d_paise?: number }
+  asked_by_username: string; asked_at: string; expires_at: string; cooling_off_until?: string | null; status: string; decided_by_username: string | null
+  decided_at: string | null; note: string | null; executed_at: string | null; mine: boolean
+}
+interface Money {
+  business_id: string; name: string; makes_money: boolean; reasons: string[]; plan: string | null; status: string | null; trial_ends_at: string | null
+  received_90d_paise: number; open_invoices: number; open_paise: number; pending_request: DelReq | null
+}
+const MONEY_WHY: Record<string, string> = {
+  subscription_active: 'a paid plan that is active', subscription_past_due: 'a paid plan with a payment overdue',
+  paid_in_last_90_days: 'money received in the last 90 days', open_invoice: 'an invoice waiting to be paid',
+}
+const REQ_TONE: Record<string, 'green' | 'amber' | 'red' | 'gray' | 'blue'> = { pending: 'amber', approved: 'amber', executed: 'red', refused: 'green', cancelled: 'gray', expired: 'gray' }
+const rupees = (paise?: number) => inr(((paise ?? 0) / 100).toFixed(2))
+const planTone = (t: Tenant): 'green' | 'amber' | 'red' | 'gray' | 'blue' =>
+  /lapsed|Cancelled/.test(t.plan_label ?? '') ? 'red' : t.subscription_status === 'past_due' ? 'amber' : t.subscription_status === 'trialing' ? 'blue' : t.subscription_status === 'active' ? 'green' : 'gray'
+const codeError = (e: unknown) => { const a = e as ApiError; return a.code === 'invalid_code' ? 'That code is wrong, or it was already used. Wait for the next one in your app.' : a.code === 'locked' ? 'Too many wrong codes. Wait a few minutes.' : a.message }
+
+function SixDigits({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return <input className="input tnum text-center text-xl font-bold tracking-[0.5em]" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={value} aria-label="Authenticator code"
+    onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, 6))} />
+}
+
+function DeleteModal({ t, onClose }: { t: Tenant; onClose: () => void }) {
+  const qc = useQueryClient(); const toast = useToast()
+  const me = useQuery({ queryKey: ['console-me'], queryFn: () => call<Me>('GET', '/admin/v1/auth/me'), staleTime: 60_000 })
+  const facts = useQuery({ queryKey: ['op-del-facts', t.id], queryFn: () => call<Money>('GET', `/api/v1/operator/businesses/${t.id}/deletion`) })
+  const [typed, setTyped] = useState(''); const [reason, setReason] = useState(''); const [code, setCode] = useState(''); const [err, setErr] = useState<string | null>(null)
+  const f = facts.data
+  const paying = !!f?.makes_money
+  const alone = me.data ? !me.data.other_admin : false
+  const go = useMutation({
+    mutationFn: () => call<{ deleted?: Record<string, number>; pending?: DelReq }>('POST', `/api/v1/operator/businesses/${t.id}/deletion`, { confirm_name: typed, reason: reason.trim(), code }),
+    onSuccess: (r) => {
+      qc.invalidateQueries({ queryKey: ['op-tenants'] }); qc.invalidateQueries({ queryKey: ['op-deletions'] })
+      toast(r.pending ? (alone ? 'Deletion requested. You can confirm it yourself after 24 hours.' : 'Deletion requested. The other admin must approve it.') : 'Business and all its data deleted'); onClose()
+    },
+    onError: (e) => { setErr(codeError(e)); setCode('') },
+  })
+  const ready = !!f && !f.pending_request && typed === t.name && reason.trim().length >= 10 && code.length === 6 && !go.isPending
+  return (
+    <Modal open onClose={onClose} title={paying ? 'Ask to delete a business that makes money' : 'Delete this business permanently?'}
+      footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn btn-danger" disabled={!ready} onClick={() => { setErr(null); go.mutate() }}>{go.isPending && <Spinner />} {paying ? 'Ask for approval' : 'Delete everything'}</button></>}>
+      <div className="space-y-4">
+        {facts.isLoading && <Skeleton className="h-16 rounded-xl" />}
+        {facts.error && <ErrorNote error={facts.error} retry={() => facts.refetch()} />}
+        {f && (
+          <div className={cx('rounded-xl px-3.5 py-3 text-sm', paying ? 'bg-danger-soft text-danger' : 'bg-surface2')}>
+            <div className="font-bold">{paying ? 'This business makes money.' : 'This business does not make money.'}</div>
+            <div className="mt-1">Plan: <b>{t.plan_label || f.plan || t.plan}</b>{f.status ? ` (${f.status.replace('_', ' ')})` : ''} · received in the last 90 days: <b>{rupees(f.received_90d_paise)}</b>
+              {f.open_invoices > 0 && <> · {f.open_invoices} open invoice{f.open_invoices > 1 ? 's' : ''} ({rupees(f.open_paise)})</>}</div>
+            {paying && <div className="mt-1">Because it has {f.reasons.map((r) => MONEY_WHY[r] ?? r.replace(/_/g, ' ')).join(', ')}, nothing is deleted now: {alone
+              ? 'you are the only admin, so you can confirm it yourself after 24 hours, with a new code.' : 'the other admin must approve it with their own code.'} A request ends by itself after 72 hours.</div>}
+          </div>)}
+        {f?.pending_request && <p className="text-sm font-semibold text-danger">A deletion of this business is already waiting ({f.pending_request.asked_by_username}, {ago(f.pending_request.asked_at)}). See Pending deletions.</p>}
+        <p className="text-sm">This erases <b>{t.name}</b> and all conversations, customers, products and prices, with no way back. Export the data first if it is needed.</p>
+        <Field label="Why is it being deleted?" hint="At least 10 characters. Kept on the platform's audit trail with your name."><textarea className="input min-h-[72px]" maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} autoFocus /></Field>
+        <Field label={`Type “${t.name}” to confirm`}><input maxLength={120} className="input" value={typed} onChange={(e) => setTyped(e.target.value)} /></Field>
+        <Field label="A fresh code from your authenticator app" hint="A code works once: if you just used one, wait for the next."><SixDigits value={code} onChange={setCode} /></Field>
+        {err && <p role="alert" className="text-sm font-semibold text-danger">{err}</p>}
+      </div>
+    </Modal>
+  )
+}
+
+function PendingDeletions() {
+  const qc = useQueryClient(); const toast = useToast()
+  const me = useQuery({ queryKey: ['console-me'], queryFn: () => call<Me>('GET', '/admin/v1/auth/me'), staleTime: 60_000 })
+  const q = useQuery({ queryKey: ['op-deletions'], queryFn: () => call<DelReq[]>('GET', '/api/v1/operator/deletions?limit=30'), refetchInterval: 20_000 })
+  const [acting, setActing] = useState<{ r: DelReq; what: 'approve' | 'refuse' } | null>(null)
+  const [code, setCode] = useState(''); const [note, setNote] = useState(''); const [err, setErr] = useState<string | null>(null)
+  const done = () => { qc.invalidateQueries({ queryKey: ['op-deletions'] }); qc.invalidateQueries({ queryKey: ['op-tenants'] }) }
+  const close = () => { setActing(null); setCode(''); setNote(''); setErr(null) }
+  const act = useMutation({
+    mutationFn: () => call('POST', `/api/v1/operator/deletions/${acting!.r.id}/${acting!.what}`, { code, note: note.trim() || null }),
+    onSuccess: () => { toast(acting?.what === 'approve' ? 'Approved: the business and all its data were deleted' : 'Refused: nothing was deleted'); close(); done() },
+    onError: (e) => { setErr(codeError(e)); setCode('') },
+  })
+  const cancel = useMutation({ mutationFn: (id: string) => call('POST', `/api/v1/operator/deletions/${id}/cancel`), onSuccess: () => { toast('Request cancelled'); done() }, onError: (e) => toast((e as Error).message, 'error') })
+  const rows = q.data ?? []
+  const open = rows.filter((r) => r.status === 'pending' || r.status === 'approved')
+  const recent = rows.filter((r) => r.status !== 'pending' && r.status !== 'approved').slice(0, 5)
+  if (!rows.length) return null
+  const alone = me.data ? !me.data.other_admin : false
+  return (
+    <section className="card card-pad space-y-3">
+      <div><h2 className="font-display text-lg font-bold">Pending deletions</h2>
+        <p className="text-[13.5px] text-muted">Businesses that make money are deleted only when the other admin approves{alone ? ' (alone: by you, 24 hours after asking)' : ''}. A request ends by itself after 72 hours.</p></div>
+      {!open.length && <p className="text-sm text-muted">Nothing is waiting.</p>}
+      {open.map((r) => {
+        const cooled = !r.cooling_off_until || new Date(r.cooling_off_until).getTime() <= Date.now()
+        const canApprove = !r.mine || (alone && cooled)
+        return (
+          <div key={r.id} className="flex flex-wrap items-start gap-3 rounded-xl border border-line/70 p-3">
+            <div className="min-w-0 flex-1 space-y-0.5">
+              <div className="font-bold">{r.business_name} <Badge tone="amber">waiting</Badge></div>
+              <div className="text-[13px]">“{r.reason}”</div>
+              <div className="text-[12.5px] text-muted">Asked by {r.mine ? 'you' : r.asked_by_username} {ago(r.asked_at)} · {(r.money.reasons ?? []).map((x) => MONEY_WHY[x] ?? x).join(', ')} · ends {ago(r.expires_at)}
+                {r.mine && alone && !cooled && r.cooling_off_until && <> · you can confirm it after {new Date(r.cooling_off_until).toLocaleString()}</>}
+                {r.mine && !alone && <> · waiting for the other admin</>}</div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {canApprove && <button className="btn btn-danger btn-sm" onClick={() => setActing({ r, what: 'approve' })}>{r.mine ? 'Confirm and delete' : 'Approve and delete'}</button>}
+              {!r.mine && <button className="btn btn-outline btn-sm" onClick={() => setActing({ r, what: 'refuse' })}>Refuse</button>}
+              <button className="btn btn-ghost btn-sm" disabled={cancel.isPending} onClick={() => cancel.mutate(r.id)}>Cancel request</button>
+            </div>
+          </div>)
+      })}
+      {recent.length > 0 && <div className="space-y-1 pt-1">{recent.map((r) => (
+        <div key={r.id} className="flex flex-wrap items-center gap-2 text-[13px] text-muted"><Badge tone={REQ_TONE[r.status] ?? 'gray'}>{r.status}</Badge>
+          <span className="font-semibold text-ink">{r.business_name}</span> asked by {r.asked_by_username}{r.decided_by_username ? `, ${r.status} by ${r.decided_by_username}` : ''} · {ago(r.decided_at ?? r.asked_at)}</div>))}</div>}
+      {acting && (
+        <Modal open onClose={close} title={acting.what === 'approve' ? `Delete ${acting.r.business_name}?` : `Refuse the deletion of ${acting.r.business_name}?`}
+          footer={<><button className="btn btn-ghost" onClick={close}>Back</button><button className={acting.what === 'approve' ? 'btn btn-danger' : 'btn btn-primary'} disabled={code.length !== 6 || act.isPending} onClick={() => { setErr(null); act.mutate() }}>{act.isPending && <Spinner />} {acting.what === 'approve' ? 'Approve and delete everything' : 'Refuse'}</button></>}>
+          <div className="space-y-4">
+            <p className="text-sm">{acting.what === 'approve' ? <>This erases <b>{acting.r.business_name}</b> and all its data, with no way back. Asked by {acting.r.mine ? 'you' : acting.r.asked_by_username}: “{acting.r.reason}”</> : <>Nothing is deleted. {acting.r.asked_by_username} sees that you refused.</>}</p>
+            <Field label="Note (optional)"><input className="input" maxLength={300} value={note} onChange={(e) => setNote(e.target.value)} /></Field>
+            <Field label="A fresh code from your authenticator app"><SixDigits value={code} onChange={setCode} /></Field>
+            {err && <p role="alert" className="text-sm font-semibold text-danger">{err}</p>}
+          </div>
+        </Modal>)}
+    </section>
+  )
+}
+
 function Tenants() {
   const toast = useToast(); const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
-  const [del, setDel] = useState<Schemas['TenantRow'] | null>(null)
-  const [typed, setTyped] = useState('')
-  const q = useQuery({ queryKey: ['op-tenants'], queryFn: () => ok(api.GET('/api/v1/operator/businesses')), refetchInterval: 15_000 })
+  const [del, setDel] = useState<Tenant | null>(null)
+  const q = useQuery({ queryKey: ['op-tenants'], queryFn: async () => (await ok(api.GET('/api/v1/operator/businesses'))) as Tenant[], refetchInterval: 15_000 })
   const patch = useMutation({ mutationFn: (v: { id: string; body: Schemas['TenantPatch'] }) => ok(api.PATCH('/api/v1/operator/businesses/{business_id}', { params: { path: { business_id: v.id } }, body: v.body })), onSuccess: () => qc.invalidateQueries({ queryKey: ['op-tenants'] }), onError: (e) => toast((e as Error).message, 'error') })
-  const remove = useMutation({
-    mutationFn: (t: Schemas['TenantRow']) => ok(api.DELETE('/api/v1/operator/businesses/{business_id}', { params: { path: { business_id: t.id }, query: { confirm_name: typed } } })),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['op-tenants'] }); setDel(null); setTyped(''); toast('Tenant and all its data deleted') }, onError: (e) => toast((e as Error).message, 'error'),
-  })
-  const exportIt = async (t: Schemas['TenantRow']) => {
+  const exportIt = async (t: Tenant) => {
     try {
       const data = await ok(api.GET('/api/v1/operator/businesses/{business_id}/export', { params: { path: { business_id: t.id } } }))
       const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
@@ -69,34 +193,32 @@ function Tenants() {
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Businesses" value={rows.length} icon={<Building2 className="h-4 w-4" />} sub={`${rows.filter((r) => r.status === 'active').length} active`} />
+        <Stat label="Businesses" value={rows.length} icon={<Building2 className="h-4 w-4" />} sub={`${rows.filter((r) => r.status === 'active').length} active · ${rows.filter((r) => r.makes_money).length} paying`} />
         <Stat label="Messages in, 24h" value={totals.in} icon={<Inbox className="h-4 w-4" />} tone="blue" />
         <Stat label="AI turns, 24h" value={totals.turns} icon={<Activity className="h-4 w-4" />} sub={totals.failed ? `${totals.failed} failed` : 'none failed'} tone={totals.failed ? 'red' : 'green'} />
         <Stat label="LLM cost, 24h" value={inr(totals.cost.toFixed(2))} icon={<CircleDollarSign className="h-4 w-4" />} tone="amber" />
       </div>
+      <PendingDeletions />
       <div className="flex justify-end"><button className="btn btn-primary" onClick={() => setAdding(true)}><Plus className="h-4 w-4" /> Onboard business</button></div>
       {q.error && <ErrorNote error={q.error} retry={() => q.refetch()} />}
       {q.isLoading ? <TableSkeleton rows={5} cols={5} /> : (
-        <Table head={['Business', 'Number', 'Status', 'AI', '24h', 'Needs owner', '']}>
+        <Table head={['Business', 'Plan', 'Number', 'Status', 'AI', '24h', 'Needs owner', '']}>
           {rows.map((t) => (
             <tr key={t.id} className="hover:bg-surface2/40">
-              <Td><div className="font-bold">{t.name}</div><div className="text-[12.5px] text-muted">{t.owner_phone ? fmtPhone(t.owner_phone) : '—'} · {t.plan}</div></Td>
+              <Td><div className="font-bold">{t.name}</div><div className="text-[12.5px] text-muted">{t.owner_phone ? fmtPhone(t.owner_phone) : '—'}</div></Td>
+              <Td className="whitespace-nowrap"><Badge tone={planTone(t)}>{t.plan_label || t.plan}</Badge>{t.makes_money && <div className="mt-1 text-[12px] font-semibold text-brand-ink">Paying</div>}</Td>
               <Td className="whitespace-nowrap">{t.numbers.length ? t.numbers.map((n) => <div key={n.display_phone} className="flex items-center gap-1.5 text-[13px]">{fmtPhone(n.display_phone)} <Badge tone={n.status === 'connected' ? 'green' : 'red'}>{n.status}</Badge>{n.quality && <Badge tone={n.quality === 'green' ? 'green' : n.quality === 'red' ? 'red' : 'amber'}>{n.quality}</Badge>}{n.channel === 'simulator' && <Badge tone="gray">test</Badge>}</div>) : <span className="text-muted">none</span>}</Td>
               <Td><select className="select !min-h-[34px] !w-auto !py-1 !text-[13px]" value={t.status} onChange={(e) => patch.mutate({ id: t.id, body: { status: e.target.value as any } })}>{['onboarding', 'active', 'paused', 'churned'].map((s) => <option key={s}>{s}</option>)}</select></Td>
               <Td><Switch checked={t.ai_enabled} onChange={(v) => patch.mutate({ id: t.id, body: { ai_enabled: v } })} label={`AI for ${t.name}`} /></Td>
               <Td className="text-[13px] tnum">{t.inbound_24h} in · {t.turns_24h} turns{t.failed_24h > 0 && <span className="ml-1 font-bold text-danger">{t.failed_24h} failed</span>}<div className="text-muted">{inr(t.cost_inr_24h.toFixed(2))}</div></Td>
               <Td>{t.open_handoffs > 0 ? <Badge tone="amber">{t.open_handoffs} open</Badge> : <span className="text-muted">—</span>}</Td>
-              <Td><div className="flex justify-end gap-1"><button className="btn btn-ghost btn-icon" title="Export data" onClick={() => exportIt(t)}><Download className="h-4 w-4" /></button><button className="btn btn-ghost btn-icon text-danger" title="Delete tenant" onClick={() => { setDel(t); setTyped('') }}><Trash2 className="h-4 w-4" /></button></div></Td>
+              <Td><div className="flex justify-end gap-1"><button className="btn btn-ghost btn-icon" title="Export data" onClick={() => exportIt(t)}><Download className="h-4 w-4" /></button><button className="btn btn-ghost btn-icon text-danger" title="Delete tenant" onClick={() => setDel(t)}><Trash2 className="h-4 w-4" /></button></div></Td>
             </tr>
           ))}
         </Table>
       )}
       {adding && <NewBusinessModal onClose={() => setAdding(false)} />}
-      <Modal open={!!del} onClose={() => setDel(null)} title="Delete this business permanently?"
-        footer={<><button className="btn btn-ghost" onClick={() => setDel(null)}>Cancel</button><button className="btn btn-danger" disabled={typed !== del?.name || remove.isPending} onClick={() => del && remove.mutate(del)}>{remove.isPending && <Spinner />} Delete everything</button></>}>
-        <p className="text-sm">This erases <b>{del?.name}</b> and all conversations, customers, products and prices, with no way back. Export the data first if it’s needed.</p>
-        <Field label={`Type “${del?.name}” to confirm`} className="mt-4"><input maxLength={120} className="input" value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus /></Field>
-      </Modal>
+      {del && <DeleteModal t={del} onClose={() => setDel(null)} />}
     </div>
   )
 }

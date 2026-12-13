@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, KeyRound, Mail, MessageCircle } from 'lucide-react'
 import { Field, Logo, Spinner } from '@/ui'
-import { ApiError, api, ok } from './adminApi'
+import { ApiError, api, call, ok } from './adminApi'
 import { session } from './session'
 
 type Channel = 'whatsapp' | 'email'
@@ -18,8 +18,8 @@ const REASONS: Record<string, string> = {
   locked: 'The console was locked recently.',
 }
 const CHANNELS: Record<Channel, { label: string; sentence: string; digits: number; icon: typeof Mail }> = {
-  whatsapp: { label: 'WhatsApp', sentence: "the founder's WhatsApp", digits: 6, icon: MessageCircle },
-  email: { label: 'Email', sentence: "the founder's email", digits: 8, icon: Mail },
+  whatsapp: { label: 'WhatsApp', sentence: 'your WhatsApp', digits: 6, icon: MessageCircle },
+  email: { label: 'Email', sentence: 'your email', digits: 8, icon: Mail },
 }
 const RESEND_S = 30
 
@@ -33,18 +33,20 @@ function readSaved(): Saved | null {
 }
 function writeSaved(s: Saved | null) { try { if (s) sessionStorage.setItem(KEY, JSON.stringify(s)); else sessionStorage.removeItem(KEY) } catch { /* private mode: a refresh starts again */ } }
 
-function CodeInput({ value, onChange, label, digits }: { value: string; onChange: (v: string) => void; label: string; digits: number }) {
+function CodeInput({ value, onChange, label, digits, focus = true }: { value: string; onChange: (v: string) => void; label: string; digits: number; focus?: boolean }) {
   return (
     <Field label={label}>
-      <input className="input tnum text-center text-2xl font-bold tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code" maxLength={digits} autoFocus
+      <input className="input tnum text-center text-2xl font-bold tracking-[0.4em]" inputMode="numeric" autoComplete="one-time-code" maxLength={digits} autoFocus={focus}
         value={value} onChange={(e) => onChange(e.target.value.replace(/\D/g, '').slice(0, digits))} aria-label={label} />
     </Field>
   )
 }
 
-/** The authenticator code opens the console when the sign-in is routine. When it is not (a new browser or place, wrong codes, a lock, the first sign-in) one or two
- *  more codes are asked for, on the founder's WhatsApp and email. Every wrong answer looks the same, so nobody can tell from here what is right. */
+/** Your username and authenticator code open the console when the sign-in is routine (ADR 0085). When it is not (a new browser or place, wrong codes, a lock,
+ *  the first sign-in) one or two more codes are asked for, on your own WhatsApp and email. A wrong username and a wrong code look the same, so nobody can tell
+ *  from here what is right. */
 export default function Login({ onDone }: { onDone: () => void }) {
+  const [username, setUsername] = useState('')
   const [totp, setTotp] = useState('')
   const [progress, setProgress] = useState<Progress | null>(null)
   const [saved, setSaved] = useState<Saved | null>(() => readSaved())
@@ -91,7 +93,8 @@ export default function Login({ onDone }: { onDone: () => void }) {
   const finish = (r: SignedIn) => { writeSaved(null); session.set(r.access_token, r.expires_in); onDone() }
   const handle = (r: Answer) => { if ('access_token' in r) { finish(r); return } keep(r, saved); pick(r); setAsked(null); setCode('') }
 
-  const signIn = () => run(async () => handle(await ok(api.POST('/admin/v1/auth/sign-in', { body: { code: totp } })) as Answer))
+  const signIn = () => run(async () => handle(await call<Answer>('POST', '/admin/v1/auth/sign-in', { username: username.trim().toLowerCase(), code: totp })))
+  const nameOk = /^[a-z0-9._-]{3,32}$/.test(username.trim().toLowerCase())
   const sendCode = (ch: Channel) => run(async () => {
     if (!progress) return
     await ok(api.POST('/admin/v1/auth/step-up/send', { body: { ticket: progress.ticket, channel: ch } }))
@@ -114,7 +117,7 @@ export default function Login({ onDone }: { onDone: () => void }) {
         <div>
           <h1 className="font-display text-2xl font-extrabold">{restoring ? 'One moment' : title}</h1>
           <p className="mt-1 text-[14.5px] text-muted">
-            {!progress && !restoring && 'Open your authenticator app and enter the 6-digit code it shows for ChatDeal Admin.'}
+            {!progress && !restoring && 'Enter your username, then the 6-digit code your authenticator app shows for ChatDeal Admin.'}
             {progress && `${(progress.reason && REASONS[progress.reason]) || 'This sign-in looks unusual.'} ${progress.needs >= 2 ? 'We need a code on both your WhatsApp and your email.' : 'We need one code, on your WhatsApp or your email.'}`}
           </p>
         </div>
@@ -123,8 +126,12 @@ export default function Login({ onDone }: { onDone: () => void }) {
 
         {!restoring && !progress && (
           <>
-            <CodeInput value={totp} onChange={setTotp} label="Authenticator code" digits={6} />
-            <button className="btn btn-primary btn-lg w-full" disabled={totp.length !== 6 || busy} onClick={signIn}>{busy ? <Spinner /> : <KeyRound className="h-5 w-5" />} Open the console</button>
+            <Field label="Username">
+              <input className="input" autoComplete="username" autoCapitalize="none" spellCheck={false} maxLength={32} value={username} aria-label="Username" autoFocus
+                onChange={(e) => setUsername(e.target.value.replace(/\s/g, ''))} />
+            </Field>
+            <CodeInput value={totp} onChange={setTotp} label="Authenticator code" digits={6} focus={false} />
+            <button className="btn btn-primary btn-lg w-full" disabled={!nameOk || totp.length !== 6 || busy} onClick={signIn}>{busy ? <Spinner /> : <KeyRound className="h-5 w-5" />} Open the console</button>
           </>
         )}
 
@@ -166,7 +173,7 @@ export default function Login({ onDone }: { onDone: () => void }) {
         )}
 
         {error && <p role="alert" className="rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm font-semibold text-danger">{error}</p>}
-        <p className="text-[12.5px] text-muted">No authenticator yet? It is set up once with the person running the platform: <code>python -m salesai admin-enroll</code> shows a QR code to scan.</p>
+        <p className="text-[12.5px] text-muted">No authenticator yet? It is set up once with the person running the platform: <code>python -m salesai admin-enroll --admin 1</code> (or <code>--admin 2</code>) shows your QR code to scan.</p>
       </div>
     </main>
   )

@@ -79,7 +79,7 @@ async def test_the_demo_setting_that_accepts_any_code_never_applies_here(world, 
     phone, secret = await make_admin(world)
     monkeypatch.setattr(world.rt.settings, "otp_accept_any", True)
     assert (await sign_in(client, world.rt, secret)).status_code == 401           # even the right authenticator code: the demo setting switches the console off
-    assert (await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})).status_code == 401
+    assert (await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})).status_code == 401
 
 
 # ---------------------------------------------------------------- the authenticator code
@@ -87,7 +87,7 @@ async def test_the_demo_setting_that_accepts_any_code_never_applies_here(world, 
 async def test_a_wrong_authenticator_code_is_refused_and_five_lock_the_account(world, client):
     phone, secret = await make_admin(world)
     for _ in range(5):
-        assert (await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})).status_code == 401
+        assert (await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})).status_code == 401
     assert (await sign_in(client, world.rt, secret)).status_code == 429          # even the right code is refused while locked
     assert (await sign_in(client, world.rt, secret, steps_ahead=1)).status_code == 429
     async with world.rt.db.console_tx() as c:                                      # the lock ends
@@ -114,9 +114,9 @@ async def test_a_ticket_works_once(world, client):
 
 
 async def test_the_authenticator_secret_is_in_the_deployment_and_never_in_the_database(world):
-    """ADR 0056: the secret is FOUNDER_TOTP_SECRET. The database keeps only state, so a wiped or restored database loses nothing."""
+    """ADR 0056: the secret is ADMIN_1_TOTP_SECRET. The database keeps only state, so a wiped or restored database loses nothing."""
     phone, secret = await make_admin(world)
-    assert secret == world.rt.settings.founder_totp_secret
+    assert secret == world.rt.settings.admin_1_totp_secret
     async with world.rt.db.console_tx() as c:
         row = (await (await c.execute("SELECT * FROM admin_credentials WHERE account_id=(SELECT id FROM accounts WHERE phone=%s)", (phone,))).fetchone())
         everything = " ".join(str(v) for r in await (await c.execute("SELECT * FROM admin_credentials")).fetchall() for v in r.values())
@@ -136,7 +136,7 @@ async def test_changing_the_secret_in_the_deployment_replaces_it_at_once(world, 
     tokens = await admin_login(client, world.rt, phone, old)
     from salesai.modules.auth import totp
     new = totp.new_secret()
-    monkeypatch.setattr(world.rt.settings, "founder_totp_secret", new)
+    monkeypatch.setattr(world.rt.settings, "admin_1_totp_secret", new)
     assert (await client.get(f"{V1}/operator/businesses", headers=bearer(tokens))).status_code == 401      # the session ends: the identity changed
     assert (await sign_in(client, world.rt, old, steps_ahead=1)).status_code == 401
     assert (await sign_in(client, world.rt, new, steps_ahead=1)).status_code == 200
@@ -186,7 +186,7 @@ async def test_an_address_allowlist_can_restrict_the_console(world, client, monk
     outside = {**bearer(tokens), "X-Forwarded-For": "198.51.100.7"}
     inside = {**bearer(tokens), "X-Forwarded-For": "203.0.113.50"}
     assert (await client.get(f"{V1}/operator/businesses", headers=outside)).status_code == 403
-    assert (await client.post(f"{A1}/auth/sign-in", json={"code": "000000"}, headers={"X-Forwarded-For": "198.51.100.7"})).status_code == 403
+    assert (await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"}, headers={"X-Forwarded-For": "198.51.100.7"})).status_code == 403
     assert (await client.get(f"{V1}/operator/businesses", headers=inside)).status_code == 200
     assert (await client.get(f"{V1}/operator/businesses", headers={**bearer(tokens), "X-Forwarded-For": "2001:db8::1"})).status_code == 200
 
@@ -232,7 +232,7 @@ async def test_admin_cross_origin_calls_are_allowed_only_from_the_admin_origin(r
 
 def _settings(**kw) -> Settings:
     """Settings as a container would see them: only what it is given, not what the rest of the suite put in this process."""
-    base = dict(role="admin", founder_phone="+919999900000", founder_email="founder@chatdeal.example", founder_totp_secret="JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+    base = dict(role="admin", admin_1_username="founder", admin_1_phone="+919999900000", admin_1_email="founder@chatdeal.example", admin_1_totp_secret="JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
                 admin_email_from="ChatDeal Access <access@chatdeal.example>", ses_region="ap-south-1", master_key="MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=", jwt_secret="j" * 32, otp_secret="o" * 32,
                 admin_jwt_secret="a" * 32, database_url="postgresql://x/x", pricing_database_url="postgresql://x/x",
                 system_database_url="postgresql://x/x", console_database_url="postgresql://x/x", migration_database_url="postgresql://x/x")

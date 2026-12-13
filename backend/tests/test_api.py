@@ -398,10 +398,12 @@ async def test_export_and_hard_delete_remove_every_trace(world, client, pg_urls)
     await settle(world, shop, phone)
     exp = (await client.get(f"{V1}/operator/businesses/{shop.business_id}/export", headers=hdr(op))).json()
     assert exp["products"] and exp["messages"] and "812.34" not in str(exp)
-    r = await client.delete(f"{V1}/operator/businesses/{shop.business_id}", headers=hdr(op), params={"confirm_name": "wrong"})
+    from tests.admin_helpers import fresh_code
+    why = "The owner asked us to close the shop"
+    r = await client.post(f"{V1}/operator/businesses/{shop.business_id}/deletion", headers=hdr(op), json={"confirm_name": "wrong", "reason": why, "code": await fresh_code(world)})
     assert r.status_code == 422
-    r = await client.delete(f"{V1}/operator/businesses/{shop.business_id}", headers=hdr(op), params={"confirm_name": "Doomed Shop"})
-    assert r.status_code == 200 and r.json()["deleted"]["businesses"] == 1
+    r = await client.post(f"{V1}/operator/businesses/{shop.business_id}/deletion", headers=hdr(op), json={"confirm_name": "Doomed Shop", "reason": why, "code": await fresh_code(world)})
+    assert r.status_code == 200 and r.json()["deleted"]["businesses"] == 1          # a shop that makes no money goes at once (ADR 0086)
     async with await psycopg.AsyncConnection.connect(pg_urls["super"], autocommit=True, row_factory=psycopg.rows.dict_row) as c:   # superuser: sees everything
         for t in ("conversations", "messages", "customers", "products", "turns", "jobs", "outbox"):
             n = (await (await c.execute(f"SELECT count(*) AS n FROM {t} WHERE business_id=%s", (shop.business_id,))).fetchone())["n"]  # noqa: S608

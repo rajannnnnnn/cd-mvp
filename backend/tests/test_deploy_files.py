@@ -22,14 +22,14 @@ DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
 PARTS = ("migrate", "web", "gateway", "agent", "admin")
 
 SECRETS = {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "META_APP_SECRET", "META_VERIFY_TOKEN", "PLATFORM_WA_ACCESS_TOKEN",
-           "OPENAI_COMPAT_API_KEY", "ANTHROPIC_API_KEY", "SMTP_PASSWORD", "ADMIN_JWT_SECRET", "FOUNDER_TOTP_SECRET", "SES_SECRET_ACCESS_KEY"}
+           "OPENAI_COMPAT_API_KEY", "ANTHROPIC_API_KEY", "SMTP_PASSWORD", "ADMIN_JWT_SECRET", "ADMIN_1_TOTP_SECRET", "ADMIN_2_TOTP_SECRET", "SES_SECRET_ACCESS_KEY"}
 
 # What each service may hold. This table is the architecture, written as a test: a secret added to a service must be added here
 # deliberately, with a reason.
 EXPECTED_SECRETS: dict[str, set[str]] = {
     "migrate/migrate": set(),
     "web/api": {"JWT_SECRET", "OTP_SECRET"},                                   # no master key and no admin secret: the public app cannot reach the console (ADR 0028)
-    "admin/api": {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "ADMIN_JWT_SECRET", "FOUNDER_TOTP_SECRET", "SMTP_PASSWORD", "SES_SECRET_ACCESS_KEY"},   # the console: master key for a pilot number by hand, its own secret, the founder's authenticator secret, and what it needs to email a sign-in code (ADR 0056)
+    "admin/api": {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "ADMIN_JWT_SECRET", "ADMIN_1_TOTP_SECRET", "ADMIN_2_TOTP_SECRET", "SMTP_PASSWORD", "SES_SECRET_ACCESS_KEY"},   # the console: master key for a pilot number by hand, its own secret, the admins' authenticator secrets (ADR 0085), and what it needs to email a sign-in code (ADR 0056)
     "admin/site": set(),
     "web/scheduler": {"PLATFORM_WA_ACCESS_TOKEN", "SMTP_PASSWORD", "SES_SECRET_ACCESS_KEY"},            # platform alerts: email to the founder, and Critical on WhatsApp (ADR 0029)
     "gateway/receive": {"META_APP_SECRET", "META_VERIFY_TOKEN"},
@@ -42,7 +42,7 @@ EXPECTED_SECRETS: dict[str, set[str]] = {
 }
 
 DUMMY = {
-    "FOUNDER_PHONE": "+919876543210", "FOUNDER_EMAIL": "founder@example.com", "FOUNDER_TOTP_SECRET": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+    "ADMIN_1_USERNAME": "founder", "ADMIN_1_PHONE": "+919876543210", "ADMIN_1_EMAIL": "founder@example.com", "ADMIN_1_TOTP_SECRET": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
     "ADMIN_EMAIL_FROM": "ChatDeal Access <access@example.com>", "SES_REGION": "ap-south-1", "ENV": "production", "MASTER_KEY": "a" * 43 + "=", "JWT_SECRET": "j" * 40, "OTP_SECRET": "o" * 40, "META_APP_SECRET": "m" * 24,
     "META_VERIFY_TOKEN": "v" * 24, "PLATFORM_WA_ACCESS_TOKEN": "EAAplatformtoken", "OPENAI_COMPAT_API_KEY": "gsk_example",
     "ANTHROPIC_API_KEY": "sk-ant-example", "OPENAI_COMPAT_BASE_URL": "https://llm.example/v1", "LLM_PROVIDER": "openai_compat",
@@ -71,7 +71,7 @@ def _resolve(key: str, template: Any) -> str:
     if default:
         return default
     if default == "":                                                              # optional: empty unless it is a value the .env supplies
-        return DUMMY.get(key, "") if key in SECRETS | {"OPENAI_COMPAT_BASE_URL", "SES_REGION"} else ""
+        return DUMMY.get(key, "x") if key == "S3_BUCKET" else DUMMY.get(key, "") if key in SECRETS | {"OPENAI_COMPAT_BASE_URL", "SES_REGION"} else ""   # the one command always asks for the bucket
     return DB_URL if key.endswith("_DATABASE_URL") else DUMMY.get(key, "x")       # required: the .env supplies it
 
 
@@ -103,15 +103,17 @@ def test_every_service_holds_exactly_the_secrets_its_component_needs(sid, svc, p
 def test_only_the_agents_turn_worker_gets_the_login_that_can_read_floor_prices(sid, svc, part):
     """INV-1: price_floors is readable by one database role. A breach of any other part must not be able to read a floor, so the
     role's login is given to the one service that decides turns and to none other."""
-    has_it = "PRICING_DATABASE_URL" in (svc.get("environment") or {})
-    assert has_it == (sid == "agent/agent"), f"{sid}: pricing login {'present' if has_it else 'absent'}"
-    assert _settings_for(svc).reads_floors == has_it                              # and the application agrees about who needs it
+    has_it = bool((svc.get("environment") or {}).get("PRICING_DATABASE_URL"))      # blanked ("") is not given (ADR 0079)
+    # founder, 13 Dec 2026: the migrate job also holds it (it runs the login-separation check, ADR 0083); no running part does
+    assert has_it == (sid in ("agent/agent", "migrate/migrate")), f"{sid}: pricing login {'present' if has_it else 'absent'}"
+    assert _settings_for(svc).reads_floors == (has_it and sid != "migrate/migrate")   # the migrate job holds it to check separation, never to decide turns
+                                 # and the application agrees about who needs it
 
 
 @pytest.mark.parametrize("sid,svc,part", RUNNABLE, ids=[r[0] for r in RUNNABLE])
 def test_every_variable_a_service_passes_is_a_real_setting(sid, svc, part):
-    known = {n.upper() for n in Settings.model_fields} | {"WORKER_CONCURRENCY"}
-    unknown = {k for k in (svc.get("environment") or {}) if k not in known}
+    known = {n.upper() for n in Settings.model_fields} | {"WORKER_CONCURRENCY", "SETTINGS_FILE", "SCHEMA_OWNER_DATABASE_URL"}      # read by dbsetup itself
+    unknown = {k for k, v in (svc.get("environment") or {}).items() if k not in known and v != ""}   # a blanked one passes nothing (ADR 0079)
     assert not unknown, f"{sid} passes settings the application does not know (typo?): {sorted(unknown)}"
 
 
@@ -206,16 +208,13 @@ def test_the_consoles_image_is_built_from_the_consoles_own_bundle():
     assert "build:admin" in docker and "dist-admin" in docker and "Caddyfile.admin" in docker
 
 
-def test_the_one_machine_stack_also_gives_the_floor_login_only_to_the_services_that_decide_turns():
-    doc = yaml.safe_load((DEPLOY / "docker-compose.yml").read_text())
-    holders = {n for n, svc in doc["services"].items() if "PRICING_DATABASE_URL" in (svc.get("environment") or {})}
-    assert holders == {"worker", "seed"}, holders
+# (the one-machine deploy/docker-compose.yml was removed in ADR 0081: the per-part test above checks every part's compose file for INV-1)
 
 
 @pytest.mark.parametrize("sid,svc,part", RUNNABLE, ids=[r[0] for r in RUNNABLE])
 def test_only_the_console_is_given_the_login_that_reads_admin_sign_in_secrets(sid, svc, part):
     """ADR 0043: admin credentials and sessions are readable by app_console alone, so a breach of the web, gateway or agent part cannot read them."""
-    assert ("CONSOLE_DATABASE_URL" in (svc.get("environment") or {})) == (sid == "admin/api"), sid
+    assert bool((svc.get("environment") or {}).get("CONSOLE_DATABASE_URL")) == (sid in ("admin/api", "migrate/migrate")), sid   # migrate: the separation check (ADR 0083), founder 13 Dec 2026
 
 
 def test_the_stand_in_wiring_script_only_writes_settings_each_part_documents_and_passes_on():
@@ -262,7 +261,7 @@ def test_compose_is_always_given_a_copy_without_the_notes():
     sh = (scripts / "stack.sh").read_text()
     assert "CHATDEAL_SETTINGS=" in sh and 'clean="$(mktemp)"' in sh and '> "$here/.env.compose"' not in sh
     cleaned = _clean((DEPLOY / ".env.example").read_text())
-    assert cleaned["FOUNDER_PHONE"] == "" and cleaned["ALLOW_IPS"] == "0.0.0.0/0 ::/0" and cleaned["APP_ENV"] == "dev"
+    assert cleaned["ADMIN_1_PHONE"] == "" and cleaned["ALLOW_IPS"] == "0.0.0.0/0 ::/0" and cleaned["APP_ENV"] == "dev"
     assert not any("#" in v for v in cleaned.values())
 
 

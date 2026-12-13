@@ -1,5 +1,5 @@
 # THE ONE COMMAND behind chatdeal.ps1 (ADR 0071). Simple on purpose:
-#   1. on the chatdeal-mvp-launch-ready branch, pull
+#   1. on the develop-v2 branch, pull
 #   2. ONE settings file, deploy\.env (never an .env.example). The keys only a person has are asked for together, at the start:
 #      the LLM API key, the database URL, the S3 bucket name, the S3 access key, the S3 secret key. Everything else is made here.
 #   3. code changed since the last build (a pull brought something, or the first run): remove the containers and images and build once,
@@ -13,7 +13,7 @@ param([switch]$NoPull, [string]$LlmKey = '', [switch]$MigrateOnly)
 $ErrorActionPreference = 'Continue'
 Set-Location (Join-Path $PSScriptRoot '..')
 [Environment]::CurrentDirectory = (Get-Location).Path
-$Branch = 'chatdeal-mvp-launch-ready'
+$Branch = 'develop-v2'
 $all = 'deploy\.env'
 . (Join-Path $PSScriptRoot 'settings.ps1')
 if ((Test-Path 'deploy\all.env') -and -not (Test-Path $all)) { Move-Item 'deploy\all.env' $all; Write-Host 'Moved deploy\all.env to deploy\.env (its new name).' -ForegroundColor Yellow }
@@ -75,6 +75,10 @@ function Save-All {      # always in the layout of deploy\.env.example: groups, 
   $script:dirty = $false
 }
 $S = Read-All; $dirty = $false
+# The console's admins were FOUNDER_PHONE / _EMAIL / _TOTP_SECRET (ADR 0056); they are admin 1 now (ADR 0085). An older file is renamed once, values kept;
+# admin 1 gets the username 'founder' until a person changes it.
+foreach ($p in 'PHONE', 'EMAIL', 'TOTP_SECRET') { if (-not (Get-S "ADMIN_1_$p") -and (Get-S "FOUNDER_$p")) { Set-S "ADMIN_1_$p" (Get-S "FOUNDER_$p") } }
+if ((Get-S 'ADMIN_1_PHONE') -and -not (Get-S 'ADMIN_1_USERNAME')) { Set-S 'ADMIN_1_USERNAME' 'founder' }
 
 # Older installations kept settings in deploy\<part>\.env, and those won over deploy\.env, so a value put in the common file was
 # silently ignored. Bring in once what the one file does not have yet (the one file always wins), then put the old files aside.
@@ -128,7 +132,7 @@ if ($dbUrl -notmatch '^postgres(ql)?://') { Say "The database URL must start wit
 # asked keys and the optional person settings below) and the secrets that must survive a restart (MASTER_KEY encrypts the shops'
 # WhatsApp tokens: a new one would disconnect every shop). The database logins are re-applied on the server by the migration every run.
 # Everything else is computed fresh below. Nothing is ever copied from an example.
-$person = @($ask.Keys) + @('FOUNDER_PHONE', 'FOUNDER_EMAIL', 'FOUNDER_TOTP_SECRET', 'ADMIN_EMAIL_FROM', 'ADMIN_ALLOWED_ORIGINS', 'ALERT_EMAIL_TO', 'ALERT_EMAIL_FROM',
+$person = @($ask.Keys) + @('ADMIN_1_USERNAME', 'ADMIN_1_PHONE', 'ADMIN_1_EMAIL', 'ADMIN_1_TOTP_SECRET', 'ADMIN_2_USERNAME', 'ADMIN_2_PHONE', 'ADMIN_2_EMAIL', 'ADMIN_2_TOTP_SECRET', 'ADMIN_EMAIL_FROM', 'ADMIN_ALLOWED_ORIGINS', 'ALERT_EMAIL_TO', 'ALERT_EMAIL_FROM',
   'CLIENT_EMAIL_FROM', 'EMAIL_TRANSPORT', 'SES_REGION', 'SES_ACCESS_KEY_ID', 'SES_SECRET_ACCESS_KEY', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_SECURITY', 'SMTP_USERNAME',
   'SMTP_PASSWORD', 'VISION_API_KEY', 'BRAND', 'CONTACT_EMAIL', 'INVOICE_SELLER_NAME', 'INVOICE_SELLER_ADDRESS', 'INVOICE_SELLER_GSTIN', 'PAYMENT_PROVIDER')
 $secrets = @('JWT_SECRET', 'OTP_SECRET', 'ADMIN_JWT_SECRET', 'MASTER_KEY', 'META_APP_SECRET', 'META_VERIFY_TOKEN',
@@ -180,8 +184,8 @@ $simEnv = [System.IO.File]::ReadAllLines((Resolve-Path 'tools\meta-sim\.env')) |
 $S = Read-All
 Set-S 'META_SDK_ORIGIN' "http://localhost:$simPort"; if ($dirty) { Save-All }
 
-# the founder console needs the founder's own four settings; without them it is not started (nobody else can fill them in)
-$founder = -not (@('FOUNDER_PHONE', 'FOUNDER_EMAIL', 'ADMIN_EMAIL_FROM') | Where-Object { -not (Get-S $_) })      # the authenticator secret is made by stack.ps1 admin, with its QR code
+# the console needs admin 1's own settings (ADR 0085); without them it is not started (nobody else can fill them in). Admin 2 is optional.
+$founder = -not (@('ADMIN_1_USERNAME', 'ADMIN_1_PHONE', 'ADMIN_1_EMAIL', 'ADMIN_EMAIL_FROM') | Where-Object { -not (Get-S $_) })      # the authenticator secrets are made by stack.ps1 admin, with their QR codes
 $parts = @('web', 'gateway', 'agent') + $(if ($founder) { @('admin') } else { @() })
 
 # ---------------------------------------------------------------- 3. build only when the code changed
@@ -239,7 +243,7 @@ foreach ($p in @('migrate') + $parts) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
 }
-if (-not $founder) { Section 'admin' "not started: the founder's settings are empty (FOUNDER_PHONE, FOUNDER_EMAIL, ADMIN_EMAIL_FROM)" 'Yellow' }
+if (-not $founder) { Section 'admin' "not started: admin 1's settings are empty (ADMIN_1_USERNAME, ADMIN_1_PHONE, ADMIN_1_EMAIL, ADMIN_EMAIL_FROM)" 'Yellow' }
 
 # ---------------------------------------------------------------- 5. a message from a pretend phone reaches the product
 Section 'Message path' 'a message from a phone reaches the product'

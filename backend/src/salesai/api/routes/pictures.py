@@ -8,7 +8,6 @@ from typing import Annotated, Any
 
 import psycopg.errors as pgerr
 from fastapi import APIRouter, File, Form, Query, Response, UploadFile
-from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from salesai.api.deps import RT, Owner, Tenant, tx
@@ -54,7 +53,7 @@ COLS = ("id, business_id, product_id, storage, object_key, content_type, size_by
 
 
 async def _out(rt: Any, rows: list[dict[str, Any]]) -> list[PictureOut]:
-    return [PictureOut(id=r["id"], product_id=r["product_id"], description=r["description"], is_welcome=r["is_welcome"], url=await rt.media.link(r),
+    return [PictureOut(id=r["id"], product_id=r["product_id"], description=r["description"], is_welcome=r["is_welcome"], url=rt.media.app_link(r),
                        content_type=r["content_type"], size_bytes=r["size_bytes"], ai_description=r["ai_description"], ai_status=r["ai_status"],
                        ai_fits_note=r["ai_fits_note"], ai_unsuitable=r["ai_unsuitable"]) for r in rows]
 
@@ -204,6 +203,6 @@ async def media_file(picture_id: uuid.UUID, rt: RT, e: Annotated[int, Query()], 
         row = await (await c.execute("SELECT id, storage, object_key, data, content_type FROM media_images WHERE id=%s", (picture_id,))).fetchone()
     if row is None:
         raise ApiError(404, "not_found", "That picture no longer exists.")
-    if row["storage"] == "s3":
-        return RedirectResponse(await rt.media.link(row), status_code=302)
-    return Response(content=bytes(row["data"]), media_type=row["content_type"], headers={"Cache-Control": "private, max-age=3600"})
+    # the bytes themselves, from S3 or the database: the app shows pictures from its own address (its policy allows images from 'self' only;
+    # a redirect to the bucket was blocked, so a picture uploaded in onboarding did not show). WhatsApp keeps the bucket's presigned link.
+    return Response(content=await rt.media.read(row), media_type=row["content_type"], headers={"Cache-Control": "private, max-age=3600"})

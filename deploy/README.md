@@ -36,7 +36,7 @@ cd ../admin       && docker compose --env-file ../.env up -d --build
 Each container checks what it depends on before it serves (the database, the model, S3, Meta); `docker compose --env-file ../.env ps`
 shows each one healthy, and `logs` says what is missing when one is not.
 
-**The console's second factor**, once per secret: make `FOUNDER_TOTP_SECRET` before the first start
+**The console's second factor**, once per secret: make `ADMIN_1_TOTP_SECRET` before the first start
 (`docker run --rm chatdeal-backend:local admin-enroll --new-secret` prints it with its QR code), then, after `up`, from `deploy/admin`:
 `docker compose --env-file ../.env exec api python -m salesai admin-enroll --show` (the QR again) and
 `... admin-enroll --check <the app's 6-digit code>` (0 = your phone holds the right key).

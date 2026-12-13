@@ -114,9 +114,16 @@ class Settings(BaseSettings):
     # --- the admin plane (ADR 0028): the founder's console is its own application on its own origin
     admin_jwt_secret: str = Field("", description="at least 32 characters, different from JWT_SECRET. Admin part only")
     admin_session_minutes: int = 30           # how long a console session lasts; there is no refresh, only a fresh authenticator code
-    founder_phone: str = Field("", description="the one founder's WhatsApp number, set at deployment; the only number the console ever admits (ADR 0047). Admin part only")
-    founder_email: str = Field("", description="the founder's email: the second out-of-band channel for the console sign-in (ADR 0056). Admin part only")
-    founder_totp_secret: str = Field("", description="the founder's authenticator secret (base32, from `python -m salesai admin-enroll --new-secret`); the database never holds it. Admin part only")
+    # The console's people: exactly one or two admins, each four settings, all in the environment (ADR 0085; was FOUNDER_* in ADR 0056). Admin 1 is
+    # required by the console part; admin 2 is all four or none. ADMIN_3_* (or any other number) stops start-up: there is never a third.
+    admin_1_username: str = Field("", description="admin 1's sign-in name, lowercase a-z 0-9 . _ - (3 to 32); shown on every audit line. Admin part only")
+    admin_1_phone: str = Field("", description="admin 1's WhatsApp number: the elevated-login code goes here (ADR 0047, 0085). Admin part only")
+    admin_1_email: str = Field("", description="admin 1's email: the second out-of-band channel for a console sign-in (ADR 0056, 0085). Admin part only")
+    admin_1_totp_secret: str = Field("", description="admin 1's authenticator secret (base32, `python -m salesai admin-enroll --admin 1 --new-secret`); the database never holds it. Admin part only")
+    admin_2_username: str = Field("", description="admin 2's sign-in name (optional: all four ADMIN_2_* or none)")
+    admin_2_phone: str = Field("", description="admin 2's WhatsApp number (optional: all four ADMIN_2_* or none)")
+    admin_2_email: str = Field("", description="admin 2's email (optional: all four ADMIN_2_* or none)")
+    admin_2_totp_secret: str = Field("", description="admin 2's authenticator secret (optional: all four ADMIN_2_* or none)")
     admin_email_from: str = Field("", description="the sender of the console's sign-in code emails, e.g. ChatDeal Access <access@yourcompany.example>; verified in SES. Admin part only")
     admin_geo_city_header: str = Field("", description="the proxy's header carrying the visitor's city (Cloudflare: CF-IPCity), recorded on each console session; empty = not recorded")
     admin_geo_region_header: str = Field("", description="the proxy's header carrying the visitor's region (Cloudflare: CF-Region), recorded on each console session; empty = not recorded")
@@ -202,6 +209,7 @@ class Settings(BaseSettings):
     client_email_from_support: str = Field("", description="sender for support-request mail, e.g. support@yourcompany.example; empty = CLIENT_EMAIL_FROM")
     client_email_from_account: str = Field("", description="sender for account mail (deletion notices); empty = CLIENT_EMAIL_FROM")
     client_email_from_updates: str = Field("", description="sender for product notices; empty = CLIENT_EMAIL_FROM")
+    client_email_from_codes: str = Field("", description="sender for codes that prove a business email, e.g. authenticator@yourcompany.example (ADR 0084); empty = CLIENT_EMAIL_FROM")
     client_email_bcc_billing: str = Field("", description="a real mailbox that gets a hidden copy of billing mail (mail sent through SES never reaches a Google Sent folder)")
     client_email_bcc_support: str = Field("", description="a real mailbox that gets a hidden copy of support mail, e.g. the Google Workspace support@ inbox")
     client_email_bcc_account: str = ""
@@ -217,6 +225,7 @@ class Settings(BaseSettings):
     s3_secret_access_key: str = Field("", description="secret for S3_ACCESS_KEY_ID. Web and gateway parts")
     s3_endpoint_url: str = Field("", description="only for an S3-compatible store that is not AWS (e.g. Cloudflare R2, MinIO)")
     s3_prefix: str = Field("pictures", description="folder inside the bucket")
+    s3_invoice_prefix: str = Field("invoices", description="folder inside the same bucket for invoice PDFs (ADR 0084). Web part")
     media_public_url: str = Field("", description="MEDIA_STORAGE=db only: the address the phone simulator reaches the API on. Empty = SITE_URL")
     # picture understanding (ADR 0065): optional; without a key pictures are still sent, described only by the business's own words
     vision_provider: Literal["none", "openai_compat"] = Field("openai_compat", description="who reads the pictures; none = off")
@@ -278,32 +287,67 @@ class Settings(BaseSettings):
             raise ValueError("MASTER_KEY must decode to exactly 32 bytes")
         return v
 
-    @field_validator("founder_phone")
+    @model_validator(mode="before")
     @classmethod
-    def _founder_phone_is_a_number(cls, v: str) -> str:
+    def _never_a_third_admin(cls, data: Any) -> Any:
+        """ADR 0085: the console has at most two admins. A setting for any other number (ADMIN_3_PHONE, ADMIN_0_EMAIL, ...) in the environment or
+        given directly stops start-up, so a third person can never be added by configuration that the code silently ignores."""
+        import os
+        names = [str(k) for k in (data.keys() if isinstance(data, dict) else [])] + list(os.environ)
+        extra = sorted({n.upper() for n in names if (m := re.match(r"ADMIN_(\d+)_", n.upper())) and m.group(1) not in ("1", "2")})
+        if extra:
+            raise ValueError(f"{', '.join(extra)}: the console has at most two admins (ADMIN_1_*, ADMIN_2_*); remove the setting (ADR 0085)")
+        return data
+
+    @field_validator("admin_1_username", "admin_2_username")
+    @classmethod
+    def _admin_username_ok(cls, v: str, info: Any) -> str:
+        v = v.strip().lower()
+        if v and not re.fullmatch(r"[a-z0-9._-]{3,32}", v):
+            raise ValueError(f"{info.field_name.upper()} must be 3 to 32 characters: lowercase letters, digits, dot, underscore or dash")
+        return v
+
+    @field_validator("admin_1_phone", "admin_2_phone")
+    @classmethod
+    def _admin_phone_is_a_number(cls, v: str, info: Any) -> str:
         if not v.strip():
             return ""
         from salesai.phone import normalize_phone
         try:
             return normalize_phone(v)
         except ValueError as e:
-            raise ValueError("FOUNDER_PHONE must be a phone number like +919876543210") from e
+            raise ValueError(f"{info.field_name.upper()} must be a phone number like +919876543210") from e
 
-    @field_validator("founder_email")
+    @field_validator("admin_1_email", "admin_2_email")
     @classmethod
-    def _founder_email_is_an_address(cls, v: str) -> str:
+    def _admin_email_is_an_address(cls, v: str, info: Any) -> str:
         v = v.strip().lower()
         if v and not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", v):
-            raise ValueError("FOUNDER_EMAIL must be an email address")
+            raise ValueError(f"{info.field_name.upper()} must be an email address")
         return v
 
-    @field_validator("founder_totp_secret")
+    @field_validator("admin_1_totp_secret", "admin_2_totp_secret")
     @classmethod
-    def _founder_totp_secret_is_base32(cls, v: str) -> str:
+    def _admin_totp_secret_is_base32(cls, v: str, info: Any) -> str:
         v = v.replace(" ", "").replace("-", "").strip().upper()
         if v and not re.fullmatch(r"[A-Z2-7]{20,128}", v):
-            raise ValueError("FOUNDER_TOTP_SECRET must be a base32 key of at least 20 characters: make one with `python -m salesai admin-enroll --new-secret`")
+            n = info.field_name.split("_")[1]
+            raise ValueError(f"{info.field_name.upper()} must be a base32 key of at least 20 characters: make one with `python -m salesai admin-enroll --admin {n} --new-secret`")
         return v
+
+    @model_validator(mode="after")
+    def _admins_are_two_different_people(self) -> Settings:
+        """ADR 0085: admin 2 is all four settings or none, and never the same username, number, email or authenticator secret as admin 1."""
+        parts = ("username", "phone", "email", "totp_secret")
+        two = {p: getattr(self, f"admin_2_{p}") for p in parts}
+        if any(two.values()) and not all(two.values()):
+            missing = ", ".join(f"ADMIN_2_{p.upper()}" for p, v in two.items() if not v)
+            raise ValueError(f"{missing}: admin 2 is all four settings (ADMIN_2_USERNAME, _PHONE, _EMAIL, _TOTP_SECRET) or none")
+        if all(two.values()):
+            same = [f"ADMIN_2_{p.upper()}" for p in parts if getattr(self, f"admin_1_{p}") and getattr(self, f"admin_1_{p}") == two[p]]
+            if same:
+                raise ValueError(f"{', '.join(same)} must differ from admin 1's: two admins are two different people (ADR 0085)")
+        return self
 
     @model_validator(mode="after")
     def _required_secrets(self) -> Settings:
@@ -314,7 +358,7 @@ class Settings(BaseSettings):
         elif self.role == "api":                       # the public web part holds no Meta secret and no master key (ADR 0025, 0028)
             need |= {"jwt_secret", "otp_secret"}
         elif self.role == "admin":                     # the founder's console: the master key is for registering a pilot number by hand
-            need |= {"master_key", "jwt_secret", "otp_secret", "admin_jwt_secret", "founder_phone", "founder_email", "founder_totp_secret", "admin_email_from"}
+            need |= {"master_key", "jwt_secret", "otp_secret", "admin_jwt_secret", "admin_1_username", "admin_1_phone", "admin_1_email", "admin_1_totp_secret", "admin_email_from"}
         elif self.role == "ingress":
             need |= {"meta_app_secret", "meta_verify_token"}
         elif self.role == "worker" and set(self.queues) & SENDING_QUEUES:
@@ -367,7 +411,7 @@ class Settings(BaseSettings):
     @property
     def client_mail_enabled(self) -> bool:
         return bool(self.client_email_from or self.client_email_from_billing or self.client_email_from_support
-                    or self.client_email_from_account or self.client_email_from_updates)
+                    or self.client_email_from_account or self.client_email_from_updates or self.client_email_from_codes)
 
     def client_sender(self, purpose: str) -> str:
         return str(getattr(self, f"client_email_from_{purpose}", "") or self.client_email_from)

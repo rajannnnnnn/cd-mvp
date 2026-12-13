@@ -8,7 +8,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from pydantic import BaseModel, ConfigDict
 
 from salesai.api.deps import RT, Owner, tx
@@ -189,6 +189,13 @@ async def mock_cancel(ref: str, rt: RT, ret: str | None = Query(default=None, al
     if await rt.billing.mock_checkout(ref) is None:
         raise HTTPException(404, "Not found")
     return RedirectResponse(_back(ret, "canceled=1"), status_code=303)
+
+
+@router.get("/billing/invoices/{invoice_id}/pdf", response_class=Response, summary="The tax invoice as a PDF (kept in S3, ADR 0084)",
+            responses={200: {"content": {"application/pdf": {}}}})
+async def invoice_pdf(invoice_id: uuid.UUID, rt: RT, p: Owner) -> Response:
+    name, data = await rt.billing.invoice_pdf(p.bid, invoice_id)
+    return Response(data, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "private, no-store"})
 
 
 @router.get("/billing/invoices/{invoice_id}/document", response_class=HTMLResponse, summary="A printable tax invoice")

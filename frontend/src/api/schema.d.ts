@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/admin/v1/auth/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Who did what in the console, newest first (ADR 0085) */
+        get: operations["activity_admin_v1_auth_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/v1/auth/events": {
         parameters: {
             query?: never;
@@ -62,7 +79,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Who is signed in and until when */
+        /** Who is signed in and until when, and who the other admin is (if there is one) */
         get: operations["me_admin_v1_auth_me_get"];
         put?: never;
         post?: never;
@@ -79,7 +96,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Every console session: where from, on what, how it was proven, for how long */
+        /** Your console sessions, and the other admin's live ones (read-only): where from, on what, how proven */
         get: operations["sessions_admin_v1_auth_sessions_get"];
         put?: never;
         post?: never;
@@ -98,7 +115,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End every other session (or all, with include_this_session). Needs a fresh authenticator code */
+        /** End every other session of yours (or all, with include_this_session). Needs a fresh authenticator code */
         post: operations["revoke_others_admin_v1_auth_sessions_revoke_others_post"];
         delete?: never;
         options?: never;
@@ -115,7 +132,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** End one session. Needs a fresh authenticator code */
+        /** End one of your own sessions. Needs a fresh authenticator code */
         post: operations["revoke_session_admin_v1_auth_sessions__session_id__revoke_post"];
         delete?: never;
         options?: never;
@@ -132,7 +149,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** The authenticator code. Returns a session, or a ticket when more codes (WhatsApp, email) are needed as well */
+        /** The username and authenticator code. Returns a session, or a ticket when more codes (WhatsApp, email) are needed as well */
         post: operations["sign_in_admin_v1_auth_sign_in_post"];
         delete?: never;
         options?: never;
@@ -149,7 +166,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Send one code, by WhatsApp or email, to the founder (needs a ticket) */
+        /** Send one code, by WhatsApp or email, to the admin signing in (needs a ticket) */
         post: operations["step_up_send_admin_v1_auth_step_up_send_post"];
         delete?: never;
         options?: never;
@@ -446,6 +463,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/billing/invoices/{invoice_id}/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tax invoice as a PDF (kept in S3, ADR 0084) */
+        get: operations["invoice_pdf_api_v1_billing_invoices__invoice_id__pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/billing/resume": {
         parameters: {
             query?: never;
@@ -510,6 +544,40 @@ export interface paths {
         put?: never;
         /** Cancel a scheduled deletion; the assistant and renewals go back as they were */
         post: operations["cancel_my_deletion_api_v1_business_deletion_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business/email/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send a code to a new business email (from authenticator@) */
+        post: operations["email_code_api_v1_business_email_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business/email/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm the code; the address becomes the business email */
+        post: operations["email_verify_api_v1_business_email_verify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1349,7 +1417,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Tenants with connection status, quality, AI status, volume and error rates (FR-OP-1) */
+        /** Tenants with plan, connection status, quality, AI status, volume and error rates (FR-OP-1) */
         get: operations["businesses_api_v1_operator_businesses_get"];
         put?: never;
         /** Onboard a business (FR-ON-1) */
@@ -1370,8 +1438,7 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Hard-delete a tenant and every trace of its data (DPDP) */
-        delete: operations["delete_api_v1_operator_businesses__business_id__delete"];
+        delete?: never;
         options?: never;
         head?: never;
         /** Patch Business */
@@ -1423,6 +1490,24 @@ export interface paths {
         get: operations["break_glass_messages_api_v1_operator_businesses__business_id__conversations__conversation_id__messages_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/businesses/{business_id}/deletion": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Before deleting: does this business make money (plan, status, money received in 90 days, open invoices)? */
+        get: operations["deletion_facts_api_v1_operator_businesses__business_id__deletion_get"];
+        put?: never;
+        /** Delete a business: name, reason and a fresh authenticator code. One that makes money waits for the other admin (202) */
+        post: operations["delete_api_v1_operator_businesses__business_id__deletion_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1512,6 +1597,74 @@ export interface paths {
         get: operations["costs_api_v1_operator_costs_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/deletions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Deletion requests for businesses that make money: waiting ones first */
+        get: operations["deletions_api_v1_operator_deletions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/deletions/{request_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve another admin's request (deletes the business). Needs your fresh authenticator code */
+        post: operations["approve_deletion_api_v1_operator_deletions__request_id__approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/deletions/{request_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Withdraw a waiting request (either admin; stopping a deletion needs no code) */
+        post: operations["cancel_deletion_request_api_v1_operator_deletions__request_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operator/deletions/{request_id}/refuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refuse another admin's request. Needs your fresh authenticator code */
+        post: operations["refuse_deletion_api_v1_operator_deletions__request_id__refuse_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2262,6 +2415,31 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActivityOut */
+        ActivityOut: {
+            /** Action */
+            action: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Business Id */
+            business_id: string | null;
+            /** Business Name */
+            business_name: string | null;
+            /** Detail */
+            detail: {
+                [key: string]: unknown;
+            };
+            /** Id */
+            id: number;
+            /**
+             * Who
+             * @description the admin who did it
+             */
+            who?: string | null;
+        };
         /** AlertOut */
         AlertOut: {
             /** Business Id */
@@ -2521,7 +2699,7 @@ export interface components {
         BusinessPatch: {
             /**
              * Billing Email
-             * @description The one address for billing and support mail. Empty clears it.
+             * @description The business email: the one address for all mail about the business (payments and invoices, plan and usage, support, account). Never chats, hand-overs or pings. Empty clears it.
              */
             billing_email?: string | null;
             conversation_settings?: components["schemas"]["ConversationSettingsIn"] | null;
@@ -2677,8 +2855,6 @@ export interface components {
         };
         /** ConversationSettingsIn */
         ConversationSettingsIn: {
-            /** Business Hours Behavior */
-            business_hours_behavior?: ("reply_normally" | "slower" | "wait_for_open") | null;
             /**
              * History Tokens
              * @description how much of the chat every model call is given, by length (estimated tokens); never older than 48 hours
@@ -2916,6 +3092,89 @@ export interface components {
             /** Value */
             value: string | null;
         };
+        /** DecideIn */
+        DecideIn: {
+            /**
+             * Code
+             * @description a fresh authenticator code of the admin deciding
+             */
+            code: string;
+            /** Note */
+            note?: string | null;
+        };
+        /** DeleteIn */
+        DeleteIn: {
+            /**
+             * Code
+             * @description a fresh authenticator code of the admin asking
+             */
+            code: string;
+            /**
+             * Confirm Name
+             * @description the business's name, exactly
+             */
+            confirm_name: string;
+            /**
+             * Reason
+             * @description why it is being deleted; kept on the platform trail
+             */
+            reason: string;
+        };
+        /** DeletionRequestOut */
+        DeletionRequestOut: {
+            /**
+             * Asked At
+             * Format: date-time
+             */
+            asked_at: string;
+            /**
+             * Asked By
+             * Format: uuid
+             */
+            asked_by: string;
+            /** Asked By Username */
+            asked_by_username: string;
+            /** Business Id */
+            business_id: string | null;
+            /** Business Name */
+            business_name: string;
+            /** Cooling Off Until */
+            cooling_off_until?: string | null;
+            /** Decided At */
+            decided_at: string | null;
+            /** Decided By Username */
+            decided_by_username: string | null;
+            /** Executed At */
+            executed_at: string | null;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Mine
+             * @default false
+             */
+            mine: boolean;
+            /** Money */
+            money: {
+                [key: string]: unknown;
+            };
+            /** Note */
+            note: string | null;
+            /** Reason */
+            reason: string;
+            /**
+             * Status
+             * @description pending | approved | executed | refused | cancelled | expired
+             */
+            status: string;
+        };
         /** DeliveryOut */
         DeliveryOut: {
             /** Alert Id */
@@ -2976,6 +3235,30 @@ export interface components {
             /** Sigma */
             sigma: number;
         };
+        /** EmailCodeIn */
+        EmailCodeIn: {
+            /** Email */
+            email: string;
+        };
+        /** EmailCodeSent */
+        EmailCodeSent: {
+            /** Email */
+            email: string;
+            /** Minutes */
+            minutes: number;
+        };
+        /** EmailVerified */
+        EmailVerified: {
+            /** Billing Email */
+            billing_email: string;
+        };
+        /** EmailVerifyIn */
+        EmailVerifyIn: {
+            /** Code */
+            code: string;
+            /** Email */
+            email: string;
+        };
         /** EventOut */
         EventOut: {
             /** Action */
@@ -2991,6 +3274,11 @@ export interface components {
             };
             /** Id */
             id: number;
+            /**
+             * Who
+             * @description the admin's username; empty for an attempt whose username matched nobody
+             */
+            who?: string | null;
         };
         /** ExtendIn */
         ExtendIn: {
@@ -4185,6 +4473,12 @@ export interface components {
              * @description every proof used, e.g. authenticator+whatsapp+email, or extended
              */
             method: string | null;
+            /**
+             * Mine
+             * @description false for the other admin's live session: shown, but only they can end it
+             * @default true
+             */
+            mine: boolean;
             /** Network */
             network: string | null;
             /**
@@ -4216,6 +4510,11 @@ export interface components {
             step_up_reason: string | null;
             /** User Agent */
             user_agent: string | null;
+            /**
+             * Username
+             * @description the admin the session belongs to
+             */
+            username?: string | null;
             /**
              * Usual Network
              * @description the network the founder's last good sign-in came from
@@ -4254,6 +4553,11 @@ export interface components {
         SignInIn: {
             /** Code */
             code: string;
+            /**
+             * Username
+             * @description the admin's username (ADMIN_1_USERNAME or ADMIN_2_USERNAME)
+             */
+            username: string;
         };
         /** SimAccount */
         SimAccount: {
@@ -4552,6 +4856,11 @@ export interface components {
             id: string;
             /** Inbound 24H */
             inbound_24h: number;
+            /**
+             * Makes Money
+             * @default false
+             */
+            makes_money: boolean;
             /** Name */
             name: string;
             /** Numbers */
@@ -4562,8 +4871,17 @@ export interface components {
             owner_phone: string | null;
             /** Plan */
             plan: string;
+            /**
+             * Plan Label
+             * @default
+             */
+            plan_label: string;
             /** Status */
             status: string;
+            /** Subscription Status */
+            subscription_status?: string | null;
+            /** Trial Ends At */
+            trial_ends_at?: string | null;
             /** Turns 24H */
             turns_24h: number;
         };
@@ -4669,8 +4987,6 @@ export interface components {
             max_total_delay_ms?: number | null;
             part_gap?: components["schemas"]["Dist"] | null;
             read_delay?: components["schemas"]["Dist"] | null;
-            /** Slower Multiplier */
-            slower_multiplier?: number | null;
             typing_ms_per_char?: components["schemas"]["Dist"] | null;
         };
         /** Tokens */
@@ -4904,6 +5220,39 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    activity_admin_v1_auth_activity_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActivityOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     events_admin_v1_auth_events_get: {
         parameters: {
             query?: {
@@ -5762,6 +6111,39 @@ export interface operations {
             };
         };
     };
+    invoice_pdf_api_v1_billing_invoices__invoice_id__pdf_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                invoice_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     resume_api_v1_billing_resume_post: {
         parameters: {
             query?: never;
@@ -5949,6 +6331,76 @@ export interface operations {
                     "application/json": {
                         [key: string]: boolean;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    email_code_api_v1_business_email_code_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailCodeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailCodeSent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    email_verify_api_v1_business_email_verify_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailVerifyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailVerified"];
                 };
             };
             /** @description Validation Error */
@@ -7848,43 +8300,6 @@ export interface operations {
             };
         };
     };
-    delete_api_v1_operator_businesses__business_id__delete: {
-        parameters: {
-            query: {
-                confirm_name: string;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                business_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     patch_business_api_v1_operator_businesses__business_id__patch: {
         parameters: {
             query?: never;
@@ -8021,6 +8436,80 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     }[];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deletion_facts_api_v1_operator_businesses__business_id__deletion_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_api_v1_operator_businesses__business_id__deletion_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                business_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Validation Error */
@@ -8205,6 +8694,148 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CostRow"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deletions_api_v1_operator_deletions_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionRequestOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_deletion_api_v1_operator_deletions__request_id__approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_deletion_request_api_v1_operator_deletions__request_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionRequestOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refuse_deletion_api_v1_operator_deletions__request_id__refuse_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionRequestOut"];
                 };
             };
             /** @description Validation Error */

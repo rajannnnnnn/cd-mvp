@@ -44,10 +44,10 @@ def dispatcher(world, sent: Sent, **kw) -> MailDispatcher:
 
 async def shop_with_email(world, client, email="owner@shop.example"):
     owner = await new_shop(world, client, "Sharma <b>Mobiles</b>")
-    if email:
-        r = await client.patch(f"{V1}/business", headers=hdr(owner), json={"billing_email": email})
-        assert r.status_code == 200, r.text
     bid = (await client.get(f"{V1}/business", headers=hdr(owner))).json()["id"]
+    if email:          # a business email is kept only once proven by a code (ADR 0084, test_business_email.py); here it is set directly
+        async with world.rt.db.tenant(bid) as c:
+            await c.execute("UPDATE businesses SET billing_email=%s WHERE id=%s", (email, bid))
     async with world.rt.db.system_tx() as c:
         await c.execute("DELETE FROM mail_outbox WHERE business_id=%s", (bid,))
     return owner, bid
@@ -72,7 +72,7 @@ def test_every_template_renders_with_its_sample_and_leaves_nothing_unfilled():
         assert m.subject and "\n" not in m.subject, t.name
         assert "{" not in m.text and "{" not in m.subject and "None" not in m.text, t.name       # no placeholder, no "None"
         assert m.html.startswith("<!doctype html>") and 'lang="en"' in m.html, t.name
-        assert t.purpose in ("billing", "support", "account", "updates", "access") and purpose_of(t.name) == t.purpose
+        assert t.purpose in ("billing", "support", "account", "updates", "codes", "access") and purpose_of(t.name) == t.purpose
 
 
 def test_outside_text_cannot_add_markup_or_a_header():
@@ -129,7 +129,7 @@ async def test_a_shop_without_a_billing_email_is_skipped_quietly(world, client):
     sent = Sent()
     await dispatcher(world, sent).dispatch()
     (row,) = await outbox(world, bid)
-    assert row["status"] == "skipped" and "no billing email" in row["error"]
+    assert row["status"] == "skipped" and "no business email" in row["error"]
     assert sent.msgs == []
 
 
@@ -204,6 +204,10 @@ async def test_the_billing_email_is_validated_and_can_be_cleared(world, client):
     owner, bid = await shop_with_email(world, client)
     bad = await client.patch(f"{V1}/business", headers=hdr(owner), json={"billing_email": "not an email"})
     assert bad.status_code == 422
+    unproven = await client.patch(f"{V1}/business", headers=hdr(owner), json={"billing_email": "someone.else@shop.example"})
+    assert unproven.status_code == 422 and unproven.json()["error"]["code"] == "email_not_verified"      # only a code makes a new address stick
+    same = await client.patch(f"{V1}/business", headers=hdr(owner), json={"billing_email": "OWNER@shop.example"})
+    assert same.status_code == 200 and same.json()["billing_email"] == "owner@shop.example"           # re-sending the current one changes nothing
     cleared = await client.patch(f"{V1}/business", headers=hdr(owner), json={"billing_email": ""})
     assert cleared.status_code == 200 and cleared.json()["billing_email"] is None
 

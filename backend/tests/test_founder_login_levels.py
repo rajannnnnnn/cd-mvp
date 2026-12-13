@@ -91,7 +91,7 @@ async def test_the_first_sign_in_is_high_and_needs_both_channels(world, client):
 
 async def test_wrong_codes_before_a_login_make_it_high_even_on_a_trusted_browser(world, client):
     phone, secret = await a_trusted_founder(world, client)
-    assert (await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})).status_code == 401
+    assert (await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})).status_code == 401
     r = (await sign_in(client, world.rt, secret, steps_ahead=1)).json()
     assert (r["risk"], r["reason"], r["needs"]) == ("high", "wrong_codes", 2)
 
@@ -176,7 +176,7 @@ async def test_no_email_is_sent_without_a_ticket_and_a_wrong_authenticator_code_
     await make_admin(world)
     before = await _sim_codes(world)
     for _ in range(3):
-        assert (await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})).status_code == 401
+        assert (await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})).status_code == 401
     assert (await send(client, "y" * 40, "email")).status_code == 401
     async with world.rt.db.console_tx() as c:
         assert (await (await c.execute("SELECT count(*) AS n FROM admin_email_codes")).fetchone())["n"] == 0
@@ -218,7 +218,7 @@ async def test_a_failed_email_never_lets_the_sign_in_through_and_leaves_no_code_
 
 async def test_changing_the_email_or_the_number_or_the_secret_ends_every_session(world, client, monkeypatch):
     phone, secret = await make_admin(world)
-    for name, value in (("founder_email", "someone.else@chatdeal.example"), ("founder_totp_secret", totp.new_secret())):
+    for name, value in (("admin_1_email", "someone.else@chatdeal.example"), ("admin_1_totp_secret", totp.new_secret())):
         tokens = await admin_login(client, world.rt, phone, secret)
         assert (await client.get(f"{V1}/operator/businesses", headers=bearer(tokens))).status_code == 200
         monkeypatch.setattr(world.rt.settings, name, value)
@@ -241,18 +241,18 @@ async def test_a_wiped_database_needs_nothing_re_done(world, client):
 
 
 def test_the_three_founder_settings_are_required_and_checked_for_the_console_only():
-    assert _settings().founder_email == "founder@chatdeal.example"
-    for missing in ("founder_email", "founder_totp_secret", "admin_email_from"):
+    assert _settings().admin_1_email == "founder@chatdeal.example"
+    for missing in ("admin_1_email", "admin_1_totp_secret", "admin_email_from"):
         with pytest.raises(ValueError, match=missing.upper()):
             _settings(**{missing: ""})
-    with pytest.raises(ValueError, match="FOUNDER_EMAIL"):
-        _settings(founder_email="not an email")
-    with pytest.raises(ValueError, match="FOUNDER_TOTP_SECRET"):
-        _settings(founder_totp_secret="too short")
-    assert _settings(founder_email=" Founder@ChatDeal.Example ").founder_email == "founder@chatdeal.example"
-    assert _settings(founder_totp_secret="jbsw y3dp ehpk 3pxp jbsw").founder_totp_secret == "JBSWY3DPEHPK3PXPJBSW"          # written as authenticator apps show it
-    s = _settings(role="api", founder_email="", founder_totp_secret="", admin_email_from="", master_key="", admin_jwt_secret="", simulator_enabled=False)       # the public part never needs them
-    assert s.founder_totp_secret == ""
+    with pytest.raises(ValueError, match="ADMIN_1_EMAIL"):
+        _settings(admin_1_email="not an email")
+    with pytest.raises(ValueError, match="ADMIN_1_TOTP_SECRET"):
+        _settings(admin_1_totp_secret="too short")
+    assert _settings(admin_1_email=" Founder@ChatDeal.Example ").admin_1_email == "founder@chatdeal.example"
+    assert _settings(admin_1_totp_secret="jbsw y3dp ehpk 3pxp jbsw").admin_1_totp_secret == "JBSWY3DPEHPK3PXPJBSW"          # written as authenticator apps show it
+    s = _settings(role="api", admin_1_email="", admin_1_totp_secret="", admin_email_from="", master_key="", admin_jwt_secret="", simulator_enabled=False)       # the public part never needs them
+    assert s.admin_1_totp_secret == ""
 
 
 def test_the_console_needs_a_way_to_send_its_code_emails_outside_the_simulator():
@@ -266,9 +266,9 @@ def test_the_new_secret_command_prints_a_usable_secret_and_stores_nothing(capsys
     from salesai.__main__ import admin_new_secret
     admin_new_secret()
     out = capsys.readouterr().out
-    secret = re.search(r"FOUNDER_TOTP_SECRET=([A-Z2-7]{32})", out).group(1)
+    secret = re.search(r"ADMIN_1_TOTP_SECRET=([A-Z2-7]{32})", out).group(1)
     assert "stored nowhere" in out and "otpauth://totp/" in out and "password manager" in out
-    assert _settings(founder_totp_secret=secret).founder_totp_secret == secret
+    assert _settings(admin_1_totp_secret=secret).admin_1_totp_secret == secret
 
 
 # ---------------------------------------------------------------- every session is recorded with everything the console can learn
@@ -323,4 +323,4 @@ async def _sim_codes(world) -> int:
 
 
 async def _secret(world) -> str:
-    return str(world.rt.settings.founder_totp_secret)
+    return str(world.rt.settings.admin_1_totp_secret)

@@ -75,28 +75,46 @@ verify_part() {           # the migration job checks itself and exits non-zero o
   echo "[$p] verified."
 }
 
-# The console is not deployed until its second factor is on a phone (ADR 0080): an empty FOUNDER_TOTP_SECRET is made and saved; a secret never
-# confirmed on this machine shows its QR code and asks for the app's 6-digit code. deploy/.admin-mfa-done keeps a hash of the secret, never the secret.
+# The console is not deployed until each admin's second factor is on their phone (ADR 0080, 0085): an empty ADMIN_1_TOTP_SECRET is made and saved,
+# and ADMIN_2_TOTP_SECRET only when ADMIN_2_USERNAME, _PHONE and _EMAIL are set; a secret never confirmed on this machine shows its QR code and asks for
+# the app's 6-digit code. deploy/.admin-mfa-done (admin 1) and deploy/.admin-2-mfa-done (admin 2) keep a hash of the secret, never the secret.
+# A setting for a third admin (ADMIN_3_* or any other number) stops the deployment.
+shared_value() { sed -nE "s/^[[:space:]]*$1=[[:space:]]*([^#[:space:]]*).*$/\1/p" "$here/.env" | tail -1; }
 admin_secret() {
-  local cur; cur="$(sed -nE 's/^[[:space:]]*FOUNDER_TOTP_SECRET=[[:space:]]*([A-Z2-7]*).*$/\1/p' "$here/.env" | head -1)"
-  [ -n "$cur" ] && return
-  local secret; secret="$(head -c 20 /dev/urandom | base32 | tr -d '=\n')"
-  if grep -q '^[[:space:]]*FOUNDER_TOTP_SECRET=' "$here/.env"; then sed -i -E "s/^[[:space:]]*FOUNDER_TOTP_SECRET=.*/FOUNDER_TOTP_SECRET=$secret/" "$here/.env"
-  else echo "FOUNDER_TOTP_SECRET=$secret" >> "$here/.env"; fi
-  echo "[admin] made the console's authenticator secret (FOUNDER_TOTP_SECRET, saved in deploy/.env): its QR code is shown once the console is up."
+  local extra; extra="$(grep -oE '^[[:space:]]*ADMIN_[0-9]+_[A-Z0-9_]*=' "$here/.env" | tr -d ' =' | grep -vE '^ADMIN_[12]_' | tr '\n' ' ')"
+  [ -z "$extra" ] || { echo "DEPLOYMENT NOT DONE: [admin] the console has at most two admins (ADMIN_1_*, ADMIN_2_*): remove $extra from deploy/.env (ADR 0085)." >&2; exit 1; }
+  local n key cur secret
+  for n in 1 2; do
+    key="ADMIN_${n}_TOTP_SECRET"
+    if [ "$n" = 2 ] && { [ -z "$(shared_value ADMIN_2_USERNAME)" ] || [ -z "$(shared_value ADMIN_2_PHONE)" ] || [ -z "$(shared_value ADMIN_2_EMAIL)" ]; }; then continue; fi
+    cur="$(sed -nE "s/^[[:space:]]*$key=[[:space:]]*([A-Z2-7]*).*$/\1/p" "$here/.env" | head -1)"
+    [ -n "$cur" ] && continue
+    secret="$(head -c 20 /dev/urandom | base32 | tr -d '=\n')"
+    if grep -q "^[[:space:]]*$key=" "$here/.env"; then sed -i -E "s/^[[:space:]]*$key=.*/$key=$secret/" "$here/.env"
+    else echo "$key=$secret" >> "$here/.env"; fi
+    echo "[admin] made admin $n's authenticator secret ($key, saved in deploy/.env): its QR code is shown once the console is up."
+  done
 }
 admin_mfa() {
-  local hash marker="$here/.admin-mfa-done" code try
-  hash="$(sed -nE 's/^[[:space:]]*FOUNDER_TOTP_SECRET=[[:space:]]*([A-Z2-7]*).*$/\1/p' "$here/.env" | head -1 | tr -d '\n' | sha256sum | cut -d' ' -f1)"
-  if [ -f "$marker" ] && [ "$(head -1 "$marker")" = "$hash" ]; then echo "[admin] second factor: already set up on your phone for this secret."; return; fi
-  "$@" exec -T api python -m salesai admin-enroll --show || { echo "DEPLOYMENT NOT DONE: [admin] could not show the authenticator QR code (above)." >&2; exit 1; }
-  for try in 1 2 3; do
-    read -r -p "Scan it, then type the 6-digit code your app shows now ($try of 3): " code </dev/tty || code=""
-    [ -n "$code" ] || break
-    if "$@" exec -T api python -m salesai admin-enroll --check "$code"; then echo "$hash" > "$marker"; echo "[admin] second factor confirmed."; return; fi
-    echo "   that code does not match (wait for the next code if it was about to change)"
+  local n hash marker code try who secret ok
+  for n in 1 2; do
+    secret="$(sed -nE "s/^[[:space:]]*ADMIN_${n}_TOTP_SECRET=[[:space:]]*([A-Z2-7]*).*$/\1/p" "$here/.env" | head -1)"
+    [ "$n" = 2 ] && [ -z "$secret" ] && continue
+    who="$(shared_value "ADMIN_${n}_USERNAME")"
+    hash="$(printf '%s' "$secret" | sha256sum | cut -d' ' -f1)"
+    if [ "$n" = 1 ]; then marker="$here/.admin-mfa-done"; else marker="$here/.admin-$n-mfa-done"; fi
+    if [ -f "$marker" ] && [ "$(head -1 "$marker")" = "$hash" ]; then echo "[admin] second factor of admin $n ($who): already set up on their phone for this secret."; continue; fi
+    echo "[admin] admin $n ($who): scan this with YOUR authenticator app only if you are $who."
+    "$@" exec -T api python -m salesai admin-enroll --show --admin "$n" || { echo "DEPLOYMENT NOT DONE: [admin] could not show the authenticator QR code of admin $n (above)." >&2; exit 1; }
+    ok=""
+    for try in 1 2 3; do
+      read -r -p "Admin $n ($who): scan it, then type the 6-digit code the app shows now ($try of 3): " code </dev/tty || code=""
+      [ -n "$code" ] || break
+      if "$@" exec -T api python -m salesai admin-enroll --check "$code" --admin "$n"; then echo "$hash" > "$marker"; echo "[admin] second factor of admin $n confirmed."; ok=1; break; fi
+      echo "   that code does not match (wait for the next code if it was about to change)"
+    done
+    [ -n "$ok" ] || { echo "DEPLOYMENT NOT DONE: [admin] the authenticator was not confirmed (admin $n, $who). Run scripts/stack.sh admin again to see the QR code." >&2; exit 1; }
   done
-  echo "DEPLOYMENT NOT DONE: [admin] the authenticator was not confirmed. Run scripts/stack.sh admin again to see the QR code." >&2; exit 1
 }
 
 run_part() {

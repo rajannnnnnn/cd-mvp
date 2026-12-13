@@ -16,6 +16,7 @@ from salesai.api.errors import ApiError
 from salesai.db import Conn
 from salesai.modules.catalog import repo
 from salesai.modules.mail import enqueue
+from salesai.modules.tenants import platform_audit
 
 router = APIRouter(tags=["support"])
 
@@ -253,13 +254,18 @@ async def answer(ticket_id: uuid.UUID, body: ReplyIn, rt: RT, p: Operator) -> Op
         head = await (await c.execute("SELECT number, subject FROM support_tickets WHERE id=%s", (ticket_id,))).fetchone()
         await enqueue(c, t["business_id"], "ticket_replied",            # the mail links to the app: it never carries the reply's text
                       {"number": head["number"], "subject": head["subject"][:150]}, f"ticket_replied:{msg['id']}")
+        await platform_audit(c, actor_account_id=p.account_id, actor_label=p.actor, action="support.answered", business_id=t["business_id"],
+                             detail={"ticket": str(ticket_id), "number": head["number"]})        # who answered (ADR 0085); never the reply's text
         return await _op_detail(c, ticket_id)
 
 
 @router.put("/operator/support/{ticket_id}/status", response_model=OperatorTicketDetail)
 async def set_status(ticket_id: uuid.UUID, body: StatusIn, rt: RT, p: Operator) -> OperatorTicketDetail:
     async with rt.db.system_tx() as c:
-        r = await c.execute("UPDATE support_tickets SET status=%s, updated_at=now() WHERE id=%s", (body.status, ticket_id))
-        if r.rowcount == 0:
+        r = await c.execute("UPDATE support_tickets SET status=%s, updated_at=now() WHERE id=%s RETURNING business_id", (body.status, ticket_id))
+        row = await r.fetchone()
+        if row is None:
             raise ApiError(404, "not_found", "That ticket doesn't exist.")
+        await platform_audit(c, actor_account_id=p.account_id, actor_label=p.actor, action="support.status_set", business_id=row["business_id"],
+                             detail={"ticket": str(ticket_id), "status": body.status})
         return await _op_detail(c, ticket_id)

@@ -106,8 +106,11 @@ export default function BillingPage() {
   }, [])
   const openDoc = async (i: Invoice) => {
     try {
-      const r = await api.GET('/api/v1/billing/invoices/{invoice_id}/document', { params: { path: { invoice_id: i.id } }, parseAs: 'text' })
-      const w = window.open('', '_blank'); if (w) { w.document.open(); w.document.write(r.data as string); w.document.close() }
+      // The PDF kept for this invoice (ADR 0084): issued, or paid once paid
+      const r = await api.GET('/api/v1/billing/invoices/{invoice_id}/pdf', { params: { path: { invoice_id: i.id } }, parseAs: 'blob' })
+      if (r.error || !r.data) throw new Error(tr('Could not download the invoice'))
+      const url = URL.createObjectURL(r.data as Blob)
+      const a = document.createElement('a'); a.href = url; a.download = `${i.number}.pdf`; a.click(); setTimeout(() => URL.revokeObjectURL(url), 10_000)
     } catch (e) { toast((e as Error).message, 'error') }
   }
   if (role !== 'owner') return <div className="page page-form"><div className="card"><EmptyState icon={<CreditCard className="h-6 w-6" />} title={tr('Billing is for account owners')} body={tr('Ask an account owner to open Billing.')} /></div></div>
@@ -135,7 +138,7 @@ export default function BillingPage() {
               <Gauge className="h-6 w-6 text-muted" /></div>
             <div className="mt-5 space-y-4">
               <Meter label={tr('AI conversations this period')} used={d.usage.conversations} cap={d.usage.included_conversations} />
-              <Meter label={tr('Products')} used={d.usage.products} cap={d.limits.products ?? null} />
+              <Meter label={tr('Products & services')} used={d.usage.products} cap={d.limits.products ?? null} />
               <Meter label={tr('WhatsApp numbers')} used={d.usage.numbers} cap={d.limits.numbers ?? null} />
               <Meter label={tr('Team members')} used={d.usage.team} cap={d.limits.team ?? null} />
             </div>

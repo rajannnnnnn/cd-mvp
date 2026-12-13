@@ -19,11 +19,12 @@ A figure the platform does not record yet is shown with a dash and the reason, n
 
 ## Signing in
 
-You are three settings of the console, fixed by the deployment (ADR 0056): your WhatsApp number (`FOUNDER_PHONE`), your email (`FOUNDER_EMAIL`) and your
-authenticator secret (`FOUNDER_TOTP_SECRET`). The database holds none of them, nothing in the running system can change them, and changing one in the
-settings ends every session.
+The console has one or two admins, never more (ADR 0085). Each is four settings, fixed by the deployment (ADR 0056): a username (`ADMIN_1_USERNAME`),
+a WhatsApp number (`ADMIN_1_PHONE`), an email (`ADMIN_1_EMAIL`) and an authenticator secret (`ADMIN_1_TOTP_SECRET`); the second admin is the same four
+`ADMIN_2_*` settings, all or none. The database holds none of them, nothing in the running system can change them, and changing one in the settings ends
+that admin's sessions. Every action in the console is recorded under the admin's username.
 
-The first proof is always the code from your authenticator app (Google Authenticator, Authy, 1Password and similar). How much more it asks depends on the risk:
+The first proof is always your username and the code from your authenticator app (Google Authenticator, Authy, 1Password and similar). How much more it asks depends on the risk:
 
 | The sign-in | It asks for |
 |---|---|
@@ -42,11 +43,11 @@ You are alerted (High) on every sign-in that needed more than the authenticator.
 
 ## Setting it up
 
-1. The authenticator is part of the deployment (ADR 0080). `scripts/stack.ps1 admin` (or `stack.sh admin`, or the one command) makes `FOUNDER_TOTP_SECRET` in
+1. The authenticator is part of the deployment (ADR 0080). `scripts/stack.ps1 admin` (or `stack.sh admin`, or the one command) makes `ADMIN_1_TOTP_SECRET` in
    `deploy/.env` when it is empty, starts the console, then prints the QR code and asks for the 6-digit code your app shows. Only a right code finishes the deployment;
    without it the console part reports DEPLOYMENT NOT DONE. It asks once per secret on each machine (`deploy/.admin-mfa-done` keeps a hash, never the key). Keep a copy
    of the key (printed under the QR) in a password manager or printed and locked away: with it a lost phone is not a lost console.
-2. Fill in `deploy/.env`: `FOUNDER_PHONE`, `FOUNDER_EMAIL`, `ADMIN_EMAIL_FROM` (for example `ChatDeal Access <access@yourcompany.example>`, verified in SES),
+2. Fill in `deploy/.env`: `ADMIN_1_PHONE`, `ADMIN_1_EMAIL`, `ADMIN_EMAIL_FROM` (for example `ChatDeal Access <access@yourcompany.example>`, verified in SES),
    the mail settings (`EMAIL_TRANSPORT`, `SES_REGION` and keys, or SMTP), `ADMIN_JWT_SECRET` (must differ from `JWT_SECRET`) and `ADMIN_ALLOWED_ORIGINS` (the console's own address). Then `scripts/stack.sh admin`.
    There is no enrolment step for the database: the first sign-in creates your account row from the settings.
 3. Put a TLS proxy (or let Caddy get a certificate for a real hostname) in front of `ADMIN_PORT` on its own subdomain. Optionally restrict who can reach it with `ADMIN_ALLOWED_IPS` (checked by the API on every request) and `ALLOW_IPS` (checked by Caddy).

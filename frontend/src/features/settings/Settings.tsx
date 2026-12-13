@@ -19,6 +19,7 @@ import Support from '@/features/support/Support'
 import { TryButton } from '@/app/SectionTabs'
 import { CardListSkeleton, FormSkeleton } from '@/ui/skeletons'
 import { Pictures } from '@/features/catalog/Pictures'
+import { BusinessEmailEditor } from './BusinessEmail'
 import { AboutFields, DAYS, HoursEditor, hoursErrors, hoursPayload, parseHours, PayChips, type DayHours } from './business-fields'
 
 type Tab = 'shop' | 'assistant' | 'team' | 'numbers' | 'devices' | 'support'
@@ -87,22 +88,23 @@ function groupHours(hours: DayHours) {
   return groups.map((g) => ({ label: g.days.length === 7 ? tr('Every day') : g.days.length > 1 ? `${short(g.days[0])}–${short(g.days[g.days.length - 1])}` : tr(g.days[0]), text: g.text, open: g.open }))
 }
 
-/* The one address for billing and support mail. Optional: without it we only notify in the app and on WhatsApp. */
+/* The business email (ADR 0084): the one address for all mail about the business (payments and invoices, plan and usage, support, account).
+   Never chats, hand-overs or pings. Optional. Kept only after the code sent to it from authenticator@ comes back (BusinessEmailEditor). */
 function BillingEmailSection({ b, canEdit }: { b: Schemas['BusinessOut']; canEdit: boolean }) {
   const save = useSaveBusiness()
   const stored = b.billing_email ?? ''
-  const [email, setEmail] = useState(stored)
   const [editing, setEditing] = useState(false)
-  const valid = email.trim() === '' || /^[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+$/.test(email.trim())
-  const dirty = email.trim() !== stored
+  const [removing, setRemoving] = useState(false)
+  const items = [{ label: stored ? tr('Change') : tr('Add'), icon: <Pencil className="h-4 w-4" />, onClick: () => setEditing(true) },
+    ...(stored ? [{ label: tr('Remove'), icon: <Trash2 className="h-4 w-4" />, onClick: () => setRemoving(true), danger: true }] : [])]
   return (
-    <Section title={tr('Billing and support email')} sub={tr('We send payment receipts and support replies here. Optional: without it we only tell you in the app.')}
-      action={canEdit && !editing ? <KebabMenu label={tr('More actions for {what}', { what: tr('billing email') })} items={[{ label: tr('Edit'), icon: <Pencil className="h-4 w-4" />, onClick: () => setEditing(true) }]} /> : undefined}
-      footer={canEdit && editing && <><button className="btn btn-outline" onClick={() => { setEmail(stored); setEditing(false) }} disabled={save.isPending}>{tr('Cancel')}</button>
-        <SaveButton dirty={dirty} busy={save.isPending} disabled={!valid} label={tr('Save changes')} onClick={() => save.mutate({ billing_email: email.trim() }, { onSuccess: () => setEditing(false) })} /></>}>
+    <Section title={tr('Business email')} sub={tr('One address for everything about your business: payments and invoices, plan and usage, support replies and account notices. No chats, hand-overs or other day-to-day alerts. Optional: without it we only tell you in the app.')}
+      action={canEdit && !editing ? <KebabMenu label={tr('More actions for {what}', { what: tr('business email') })} items={items} /> : undefined}>
       {editing
-        ? <Field label={tr('Email address')} error={valid ? undefined : tr('That does not look like an email address')}><input type="email" autoComplete="email" maxLength={254} className="input" value={email} onChange={(e) => setEmail(e.target.value)} /></Field>
-        : <dl className="-my-2 divide-y divide-line/60"><Row label={tr('Email address')}>{stored ? <span className="font-medium">{stored}</span> : <span className="text-muted">{tr('Not added')}</span>}</Row></dl>}
+        ? <BusinessEmailEditor current={stored} onDone={() => setEditing(false)} onCancel={() => setEditing(false)} />
+        : <dl className="-my-2 divide-y divide-line/60"><Row label={tr('Email address')}>{stored ? <span className="font-medium">{stored} <Badge tone="green">{tr('Confirmed')}</Badge></span> : <span className="text-muted">{tr('Not added')}</span>}</Row></dl>}
+      <Confirm open={removing} title={tr('Remove the business email?')} body={tr('Invoices, plan and support mail will stop. You will still see everything in the app.')} confirmLabel={tr('Remove')} danger busy={save.isPending}
+        onClose={() => setRemoving(false)} onConfirm={() => save.mutate({ billing_email: '' }, { onSettled: () => setRemoving(false) })} />
     </Section>
   )
 }

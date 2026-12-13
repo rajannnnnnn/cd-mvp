@@ -102,7 +102,7 @@ async def test_last_use_is_written_at_most_once_a_minute(world, client, monkeypa
 async def test_refused_attempts_are_listed_with_where_and_what(world, client):
     phone, secret = await make_admin(world)
     tokens = await admin_login(client, world.rt, phone, secret)
-    bad = await client.post(f"{A1}/auth/sign-in", json={"code": "000000"}, headers=as_(FIREFOX_LINUX, "198.51.100.99"))
+    bad = await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"}, headers=as_(FIREFOX_LINUX, "198.51.100.99"))
     assert bad.status_code == 401
     failed = [e for e in await events(client, tokens) if e["action"] == "admin.sign_in_failed"]
     assert failed and failed[0]["detail"]["ip"] == "198.51.100.99" and failed[0]["detail"]["device"] == "Firefox 130 on Linux"

@@ -130,7 +130,8 @@ async def create_shop(rt: Runtime, spec: dict) -> tuple:  # noqa: ANN001
 
 async def seed(rt: Runtime, conversations: bool, spread_days: int) -> None:
     async with rt.db.system_tx() as c:
-        await c.execute("INSERT INTO accounts (phone, name, platform_role) VALUES (%s,'Platform Operator','operator') ON CONFLICT (phone) DO UPDATE SET platform_role='operator'", (OPERATOR_PHONE,))
+        # a plain account: who runs the console is the deployment's ADMIN_1_* / ADMIN_2_* settings, never seed data (ADR 0085; at most two operators)
+        await c.execute("INSERT INTO accounts (phone, name) VALUES (%s,'Platform Operator') ON CONFLICT (phone) DO NOTHING", (OPERATOR_PHONE,))
         existing = await (await c.execute("SELECT 1 FROM businesses WHERE name=%s", (SAREE_SHOP["name"],))).fetchone()
     if existing:
         log.info("demo data already present; nothing to do")

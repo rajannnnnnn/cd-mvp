@@ -35,4 +35,5 @@ deploy/.old-settings/
 tools/meta-playground/*.jsonl
 tools/meta-playground/.env
 deploy/.admin-mfa-done
+deploy/.admin-2-mfa-done
 deploy/all.env

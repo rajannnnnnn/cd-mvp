@@ -398,7 +398,7 @@ export default function Products() {
 
   return (
     <div className="page">
-      <div><h1 className="text-[28px] font-extrabold">{t('nav.products', 'Products')}</h1><p className="text-[15px] text-muted">{tr('What the assistant can sell, and exactly how it may talk about price.')}</p></div>
+      <div><h1 className="text-[28px] font-extrabold">{t('nav.products', 'Products & services')}</h1><p className="text-[15px] text-muted">{tr('What the assistant can sell, and exactly how it may talk about price.')}</p></div>
 
       <div className="lg:flex lg:items-start lg:gap-6">
         <div className="min-w-0 flex-1 space-y-5">

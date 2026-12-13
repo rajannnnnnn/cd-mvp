@@ -7,14 +7,16 @@ from __future__ import annotations
 
 import calendar
 import html
+import logging
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Protocol
 
 from salesai.alerts import raise_alert
 from salesai.db import Database, jsonb, required
 from salesai.events.outbox import emit
+from salesai.modules.billing.invoice_pdf import render_invoice_pdf
 from salesai.modules.billing.payments import PaymentProvider
 from salesai.modules.billing.plans import GRACE_DAYS, PLANS, TRIAL_DAYS, TRIAL_PLAN, Plan, gst_for
 from salesai.modules.mail import enqueue
@@ -46,10 +48,22 @@ def _lines_total(lines: list[dict[str, Any]]) -> int:
     return sum(int(x["amount_paise"]) for x in lines)
 
 
+log = logging.getLogger("salesai.billing")
+
+
+class DocumentStore(Protocol):
+    """Where invoice PDFs are kept (S3 in real use; see salesai.media). `keeps_documents` is False locally: PDFs are then made on demand."""
+    @property
+    def keeps_documents(self) -> bool: ...
+    def document_key(self, business_id: uuid.UUID, name: str) -> str: ...
+    async def put_document(self, key: str, data: bytes, content_type: str) -> None: ...
+    async def get_document(self, key: str) -> bytes: ...
+
+
 class BillingService:
     def __init__(self, db: Database, provider: PaymentProvider, *, seller: dict[str, str] | None = None,
-                 clock: Callable[[], datetime] | None = None):
-        self.db, self.provider = db, provider
+                 clock: Callable[[], datetime] | None = None, documents: DocumentStore | None = None):
+        self.db, self.provider, self.documents = db, provider, documents
         self.seller = seller or {"name": "[Company name]", "address": "[Registered address]", "gstin": "[GSTIN]"}
         self.now = clock or (lambda: datetime.now(UTC))
 
@@ -238,7 +252,7 @@ class BillingService:
         now = self.now()
         inv = required(await (await c.execute("UPDATE invoices SET status='paid', paid_at=%s WHERE id=%s RETURNING *", (now, inv["id"]))).fetchone(), "invoice")
         await enqueue(c, inv["business_id"], "payment_confirmed",       # in this same transaction: the mail can neither be lost nor hold the payment up (ADR 0054)
-                      {"number": inv["number"], "total_paise": inv["total_paise"], "plan": inv["plan"], "period_start": inv["period_start"],
+                      {"invoice_id": inv["id"], "number": inv["number"], "total_paise": inv["total_paise"], "plan": inv["plan"], "period_start": inv["period_start"],
                        "period_end": inv["period_end"], "paid_at": now}, f"payment_confirmed:{inv['id']}")
         sub = await self._sub(c, inv["business_id"])
         # the invoice that buys the newest period decides the subscription state
@@ -388,6 +402,8 @@ class BillingService:
                 if fresh:                    # one message for the highest threshold newly crossed: a shop that jumps past the cap is not told twice
                     await emit(c, "owner.notification_requested", {"purpose": "usage_warning", "data": {"used": used, "cap": cap, "threshold": max(fresh)}},
                                business_id=sub["business_id"], ordering_key=f"biz:{sub['business_id']}")
+                    await enqueue(c, sub["business_id"], "usage_warning", {"used": used, "cap": cap, "threshold": max(fresh)},     # and to the business email
+                                  f"usage_warning:{sub['business_id']}:{start:%Y-%m-%d}:{max(fresh)}")
                     sent += 1
         return sent
 
@@ -422,6 +438,67 @@ class BillingService:
         return {"subscriptions_by_status": by, "mrr_paise": mrr, "collected_this_month_paise": int(paid), "outstanding_paise": int(open_["s"]), "open_invoices": int(open_["n"])}
 
     # ------------------------------------------------------------------ printable invoice
+    # ------------------------------------------------------------------ invoice PDFs (ADR 0084)
+    @staticmethod
+    def pdf_name(inv: dict[str, Any]) -> str:
+        """One file per invoice state: the issued (open) document is never overwritten by the paid one."""
+        return f"{inv['number']}-{inv['status']}.pdf"
+
+    async def _pdf_for(self, inv: dict[str, Any]) -> bytes:
+        async with self.db.system_tx() as c:
+            b = required(await (await c.execute("SELECT name, profile FROM businesses WHERE id=%s", (inv["business_id"],))).fetchone(), "business")
+        return render_invoice_pdf(inv, dict(b), self.seller)
+
+    async def _keep_pdf(self, inv: dict[str, Any], data: bytes) -> bool:
+        """Store the PDF and note where; False (logged) when storing failed, so the caller still has the bytes and the next sweep retries."""
+        if self.documents is None or not self.documents.keeps_documents:
+            return False
+        key = self.documents.document_key(inv["business_id"], self.pdf_name(inv))
+        try:
+            await self.documents.put_document(key, data, "application/pdf")
+        except Exception as e:  # noqa: BLE001  a storage outage must never block a download or a payment
+            log.warning("invoice %s: PDF not stored (%s: %s)", inv["number"], type(e).__name__, str(e)[:160])
+            return False
+        async with self.db.system_tx() as c:
+            await c.execute("UPDATE invoices SET pdf_key=%s, pdf_status=%s, pdf_stored_at=now() WHERE id=%s AND status=%s",
+                            (key, inv["status"], inv["id"], inv["status"]))
+        return True
+
+    async def invoice_pdf(self, business_id: uuid.UUID, invoice_id: uuid.UUID) -> tuple[str, bytes]:
+        """(file name, PDF bytes) for the invoice as it stands now: the stored copy when there is one for this state, else made and stored."""
+        async with self.db.system_tx() as c:
+            inv = await (await c.execute("SELECT * FROM invoices WHERE business_id=%s AND id=%s", (business_id, invoice_id))).fetchone()
+        if inv is None:
+            raise BillingError("not_found", "Invoice not found.", 404)
+        inv = dict(inv)
+        if inv.get("pdf_key") and inv.get("pdf_status") == inv["status"] and self.documents is not None and self.documents.keeps_documents:
+            try:
+                return self.pdf_name(inv), await self.documents.get_document(inv["pdf_key"])
+            except Exception as e:  # noqa: BLE001  fall through: make it again
+                log.warning("invoice %s: stored PDF unreadable (%s), making it again", inv["number"], type(e).__name__)
+        data = await self._pdf_for(inv)
+        await self._keep_pdf(inv, data)
+        return self.pdf_name(inv), data
+
+    async def mail_attachments(self, template: str, business_id: Any, data: dict[str, Any]) -> list[tuple[str, bytes, str]]:
+        """For the mail outbox: a payment receipt carries the paid invoice's PDF. Anything else carries nothing."""
+        if template != "payment_confirmed" or not data.get("invoice_id"):
+            return []
+        name, pdf = await self.invoice_pdf(uuid.UUID(str(business_id)), uuid.UUID(str(data["invoice_id"])))
+        return [(name, pdf, "application/pdf")]
+
+    async def store_pending_pdfs(self, limit: int = 20) -> int:
+        """Scheduler sweep: every invoice whose stored PDF is missing or older than its state (issued, then paid) gets one. Idempotent."""
+        if self.documents is None or not self.documents.keeps_documents:
+            return 0
+        async with self.db.system_tx() as c:
+            rows = await (await c.execute(
+                """SELECT * FROM invoices WHERE pdf_status IS DISTINCT FROM status ORDER BY issued_at LIMIT %s""", (limit,))).fetchall()
+        done = 0
+        for inv in rows:
+            done += await self._keep_pdf(dict(inv), await self._pdf_for(dict(inv)))
+        return done
+
     async def invoice_html(self, business_id: uuid.UUID, invoice_id: uuid.UUID) -> str:
         inv = await self.invoice(business_id, invoice_id)
         async with self.db.system_tx() as c:

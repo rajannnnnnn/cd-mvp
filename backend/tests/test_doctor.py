@@ -96,9 +96,9 @@ async def test_mail_not_in_ses_fails_every_mail_sending_part_even_in_dev(rt):
     assert c["email"].status == "fail"
     for name in ("EMAIL_TRANSPORT=ses", "SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO"):
         assert name in c["email"].detail, name
-    c = by_name(await run_checks(rt.settings.model_copy(update={"role": "admin", **bare, "admin_email_from": "", "founder_email": ""}), deploy=True))
+    c = by_name(await run_checks(rt.settings.model_copy(update={"role": "admin", **bare, "admin_email_from": "", "admin_1_email": ""}), deploy=True))
     assert c["email"].status == "fail"                                    # the console sends its sign-in codes: asked for ITS sender and recipient
-    for name in ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ADMIN_EMAIL_FROM", "FOUNDER_EMAIL"):
+    for name in ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ADMIN_EMAIL_FROM", "ADMIN_1_EMAIL"):
         assert name in c["email"].detail, name
     assert "ALERT_EMAIL" not in c["email"].detail
     assert "email" not in by_name(await run_checks(rt.settings.model_copy(update={"role": "api", **bare}), deploy=True))   # queues mail only

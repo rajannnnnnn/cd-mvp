@@ -212,6 +212,7 @@ async def test_an_operator_has_no_operator_session_from_the_public_sign_in(world
     """ADR 0028: the shop app's code-only sign-in never produces an operator session; the console has its own."""
     async with world.rt.db.system_tx() as c:
         phone = f"+9194{uuid.uuid4().int % 10**8:08d}"
+        await c.execute("UPDATE accounts SET platform_role = NULL WHERE platform_role = 'operator'")     # the database holds at most two operators (ADR 0085)
         await c.execute("INSERT INTO accounts (phone, name, platform_role) VALUES (%s,'Ops','operator')", (phone,))
     p = await login(world, auth, phone)
     assert p.role == "setup" and p.business_id is None

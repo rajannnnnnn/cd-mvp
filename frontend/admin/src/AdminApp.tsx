@@ -1,9 +1,9 @@
 import { Suspense, lazy, useEffect, useState, useSyncExternalStore } from 'react'
 import { BrowserRouter, NavLink, Navigate, Route, Routes } from 'react-router-dom'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { Activity, BadgeIndianRupee, Eye, HeartPulse, LogOut, ScrollText, Settings2, ShieldCheck, Timer, TrendingUp } from 'lucide-react'
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query'
+import { Activity, BadgeIndianRupee, Eye, HeartPulse, LogOut, ScrollText, Settings2, ShieldCheck, Timer, TrendingUp, UserRound } from 'lucide-react'
 import { Logo, Modal, Spinner, ToastProvider, useToast } from '@/ui'
-import { api, ok } from './adminApi'
+import { api, call, ok, type Me } from './adminApi'
 import { clock } from './format'
 import { session } from './session'
 import Login from './Login'
@@ -57,6 +57,7 @@ function Extend({ open, onClose }: { open: boolean; onClose: () => void }) {
 function Frame() {
   const left = useSecondsLeft()
   const [extend, setExtend] = useState(false)
+  const me = useQuery({ queryKey: ['console-me'], queryFn: () => call<Me>('GET', '/admin/v1/auth/me'), staleTime: 60_000 })
   const signOut = async () => { try { await api.POST('/admin/v1/auth/logout') } catch { /* the session is going anyway */ } session.clear(); qc.clear() }
   return (
     <div className="min-h-dvh bg-bg">
@@ -64,6 +65,8 @@ function Frame() {
         <div className="mx-auto flex max-w-[1320px] items-center gap-4 px-4 py-2.5 lg:px-8">
           <Logo /><span className="badge badge-gray">Admin</span>
           <div className="ml-auto flex items-center gap-2">
+            {me.data && <span className="badge badge-blue" title={`Admin ${me.data.admin}${me.data.other_admin ? ` · the other admin is ${me.data.other_admin}` : ''}. Everything you do here is recorded under this name.`}>
+              <UserRound className="h-3.5 w-3.5" /> {me.data.username}</span>}
             <button className={`badge ${left < 300 ? 'badge-amber' : 'badge-gray'} cursor-pointer`} onClick={() => setExtend(true)} title="Extend with a fresh authenticator code"><Timer className="h-3.5 w-3.5" /> <span className="tnum">{clock(left)}</span> left</button>
             <button className="btn btn-ghost btn-sm" onClick={signOut}><LogOut className="h-4 w-4" /> Sign out</button>
           </div>

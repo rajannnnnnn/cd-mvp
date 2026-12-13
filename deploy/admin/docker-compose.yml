@@ -42,9 +42,15 @@ services:
       ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?set ADMIN_JWT_SECRET in deploy/.env}
       ADMIN_ALLOWED_ORIGINS: ${ADMIN_ALLOWED_ORIGINS:?set ADMIN_ALLOWED_ORIGINS in deploy/.env}
       ADMIN_ALLOWED_IPS: ${ADMIN_ALLOWED_IPS:-}
-      FOUNDER_PHONE: ${FOUNDER_PHONE:?set FOUNDER_PHONE in deploy/.env}
-      FOUNDER_EMAIL: ${FOUNDER_EMAIL:?set FOUNDER_EMAIL in deploy/.env}
-      FOUNDER_TOTP_SECRET: ${FOUNDER_TOTP_SECRET:?set FOUNDER_TOTP_SECRET in deploy/.env (scripts/stack.ps1 admin makes one and shows its QR code)}
+      # the console's one or two admins (ADR 0085): admin 1 is required, admin 2 is all four or none; there is no ADMIN_3
+      ADMIN_1_USERNAME: ${ADMIN_1_USERNAME:?set ADMIN_1_USERNAME in deploy/.env}
+      ADMIN_1_PHONE: ${ADMIN_1_PHONE:?set ADMIN_1_PHONE in deploy/.env}
+      ADMIN_1_EMAIL: ${ADMIN_1_EMAIL:?set ADMIN_1_EMAIL in deploy/.env}
+      ADMIN_1_TOTP_SECRET: ${ADMIN_1_TOTP_SECRET:?set ADMIN_1_TOTP_SECRET in deploy/.env (scripts/stack.ps1 admin makes one and shows its QR code)}
+      ADMIN_2_USERNAME: ${ADMIN_2_USERNAME:-}
+      ADMIN_2_PHONE: ${ADMIN_2_PHONE:-}
+      ADMIN_2_EMAIL: ${ADMIN_2_EMAIL:-}
+      ADMIN_2_TOTP_SECRET: ${ADMIN_2_TOTP_SECRET:-}
       ADMIN_EMAIL_FROM: ${ADMIN_EMAIL_FROM:?set ADMIN_EMAIL_FROM in deploy/.env}
       EMAIL_TRANSPORT: ${EMAIL_TRANSPORT:-ses}
       SES_REGION: ${SES_REGION:-}

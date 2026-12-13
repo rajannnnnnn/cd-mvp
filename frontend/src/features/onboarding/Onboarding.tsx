@@ -13,11 +13,12 @@ import { CategoryField } from '@/features/catalog/CategoryField'
 import { categoriesOf } from '@/features/catalog/category'
 import { shopUrl } from '@/lib/slug'
 import { cx } from '@/lib/format'
-import { Field, focusFirstInvalid, Logo, Segmented, SignOutConfirm, Spinner, Switch, useToast } from '@/ui'
+import { Badge, Field, focusFirstInvalid, Logo, Segmented, SignOutConfirm, Spinner, Switch, useToast } from '@/ui'
 import { tr } from '@/i18n/tr'
 import { FormSkeleton } from '@/ui/skeletons'
 import { clearDraftGroup, useDraft } from '@/lib/drafts'
 import { Pictures } from '@/features/catalog/Pictures'
+import { BusinessEmailEditor } from '@/features/settings/BusinessEmail'
 
 type Onb = Schemas['OnboardingOut']
 type StepKey = Onb['steps'][number]['key']
@@ -167,6 +168,7 @@ function DetailsStep({ onDone, onBack }: { onDone: () => void; onBack: () => voi
   const [about, setAbout] = useDraft('onb.details.about', ''); const [details, setDetails] = useDraft('onb.details.details', '')
   const [pay, setPay] = useDraft<string[]>('onb.details.pay', []); const [hours, setHours] = useDraft<DayHours>('onb.details.hours2', parseHours(null))
   const [byAppointment, setByAppointment] = useDraft('onb.details.appt', false); const [seeded, setSeeded] = useState(false)
+  const [changingEmail, setChangingEmail] = useState(false)
   useEffect(() => {
     if (biz.data && !seeded) {
       setAbout((v) => v || (p.about ?? '')); setDetails((v) => v || (p.details ?? '')); setPay((v) => (v.length ? v : p.payment_modes ?? []))
@@ -194,6 +196,12 @@ function DetailsStep({ onDone, onBack }: { onDone: () => void; onBack: () => voi
         </Field>
         <Field label={tr('How customers can pay')}><PayChips value={pay} onChange={setPay} /></Field>
         <Field label={tr('Pictures of your business')}><Pictures /></Field>
+        <Field label={tr('Business email')} hint={tr('Optional. Payments, invoices, plan and support mail go here, never chats or alerts. We send a code to confirm it.')}>
+          {biz.data?.billing_email && !changingEmail
+            ? <div className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-4 py-3"><span className="font-medium">{biz.data.billing_email}</span><Badge tone="green">{tr('Confirmed')}</Badge>
+                <button type="button" className="ml-auto text-sm font-semibold text-muted underline hover:text-ink" onClick={() => setChangingEmail(true)}>{tr('Change')}</button></div>
+            : <BusinessEmailEditor current={biz.data?.billing_email} onDone={() => setChangingEmail(false)} onCancel={biz.data?.billing_email ? () => setChangingEmail(false) : undefined} />}
+        </Field>
       </div>
       <Nav back={onBack} next={() => save.mutate()} busy={save.isPending} nextDisabled={bad} />
     </div>
@@ -230,7 +238,7 @@ function ProductsStep({ onDone, onBack }: { onDone: () => void; onBack: () => vo
   const items = list.data?.items ?? []
   return (
     <div>
-      <StepHead k="products" title={tr('What do you offer?')} sub={tr('Add at least one. Only the name is needed; add the rest later from the Catalogue page.')} />
+      <StepHead k="products" title={tr('What do you offer?')} sub={tr('Add at least one. Only the name is needed; add the rest later from the Products & services page.')} />
       {items.length > 0 && (
         <ul className="mt-5 divide-y divide-line/60 rounded-2xl border border-line/70 bg-surface">
           {items.map((p) => <li key={p.id} className="flex items-center gap-3 px-4 py-3"><CheckCircle2 className="h-4 w-4 text-brand" /><span className="flex-1 font-semibold">{p.name}</span><span className="rounded-full bg-surface2 px-2 py-0.5 text-[11px] font-bold text-muted">{p.kind === 'service' ? tr('Service') : tr('Product')}</span></li>)}

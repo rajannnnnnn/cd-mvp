@@ -50,7 +50,7 @@ async def otp_rows(world) -> int:
 
 async def credentials(world) -> dict:
     async with world.rt.db.console_tx() as c:
-        return dict(await (await c.execute("SELECT * FROM admin_credentials WHERE account_id=(SELECT id FROM accounts WHERE phone=%s)", (world.rt.settings.founder_phone,))).fetchone())
+        return dict(await (await c.execute("SELECT * FROM admin_credentials WHERE account_id=(SELECT id FROM accounts WHERE phone=%s)", (world.rt.settings.admin_1_phone,))).fetchone())
 
 
 # ---------------------------------------------------------------- one founder, fixed by the deployment
@@ -59,7 +59,7 @@ async def test_only_the_number_in_the_deployment_setting_can_ever_sign_in(world,
     phone, secret = await make_admin(world)
     tokens = await admin_login(client, world.rt, phone, secret)
     assert (await client.get(f"{V1}/operator/businesses", headers=bearer(tokens))).status_code == 200
-    monkeypatch.setattr(world.rt.settings, "founder_phone", "+919000011111")              # the deployment names somebody else
+    monkeypatch.setattr(world.rt.settings, "admin_1_phone", "+919000011111")              # the deployment names somebody else
     assert (await client.get(f"{V1}/operator/businesses", headers=bearer(tokens))).status_code == 401      # the old session ends at once
     r = (await sign_in(client, world.rt, secret, steps_ahead=1)).json()                    # the deployment's own settings decide who the founder is: now that number
     assert r["step_up"] == "codes"
@@ -97,7 +97,7 @@ async def test_another_operator_account_is_not_a_founder_even_with_an_authentica
     other = f"+9192{uuid.uuid4().int % 10**8:08d}"
     async with world.rt.db.console_tx() as c:
         acct = await (await c.execute("INSERT INTO accounts (phone, name, platform_role) VALUES (%s,'Second','operator') RETURNING id", (other,))).fetchone()
-        await c.execute("INSERT INTO admin_credentials (account_id) VALUES (%s)", (acct["id"],))        # state for it too: the only secret there is, is the deployment's
+        await c.execute("INSERT INTO admin_credentials (account_id, slot, username) VALUES (%s, 2, 'second')", (acct["id"],))   # state for it too, as admin 2: the only secrets there are, are the deployment's
     r = await sign_in(client, world.rt, secret)
     assert r.status_code == 200 and r.json().get("step_up") == "codes"           # the founder gets in (with the second layer, fresh browser)
     t = r.json()["ticket"]
@@ -108,18 +108,19 @@ async def test_another_operator_account_is_not_a_founder_even_with_an_authentica
 
 
 async def test_enrolment_needs_the_deployment_setting_and_makes_the_founder_the_only_operator(world, monkeypatch):
+    await make_admin(world)                                   # whatever an earlier test left, only the configured admin is an operator now (the database allows two)
     other = f"+9192{uuid.uuid4().int % 10**8:08d}"
     async with world.rt.db.system_tx() as c:
         await c.execute("INSERT INTO accounts (phone, name, platform_role) VALUES (%s,'Old operator','operator')", (other,))
-    monkeypatch.setattr(world.rt.settings, "founder_phone", "")
-    with pytest.raises(ValueError, match="FOUNDER_PHONE"):
+    monkeypatch.setattr(world.rt.settings, "admin_1_phone", "")
+    with pytest.raises(ValueError, match="ADMIN_1_PHONE"):
         await enroll_admin(world.rt.db, world.rt.settings)
     monkeypatch.undo()
     await make_admin(world)
     async with world.rt.db.console_tx() as c:
         ops = {r["phone"] for r in await (await c.execute("SELECT phone FROM accounts WHERE platform_role='operator'")).fetchall()}
         creds = (await (await c.execute("SELECT count(*) AS n FROM admin_credentials")).fetchone())["n"]
-    assert ops == {world.rt.settings.founder_phone} and creds == 1
+    assert ops == {world.rt.settings.admin_1_phone} and creds == 1
 
 
 async def test_no_code_anywhere_changes_an_accounts_phone_number():
@@ -130,17 +131,17 @@ async def test_no_code_anywhere_changes_an_accounts_phone_number():
 
 
 def test_the_console_part_cannot_start_without_the_founders_number():
-    assert _settings().founder_phone == "+919999900000"
-    with pytest.raises(ValueError, match="FOUNDER_PHONE"):
-        _settings(founder_phone="")
-    with pytest.raises(ValueError, match="FOUNDER_PHONE"):
-        _settings(founder_phone="not a number")
-    assert _settings(founder_phone="98765 43210").founder_phone == "+919876543210"           # written the way people write it, kept the way the database keeps it
+    assert _settings().admin_1_phone == "+919999900000"
+    with pytest.raises(ValueError, match="ADMIN_1_PHONE"):
+        _settings(admin_1_phone="")
+    with pytest.raises(ValueError, match="ADMIN_1_PHONE"):
+        _settings(admin_1_phone="not a number")
+    assert _settings(admin_1_phone="98765 43210").admin_1_phone == "+919876543210"           # written the way people write it, kept the way the database keeps it
 
 
 def test_the_public_part_does_not_need_or_use_the_founders_number():
-    s = _settings(role="api", founder_phone="", master_key="", admin_jwt_secret="", simulator_enabled=False)         # starts fine without it
-    assert s.founder_phone == ""
+    s = _settings(role="api", admin_1_phone="", master_key="", admin_jwt_secret="", simulator_enabled=False)         # starts fine without it
+    assert s.admin_1_phone == ""
 
 
 # ---------------------------------------------------------------- the authenticator first, nothing sent to WhatsApp unless it passed
@@ -149,7 +150,7 @@ async def test_a_wrong_authenticator_code_never_causes_a_whatsapp_message(world,
     await make_admin(world)
     before = await otp_rows(world)
     for _ in range(3):
-        assert (await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})).status_code == 401
+        assert (await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})).status_code == 401
     assert await otp_rows(world) == before
 
 
@@ -199,7 +200,7 @@ async def test_wrong_codes_since_the_last_good_sign_in_make_the_next_one_ask_for
     phone, secret = await make_admin(world)
     await admin_login(client, world.rt, phone, secret)
     await fresh_step(world)
-    assert (await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})).status_code == 401       # someone guessed
+    assert (await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})).status_code == 401       # someone guessed
     r = (await sign_in(client, world.rt, secret)).json()
     assert r["step_up"] == "codes" and r["reason"] == "wrong_codes"
     assert (await step_up(client, phone, r["ticket"])).status_code == 200
@@ -229,7 +230,7 @@ async def test_a_lock_makes_the_next_good_sign_in_ask_for_whatsapp(world, client
     phone, secret = await make_admin(world)
     await admin_login(client, world.rt, phone, secret)
     for _ in range(5):
-        await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})
+        await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})
     async with world.rt.db.console_tx() as c:
         await c.execute("UPDATE admin_credentials SET locked_until = now() - interval '1 second'")
     r = (await sign_in(client, world.rt, secret, steps_ahead=1)).json()
@@ -296,12 +297,12 @@ async def test_the_trusted_browser_cookie_is_locked_down_and_only_its_hash_is_st
 async def test_three_wrong_codes_tell_the_founder_and_a_lock_tells_them_louder(world, client):
     await make_admin(world)
     for _ in range(3):
-        await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})
+        await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})
     async with world.rt.db.system_tx() as c:
         warn = await (await c.execute("SELECT severity FROM operator_alerts WHERE kind='admin_wrong_codes' AND resolved_at IS NULL")).fetchone()
     assert warn is not None and warn["severity"] == "high"
     for _ in range(2):
-        await client.post(f"{A1}/auth/sign-in", json={"code": "000000"})
+        await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": "000000"})
     async with world.rt.db.system_tx() as c:
         lock = await (await c.execute("SELECT severity FROM operator_alerts WHERE kind='admin_locked' AND resolved_at IS NULL")).fetchone()
     assert lock is not None and lock["severity"] == "critical" and await audit(world, "admin.locked")
@@ -333,10 +334,10 @@ async def test_the_enrol_command_prints_the_qr_the_secret_and_the_link_and_the_s
     from salesai.__main__ import admin_enroll
     await admin_enroll()
     out = capsys.readouterr().out
-    assert "The authenticator for the founder (+919999900000, founder@chatdeal.example)" in out and "otpauth://totp/" in out
+    assert "The authenticator for admin 1: founder (+919999900000, founder@chatdeal.example)" in out and "otpauth://totp/" in out
     secret = re.search(r"secret=([A-Z2-7]+)", out).group(1)
-    assert secret == world.rt.settings.founder_totp_secret                  # the QR is the deployment's own secret: nothing new is made or stored
+    assert secret == world.rt.settings.admin_1_totp_secret                  # the QR is the deployment's own secret: nothing new is made or stored
     assert secret in out                                                    # the typed fallback
     assert any(ch in out for ch in "█▀▄#")                                  # the QR drawing
-    r = await client.post(f"{A1}/auth/sign-in", json={"code": code_for(world.rt, secret)})
+    r = await client.post(f"{A1}/auth/sign-in", json={"username": "founder", "code": code_for(world.rt, secret)})
     assert r.status_code == 200 and r.json()["step_up"] == "codes" and r.json()["risk"] == "high"  # the first sign-in after enrolment: both extra codes

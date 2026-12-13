@@ -84,10 +84,11 @@ def env(pg_urls: dict[str, str]) -> dict[str, str]:
         "JWT_SECRET": "test-jwt-secret-0123456789abcdefghij",
         "OTP_SECRET": "test-otp-secret-0123456789abcdefghij",
         "ADMIN_JWT_SECRET": "test-admin-secret-0123456789abcdefgh",
-        "FOUNDER_EMAIL": "founder@chatdeal.example",         # the founder is three settings: number, email, authenticator secret (ADR 0056)
-        "FOUNDER_TOTP_SECRET": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
+        "ADMIN_1_EMAIL": "founder@chatdeal.example",         # an admin is four settings: username, number, email, authenticator secret (ADR 0056, 0085)
+        "ADMIN_1_TOTP_SECRET": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
         "ADMIN_EMAIL_FROM": "ChatDeal Access <access@chatdeal.example>",
-        "FOUNDER_PHONE": "+919999900000",    # the one founder (ADR 0047); the console admits no other number
+        "ADMIN_1_PHONE": "+919999900000",    # admin 1 (ADR 0047, 0085); the console admits nobody the settings do not name
+        "ADMIN_1_USERNAME": "founder",       # admin 1 signs in as "founder"; admin 2 is not set (tests that need one set it on the settings)
         "META_APP_SECRET": "test-app-secret",
         "META_VERIFY_TOKEN": "test-verify-token",
         "OTP_MIN_INTERVAL_S": "0",

@@ -3,7 +3,7 @@
 **Read this first in every session** (see `CLAUDE.md`). It is the project's memory: where things stand, what is verified,
 what is open, and what to do next. Keep it current; update it at the end of every session.
 
-_Last updated: 2026-11-02._
+_Last updated: 2026-12-13._ **v1 is done and deployed. Version 2 is planned in section 10, waiting for the founder's approval; no v2 code yet. The founder's v1 follow-ups (invoice PDFs, the proven business email, plan labels, two console admins) are in the session log.**
 
 ## 1. The product in two paragraphs
 
@@ -518,3 +518,169 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     **Machine state:** ChatDeal runs locally (app http://localhost:8085, test phones http://localhost:9100). datacortex containers were
     removed (their volumes kept). `chatdeal-bench-pg` is running for targeted tests.
 
+
+- **2026-12-13: invoice PDFs, a proven business email, plan labels, picture preview, S3 stored-file check (ADR 0084).**
+    Founder's requests, ahead of the v2 plan below.
+    - Invoices are real PDFs (fpdf2), stored in S3 once per state (`invoices/{business}/{number}-{status}.pdf`, migration 0055). They
+      download from Billing and are attached to the payment-received mail. A scheduler sweep stores any that were missed.
+    - The business email (optional, owner only, set in onboarding's details step or Settings) is kept only after a 6-digit code sent to
+      it from authenticator@ (`CLIENT_EMAIL_FROM_CODES`) comes back.
+      - Table `email_verifications` (migration 0056) is platform-only.
+      - Codes are HMAC-stored, valid 10 min, at most 5 an hour, 5 tries.
+      - Codes go out on a 2 s pass.
+      - It receives billing (now also plan-usage warnings), support and account mail. It never receives chats or hand-overs.
+    - Pictures added in onboarding show right after upload: the app gets a signed link on its own address, so its CSP allows it.
+      WhatsApp still gets the S3 link.
+    - The S3 start-up check also HEADs one random stored file (picture or invoice) named in the database. A writable but different
+      bucket now fails.
+    - The owner app shows the plan next to the business name ("Trial · N days left", the plan name, "payment due", "Trial ended").
+      "Products" is now "Products & services" (the page has held both since ADR 0067).
+    - The catalog import was shown as a mockup only (file, column matching, check before adding). Nothing is built.
+    - Checks run:
+      - imports, ruff and mypy on the changed backend files: clean;
+      - the owner-app and console typecheck (strict): clean;
+      - the OpenAPI contract and the frontend types were regenerated;
+      - the database-free new tests pass (PDF render, signed app link, stored-file check, templates).
+    - Not run yet:
+      - the database tests in `tests/test_business_email_and_invoices.py` (new) and the changed `test_client_mail.py` and
+        `test_tenant_isolation.py`;
+      - the frontend unit tests (this laptop's node_modules lacks rollup's Windows binary).
+    **Open:**
+    - Invoice PDFs print other scripts as "?" (Latin-1 core font). The fix is embedding a Noto font.
+    - SES must allow the authenticator@ sender.
+
+## 10. Version 2 (proposed 2026-12-13, waiting for the founder's approval)
+
+v1 is done and deployed (database on Neon Singapore). Nothing below is built yet. Where things stand at the start of v2:
+local commit `3633dfe` (migration 0054) is not pushed; branch `hold/remove-cash-on-delivery` stays held; the branch v2 work goes
+on is the founder's choice (question 1 below).
+
+### 10.1 What the PRD puts in v2
+
+The PRD's Scope table lists v2 per capability, but no FR is marked v2 ("all are v1 unless marked v2"), so **v2 has no
+requirement IDs yet**. The IDs below are proposed; once the founder approves them they go into the PRD, under the same
+names, before any code cites them.
+
+| Proposed ID | v2 item (PRD Scope row) | Builds on these v1 requirements and seams | Already in v1 |
+|---|---|---|---|
+| FR-OB-1 | **Follow-ups with opt-in** (Outbound): business-started messages after the chat goes quiet, by approved template outside the 24 h window | FR-SL-8 (one in-window nudge), CR-2, CR-3, INV-8, INV-10; agent timers (ADR 0038, `follow_back`); template registry (`salesai/templates.py`); channel port `send_template`; `customers.opted_out`; send-time checks (ADR 0014); Meta cost counting (ADR 0026, `billing/meta_usage.py`) | One generic in-window nudge; template sending for owner/platform messages only |
+| FR-OB-2 | **Reminders** (Outbound): a reminder of an agreed store visit or a captured order | FR-SL-7 (commitments), `deals`; same timers and templates as FR-OB-1 | Commitments are captured; nothing reminds |
+| FR-SL-9 | **Payment links** (Sales): the assistant sends a link from the business's own payment account for a captured order; the platform never holds the money (PRD out-of-scope row) | FR-SL-7; payment provider port (`billing/payments.py`, today subscriptions only; customer payments are a second adapter, PLAN_V1_LOCK section 10); INV-2 (the amount is the engine's), INV-11 (the business's gateway key encrypted like Meta tokens) | — |
+| FR-SL-10 | **Order tracking** (Sales): order status the owner sets (confirmed, paid, shipped, delivered) and the customer can ask about | `deals` (won/lost today), domain events (`deal.captured`), FR-RP-2 pipeline | Won/lost only |
+| FR-BL-1 | **Subscription billing** with Razorpay or Cashfree and UPI Autopay | ADR 0019 billing: plans, trial, GST invoices, `PaymentProvider` port with test, mock and manual adapters | Everything except a real gateway adapter |
+| FR-HO-3 | **Staff routing and assignment** (Handoff): a hand-over goes to a chosen staff member; chats can be assigned | FR-HO-1, roles owner/staff (M11), `handoffs`; owner alerts are off until they leave from the platform's sender (ADR 0058) | Staff role and logins; no assignment |
+| FR-CV-12 | **Image understanding** (Conversation): the assistant reads a photo the customer sends (which product, what is wrong) | FR-CV-4 media seam, blob store, vision reading of the business's own pictures (ADR 0065, `salesai/vision.py`, `VISION_API_KEY`) | Business pictures are read; customer photos are stored, not read |
+| FR-CF-10 | **Catalog import** from spreadsheets and Shopify-like sources (Business setup) | FR-CF-2/3, JSON import, catalog repo, two-question pricing (ADR 0033); floors stay write-only (INV-1) | JSON import |
+| FR-CF-11 | **Bulk pricing rules** (Catalog and pricing): one rule over a category or many items (for example "10% off all sarees", "round to 10") | Pure pricing engine (ADR 0013) and its property tests; offers by category (migration 0007); INV-2, INV-3 | Per-item policy, category offers |
+| FR-CF-12 | **Customer-segment pricing**: different prices or concessions for a segment (repeat, wholesale) | Pricing engine; concession condition "repeat customer" (FR-CF-4); `customers` | Repeat-customer condition only |
+| FR-RP-3 | **Full pipeline analytics** (Owner reporting): stage-to-stage conversion, time in stage, lost reasons, follow-up and payment results | FR-RP-2, FR-SL-1 stages, analytics and reports (M15), daily roll-up planned (ADR 0021 step 3) | Minimal analytics and CSV reports |
+| FR-CV-13 | **Voice replies** to customers (Voice) | FR-CV-4 transcription, **deferred in v1 by the founder (ADR 0015)**, so voice replies need transcription first; channel port (media send), transcriber port | Audio stored; "please type" reply |
+| FR-LN-1 | **Learning** (Learned end-of-turn, timing and style models; bandit tuning) | Signals recorded since v1 (TECHNICAL_DESIGN data properties); per-tenant learning loop (ADR 0031) | Signals only |
+| — | **Self-serve signup** (Onboarding) | M15, ADR 0018 | **Built in v1** (M15). What is left is real one-time codes (`OTP_ACCEPT_ANY` off) and Embedded Signup checked with Meta: go-live work, not v2 building |
+
+**Two items the PRD wrote before later decisions, which change what they mean:**
+- **Learning (FR-LN-1).** Meta's AI Providers clause (PLAN_V1_LOCK section 3) forbids training any model on WhatsApp data,
+  even aggregated, except exclusively for one business. So learning can only be per business. And two of the three
+  learned models no longer have a job: v1 removed the end-of-turn wait (ADR 0073) and all deliberate delay (ADR 0068,
+  0075). What is left is per-business style and per-business follow-up timing. Proposed INV-13 (no cross-business
+  training) is still the founder's to add (question 4).
+- **Voice replies (FR-CV-13)** sit on top of voice-note transcription, which the founder deferred (ADR 0015).
+
+### 10.2 Milestone order (proposed)
+
+Order by the decision criteria plus the founder's direction that the product converts rather than answers questions
+(follow-ups first). Each milestone ends like a v1 one: acceptance checks, invariants tested, ADRs, this file updated.
+
+| # | Milestone | Why here | Blocked on |
+|---|---|---|---|
+| V2-M0 | **v1 carry-over (optional, short):** reply latency (about 200 database calls one after another per reply; batch them, target NFR-2 p95 < 8 s) and the one-call draft rewritten 3 extra times when it fails only the length check | NFR-2 is a v1 requirement not met today; every v2 feature adds to a turn | Nothing |
+| V2-M1 | **Follow-ups with opt-in, and reminders** (FR-OB-1, FR-OB-2) | The founder's top product direction: without follow-ups it is a question-answer tool | Meta template approval (the stand-in `tools/meta-sim` has a template store, so building is not blocked) |
+| V2-M2 | **Payment links and order tracking** (FR-SL-9, FR-SL-10) | Closes the sale the follow-ups produce | Which gateway each business uses (question 7) |
+| V2-M3 | **Subscription billing with UPI Autopay** (FR-BL-1) | Revenue; same gateway work as M2 if one vendor | Legal entity, GSTIN, a gateway merchant account (paid) |
+| V2-M4 | **Staff routing and assignment** (FR-HO-3), including owner and staff alerts from the platform's sender (ADR 0058) | Alerts to staff cannot work until they leave from the platform's number | The platform sender number in Meta |
+| V2-M5 | **Image understanding** (FR-CV-12) | Customers send product photos often; the vision seam exists | A vision key (paid) |
+| V2-M6 | **Catalog import** (FR-CF-10) | Faster setup for businesses with many products | Nothing |
+| V2-M7 | **Bulk and segment pricing** (FR-CF-11, FR-CF-12) | Pricing engine extension, proven by property tests | Nothing |
+| V2-M8 | **Full pipeline analytics** (FR-RP-3) | Needs the data M1, M2 and M4 produce | Nothing |
+| V2-M9 | **Voice: transcription, then voice replies** (FR-CV-4, FR-CV-13) | Reverses ADR 0015 | Founder decision; speech vendors (paid) |
+| V2-M10 | **Per-business learning** (FR-LN-1) | Needs months of v2 signals | INV-13 decision |
+
+### 10.3 First milestone plan: V2-M1 follow-ups with opt-in, and reminders
+
+**Goal.** After a chat goes quiet, the assistant follows up in a short sequence that tries to convert (not one generic
+nudge): free-form inside the 24-hour window, approved templates after it and only with the customer's opt-in. Agreed
+visits and orders get a reminder. Any customer message cancels everything pending for that customer.
+
+**Approach.**
+1. **A `followups` module that listens to events, not wired into the turn** (seam "new product features subscribe to
+   existing domain events"). It reacts to `message.received` (cancel), turn decided (plan the next step from lead
+   stage), `deal.captured` (plan a reminder), owner reply or hand-over (cancel), opt-out (cancel all).
+2. **The sequence is data on the agent timers (ADR 0038).** The `follow_back` timer generalises to numbered steps per
+   business (`followup_rules`: after how long, in or out of the window, which purpose). Timers already re-plan from the
+   database on every change and are repaired by the recovery sweep, so INV-12 holds without new machinery.
+3. **Consent is recorded, not inferred.** A `customer_consents` table (business-scoped, row security, append-only):
+   purpose (follow-ups, reminders), granted or withdrawn, when, how, and the message it came from. Withdrawal sources:
+   the model reading the customer's message in any language (no word lists, the founder's rule), Meta's marketing
+   opt-out ("Stop promotions", the `user_preferences` webhook, not handled today), and the owner. `opted_out` stays the
+   hard stop (INV-10).
+4. **Templates per business, with their Meta life cycle.** A fixed set of platform-written templates (utility for
+   reminders, marketing for follow-ups) in the existing registry, submitted to each business's account through the
+   channel port; status updates (`message_template_status_update`, not handled today) recorded; a template is used only
+   when approved. Any price in a template parameter comes from the pricing engine in that same step and passes the reply
+   check (INV-2).
+5. **Writing the follow-up.** Inside the window: one model call (the one-call path, ADR 0076) with the chat so far and
+   the step's purpose, same checks as any reply. Outside the window: choose the template and fill its parameters; no
+   free text (INV-8).
+6. **Every send re-checks at the moment it leaves** (gateway send): window and template rule, consent, opt-out,
+   personal contact, business stop, chat paused, hand-over open, newer customer message (INV-7, INV-8, INV-10), a
+   per-business monthly follow-up budget, and quiet hours.
+7. **Cost is visible.** Template messages are billed by Meta to the business's own account; each one is counted in
+   `meta_usage` (ADR 0026) and shown to the owner with the budget.
+8. **Learning signals from day one:** for each follow-up, whether the customer replied, moved stage, bought, opted out
+   or blocked (feeds V2-M8 and V2-M10).
+
+**Technical decisions to record (mine, as ADRs from 0084):** 0084 v2 scope, provisional requirement IDs and the
+milestone order; 0085 follow-up sequences as data on the agent timers; 0086 consent records and withdrawal sources;
+0087 template life cycle per business (submission, status events, use only when approved).
+
+**Acceptance checks (tests written first, bench Postgres only, targeted runs).**
+- No template or free-form follow-up to a customer without a recorded opt-in for that purpose; none after any withdrawal,
+  opt-out, personal-contact mark, business stop or chat pause (CR-3, INV-10).
+- No free-form follow-up outside 24 hours, checked at send time, with a clock moved past the window between planning
+  and sending (INV-8).
+- A customer message, owner reply or hand-over at any point cancels every pending follow-up for that customer; a
+  follow-up planned before it is never sent (INV-7).
+- A price in a follow-up equals one the pricing engine issued in that step; a floor never appears in a template
+  parameter, log or record (INV-1, INV-2).
+- The sequence never exceeds its step count, the business's monthly budget, or quiet hours.
+- Unapproved, paused or rejected templates are never used; a refused send ends in an owner hand-over or an operator
+  alert (INV-12).
+- Every new table is in the shop-isolation test (INV-5).
+- Contract tests for the two new Meta webhooks (template status, user preferences) from payloads written from Meta's
+  documentation and run against `tools/meta-sim`; recorded payloads replace them when a real number exists.
+- Evaluation scenarios: a follow-up in Hindi, English, Hinglish and one other script; no false urgency (INV-9, CR-6).
+- End to end on the stand-in: a quiet customer gets step 1 in the window, then a template on day N after opting in;
+  replying stops the sequence.
+
+### 10.4 Questions for the founder (product behaviour or money)
+
+1. **Branch:** v2 on `chatdeal-mvp-launch-ready` (deployed), or a new branch (for example `v2`) so the live branch only
+   gets fixes? And may `3633dfe` (migration 0054) be pushed first?
+2. **Scope and order:** approve the list in 10.1 (and its new requirement IDs going into the PRD) and the order in 10.2?
+   Do V2-M0 (latency and the extra redrafts) before V2-M1?
+3. **Follow-up sequence:** FR-SL-8 says at most one in-window nudge; v2 replaces it with a sequence. Proposed default:
+   inside the window, up to 2 (about 3 h and about 20 h after the last message); after it, only with opt-in, one
+   template on day 3 and one on day 7; nothing after "not interested". Change the numbers, or let each business set them?
+4. **INV-13:** make "no model is trained on one business's WhatsApp data for another business" an invariant (it narrows
+   v2 learning to per-business only, and drops learned end-of-turn and timing models)?
+5. **How opt-in is asked:** the assistant asks once in the chat when the customer shows interest ("Can I message you
+   about this later?") and records the answer (recommended), or something else?
+6. **Who writes templates:** a fixed set the platform writes and gets approved (recommended: faster approval, no owner
+   work), or owners write their own?
+7. **Cost to businesses:** Meta bills each template to the business's own account (marketing templates cost several
+   times a utility one). Default monthly cap per business, and should the owner see and change it?
+8. **Quiet hours:** no follow-ups between 9 pm and 9 am in the business's time zone?
+9. **Reminders:** reminders go to customers (visit or order). Should the owner also get one (for example a list of
+   today's visits), given owner WhatsApp alerts are off until the platform sender (ADR 0058)?
+10. **Later milestones, paid:** a payment gateway account (Razorpay or Cashfree) for subscriptions, and whether
+    businesses connect their own gateway for payment links; a vision key for photos; speech vendors if voice comes back.

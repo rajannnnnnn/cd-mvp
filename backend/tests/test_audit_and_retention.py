@@ -58,7 +58,9 @@ async def test_export_and_deletion_leave_a_trail_that_outlives_the_shop(world, c
     shop, _ = await shop_with_catalog(world)
     ops = await operator_token(world, client)
     assert (await client.get(f"{V1}/operator/businesses/{shop.business_id}/export", headers=hdr(ops))).status_code == 200
-    r = await client.delete(f"{V1}/operator/businesses/{shop.business_id}", headers=hdr(ops), params={"confirm_name": "Sharma Sarees"})
+    from tests.admin_helpers import fresh_code
+    r = await client.post(f"{V1}/operator/businesses/{shop.business_id}/deletion", headers=hdr(ops),
+                          json={"confirm_name": "Sharma Sarees", "reason": "Closing a test shop on request", "code": await fresh_code(world)})
     assert r.status_code == 200
     actions = [a["action"] for a in await _platform_audit(world, shop.business_id)]
     assert actions == ["tenant.exported", "tenant.deleted"]                    # the shop is gone; its deletion is not

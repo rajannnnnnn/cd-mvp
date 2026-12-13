@@ -1,7 +1,7 @@
 # ChatDeal: THE ONE COMMAND. This file is the stable front door and is meant never to change its behaviour; everything that evolves lives in scripts\update.ps1 and the scripts it calls.
 #
-#   irm https://raw.githubusercontent.com/rajannnnnnn/cd-mvp/chatdeal-mvp-launch-ready/scripts/chatdeal.ps1 | iex
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/rajannnnnnn/cd-mvp/chatdeal-mvp-launch-ready/scripts/chatdeal.ps1))) -LlmKey sk-or-v1-...     (the key is saved, later runs do not need it)
+#   irm https://raw.githubusercontent.com/rajannnnnnn/cd-mvp/develop-v2/scripts/chatdeal.ps1 | iex
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/rajannnnnnn/cd-mvp/develop-v2/scripts/chatdeal.ps1))) -LlmKey sk-or-v1-...     (the key is saved, later runs do not need it)
 #
 # Run it in PowerShell, in the ChatDeal folder (or the folder that holds it), or in an empty folder:
 #   in the ChatDeal folder          pulls the latest code, then updates (rebuilds and recreates only what changed) and checks everything with real calls
@@ -14,7 +14,7 @@ for ($i = 0; $i -lt $args.Count; $i++) {
   elseif ($args[$i] -eq '-Yes') { $Yes = $true }
 }
 $Repo = 'https://github.com/rajannnnnnn/cd-mvp.git'
-$Branch = 'chatdeal-mvp-launch-ready'      # the branch everything is pushed to; the command always follows it
+$Branch = 'develop-v2'      # the branch everything is pushed to; the command always follows it
 function Say($m, $c = 'Cyan') { Write-Host $m -ForegroundColor $c }
 function Ask($q) { if ($Yes) { return $true }; return ((Read-Host "$q (y/N)") -match '^(y|yes)$') }
 function Refresh-Path { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') }

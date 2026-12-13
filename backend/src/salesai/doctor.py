@@ -73,7 +73,26 @@ async def _media(s: Settings) -> Check:
     if problem:
         return Check("pictures", "fail", f"the S3 bucket {s.s3_bucket} could not be written: {problem}",
                      "Check S3_BUCKET and the access keys (they need s3:GetBucketLocation, s3:PutObject, s3:GetObject and s3:DeleteObject on the bucket).")
-    return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written")
+    # one random file the database says is in S3 (a picture or an invoice PDF) should really be there: a writable but wrong bucket shows as a warning
+    url = s.system_database_url              # the platform login: the shop login sees no rows without a business (row security)
+    if not url:
+        return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written (no database login here to pick a stored file)")
+    try:
+        async with await _connect(url) as c:
+            row = await (await c.execute(
+                """SELECT k FROM (SELECT object_key AS k FROM media_images WHERE storage='s3' AND object_key IS NOT NULL
+                                  UNION ALL SELECT pdf_key FROM invoices WHERE pdf_key IS NOT NULL) f ORDER BY random() LIMIT 1""")).fetchone()
+    except Exception as e:  # noqa: BLE001
+        return Check("pictures", "skip", f"S3 bucket {s.s3_bucket} written; WARNING: the stored files could not be listed: {type(e).__name__}",
+                     "Check this part's database login (SYSTEM_DATABASE_URL) and that the migrations ran.")
+    if row is None:
+        return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written (no stored file yet to look for)")
+    missing = await store.check_stored(row[0])
+    if missing:
+        # a warning, never a block (founder, 13 Dec 2026): the write above is what decides whether the part starts
+        return Check("pictures", "skip", f"S3 bucket {s.s3_bucket} written; WARNING: the stored file {row[0]} is not there: {missing}",
+                     "S3_BUCKET, S3_PREFIX or the account may point at another bucket than the one the pictures and invoices were saved in; the keys also need s3:GetObject.")
+    return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written, and a stored file ({row[0].rsplit('/', 1)[-1]}) found")
 
 
 async def _separation(s: Settings) -> Check:
@@ -217,19 +236,19 @@ async def _meta(s: Settings) -> Check:
 
 
 SES_NEEDS = ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO")          # the timers: alerts and shop mail
-SES_NEEDS_CONSOLE = ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ADMIN_EMAIL_FROM", "FOUNDER_EMAIL")    # the console: its sign-in codes
+SES_NEEDS_CONSOLE = ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ADMIN_EMAIL_FROM", "ADMIN_1_EMAIL")    # the console: its sign-in codes (to each admin, ADR 0085)
 
 
 async def _ses(s: Settings) -> Check:
     """Mail (founder, 12 Dec 2026: Amazon SES is mandatory for every deployment, like S3). The parts that send mail: the web part's
     timers (receipts and support mail to shops, alerts to the founder) and the console (its sign-in codes, from ADMIN_EMAIL_FROM to
-    FOUNDER_EMAIL). The shop API only queues mail, so it holds no SES key (INV-11, ADR 0082). Each is asked for what it sends with.
+    ADMIN_1_EMAIL and ADMIN_2_EMAIL). The shop API only queues mail, so it holds no SES key (INV-11, ADR 0082). Each is asked for what it sends with.
     A real call that proves the keys and the region (SES's send limit); nothing is sent. Not skippable, not even in development."""
     console = s.role == "admin"
     needs = SES_NEEDS_CONSOLE if console else SES_NEEDS
     have = {"SES_REGION": s.ses_region, "SES_ACCESS_KEY_ID": s.ses_access_key_id, "SES_SECRET_ACCESS_KEY": s.ses_secret_access_key,
             "ALERT_EMAIL_FROM": s.alert_email_from, "ALERT_EMAIL_TO": ",".join(s.alert_emails),
-            "ADMIN_EMAIL_FROM": s.admin_email_from, "FOUNDER_EMAIL": s.founder_email}
+            "ADMIN_EMAIL_FROM": s.admin_email_from, "ADMIN_1_EMAIL": s.admin_1_email}
     missing = [k for k in needs if not have[k]]
     if s.email_transport != "ses":
         missing.insert(0, "EMAIL_TRANSPORT=ses")
@@ -237,7 +256,8 @@ async def _ses(s: Settings) -> Check:
         return Check("email", "fail", "Amazon SES is not set up: " + ", ".join(missing) + (" is" if len(missing) == 1 else " are") + " missing",
                      "Fill in " + ", ".join(needs) + " in deploy/.env (EMAIL_TRANSPORT=ses); " + needs[3] + " must be verified in SES.")
     try:
-        sender, to = (s.admin_email_from, [s.founder_email]) if console else (s.alert_email_from, s.alert_emails)
+        admins = [e for e in (s.admin_1_email, s.admin_2_email) if e]          # both admins' addresses: each gets their own sign-in codes
+        sender, to = (s.admin_email_from, admins) if console else (s.alert_email_from, s.alert_emails)
         note = await asyncio.to_thread(ses_check, s.ses_region, s.ses_access_key_id, s.ses_secret_access_key, sender, to, send=False)
     except Exception as e:  # noqa: BLE001
         return Check("email", "fail", f"SES did not answer: {type(e).__name__}: {str(e)[:120]}",

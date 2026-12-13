@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
+import hmac
 import re
+import secrets
 import uuid
 from datetime import datetime
 from decimal import Decimal
@@ -90,7 +93,7 @@ class BusinessPatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
     slug: str | None = Field(default=None, max_length=40, description="The shop's web address: /app/<slug>")
     timezone: str | None = Field(default=None, max_length=60)
-    billing_email: str | None = Field(default=None, max_length=254, description="The one address for billing and support mail. Empty clears it.")
+    billing_email: str | None = Field(default=None, max_length=254, description="The business email: the one address for all mail about the business (payments and invoices, plan and usage, support, account). Never chats, hand-overs or pings. Empty clears it.")
     profile: ProfileIn | None = None
     sales_settings: SalesSettingsIn | None = None
     conversation_settings: ConversationSettingsIn | None = None
@@ -176,10 +179,12 @@ async def patch_business(body: BusinessPatch, rt: RT, p: Owner) -> BusinessOut:
             await repo.audit(c, p.bid, p.account_id, "owner", "slug.changed", "business", str(p.bid), {"slug": d["slug"]})
         if "billing_email" in d:
             email = (d["billing_email"] or "").strip()
-            if email and not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", email):
-                raise ApiError(422, "invalid_email", "That does not look like an email address.")
-            await c.execute("UPDATE businesses SET billing_email=%s WHERE id=%s", (email or None, p.bid))
-            await repo.audit(c, p.bid, p.account_id, "owner", "billing_email.changed", "business", str(p.bid), {"set": bool(email)})
+            current = (await (await c.execute("SELECT billing_email FROM businesses WHERE id=%s", (p.bid,))).fetchone() or {}).get("billing_email")
+            if email and email.lower() != (current or "").lower():       # a new address is kept only through POST /business/email/verify (ADR 0084)
+                raise ApiError(422, "email_not_verified", "Confirm this email with the code we send to it first.")
+            if not email and current:
+                await c.execute("UPDATE businesses SET billing_email=NULL WHERE id=%s", (p.bid,))
+                await repo.audit(c, p.bid, p.account_id, "owner", "billing_email.changed", "business", str(p.bid), {"set": False})
         if "timezone" in d and d["timezone"]:
             from zoneinfo import ZoneInfo
             try:
@@ -408,3 +413,79 @@ async def platform_access(rt: RT, p: Owner) -> Any:
         rows = await (await c.execute(
             "SELECT id, action, created_at, detail->>'reason' AS reason, detail FROM audit_log WHERE action LIKE 'platform.%%' ORDER BY id DESC LIMIT 100")).fetchall()
     return [dict(r) for r in rows]
+
+
+# ------------------------------------------------------------------ the business email, proven by a code (ADR 0084)
+EMAIL_RE = r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+"
+EMAIL_CODE_MINUTES = 10
+EMAIL_CODES_PER_HOUR = 5
+EMAIL_CODE_TRIES = 5
+
+
+class EmailCodeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=254)
+
+
+class EmailVerifyIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(min_length=3, max_length=254)
+    code: str = Field(min_length=4, max_length=12)
+
+
+class EmailCodeSent(BaseModel):
+    email: str
+    minutes: int
+
+
+class EmailVerified(BaseModel):
+    billing_email: str
+
+
+def _code_hash(rt: Runtime, vid: uuid.UUID, code: str) -> str:
+    key = hashlib.sha256(b"business-email-code:" + str(rt.settings.otp_secret or rt.settings.jwt_secret).encode()).digest()
+    return hmac.new(key, f"{vid}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+@router.post("/business/email/code", response_model=EmailCodeSent, summary="Send a code to a new business email (from authenticator@)")
+async def email_code(body: EmailCodeIn, rt: RT, p: Owner) -> Any:
+    email = body.email.strip()
+    if not re.fullmatch(EMAIL_RE, email):
+        raise ApiError(422, "invalid_email", "That does not look like an email address.")
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    vid = uuid.uuid4()
+    async with rt.db.system_tx() as c:
+        recent = (await (await c.execute("SELECT count(*) AS n FROM email_verifications WHERE business_id=%s AND created_at > now() - interval '1 hour'",
+                                          (p.bid,))).fetchone())["n"]
+        if recent >= EMAIL_CODES_PER_HOUR:
+            raise ApiError(429, "too_many_codes", "Too many codes asked for. Please try again in an hour.")
+        await c.execute("UPDATE email_verifications SET used_at=now() WHERE business_id=%s AND used_at IS NULL", (p.bid,))   # only the newest code works
+        await c.execute("""INSERT INTO email_verifications (id, business_id, email, code_hash, expires_at)
+                           VALUES (%s,%s,%s,%s, now() + make_interval(mins => %s))""", (vid, p.bid, email, _code_hash(rt, vid, code), EMAIL_CODE_MINUTES))
+        # the code travels in the outbox row only until it is sent; the mail goes to the address being proven, never elsewhere
+        await enqueue(c, p.bid, "email_code", {"code": code, "minutes": EMAIL_CODE_MINUTES, "verification_id": str(vid)}, f"email_code:{vid}")
+    return {"email": email, "minutes": EMAIL_CODE_MINUTES}
+
+
+@router.post("/business/email/verify", response_model=EmailVerified, summary="Confirm the code; the address becomes the business email")
+async def email_verify(body: EmailVerifyIn, rt: RT, p: Owner) -> Any:
+    email, code = body.email.strip(), body.code.strip()
+    wrong = ApiError(422, "wrong_code", "That code is not right or has expired. Ask for a new one.")
+    right = False
+    async with rt.db.system_tx() as c:
+        v = await (await c.execute(
+            """SELECT * FROM email_verifications WHERE business_id=%s AND used_at IS NULL AND expires_at > now() ORDER BY created_at DESC LIMIT 1 FOR UPDATE""",
+            (p.bid,))).fetchone()
+        if v is not None and v["email"].lower() == email.lower() and v["attempts"] < EMAIL_CODE_TRIES:
+            right = hmac.compare_digest(v["code_hash"], _code_hash(rt, v["id"], code))
+            if right:
+                await c.execute("UPDATE email_verifications SET used_at=now() WHERE id=%s", (v["id"],))
+                await c.execute("UPDATE mail_outbox SET data = data - 'code' WHERE dedupe_key=%s", (f"email_code:{v['id']}",))     # no plain code left behind
+            else:      # counted and committed before the error goes back (raising inside the transaction would roll the count back)
+                await c.execute("UPDATE email_verifications SET attempts = attempts + 1 WHERE id=%s", (v["id"],))
+    if not right or v is None:
+        raise wrong
+    async with tx(rt, p) as c:
+        await c.execute("UPDATE businesses SET billing_email=%s WHERE id=%s", (v["email"], p.bid))
+        await repo.audit(c, p.bid, p.account_id, "owner", "billing_email.changed", "business", str(p.bid), {"set": True, "verified": True})
+    return {"billing_email": v["email"]}

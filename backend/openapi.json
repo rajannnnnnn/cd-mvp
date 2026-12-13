@@ -1,6 +1,73 @@
 {
   "components": {
     "schemas": {
+      "ActivityOut": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "business_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Id"
+          },
+          "business_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Name"
+          },
+          "detail": {
+            "additionalProperties": true,
+            "title": "Detail",
+            "type": "object"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "who": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the admin who did it",
+            "title": "Who"
+          }
+        },
+        "required": [
+          "id",
+          "action",
+          "at",
+          "business_id",
+          "business_name",
+          "detail"
+        ],
+        "title": "ActivityOut",
+        "type": "object"
+      },
       "AlertOut": {
         "properties": {
           "business_id": {
@@ -718,7 +785,7 @@
                 "type": "null"
               }
             ],
-            "description": "The one address for billing and support mail. Empty clears it.",
+            "description": "The business email: the one address for all mail about the business (payments and invoices, plan and usage, support, account). Never chats, hand-overs or pings. Empty clears it.",
             "title": "Billing Email"
           },
           "conversation_settings": {
@@ -1209,48 +1276,6 @@
       "ConversationSettingsIn": {
         "additionalProperties": false,
         "properties": {
-          "business_hours_behavior": {
-            "anyOf": [
-              {
-                "enum": [
-                  "reply_normally",
-                  "slower",
-                  "wait_for_open"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Business Hours Behavior"
-          },
-          "default_gap_ms": {
-            "anyOf": [
-              {
-                "maximum": 30000.0,
-                "minimum": 500.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Default Gap Ms"
-          },
-          "first_check_ms": {
-            "anyOf": [
-              {
-                "maximum": 10000.0,
-                "minimum": 100.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Check Ms"
-          },
           "history_tokens": {
             "anyOf": [
               {
@@ -1264,45 +1289,6 @@
             ],
             "description": "how much of the chat every model call is given, by length (estimated tokens); never older than 48 hours",
             "title": "History Tokens"
-          },
-          "max_wait_ms": {
-            "anyOf": [
-              {
-                "maximum": 100000.0,
-                "minimum": 1000.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Wait Ms"
-          },
-          "min_quiet_complete_ms": {
-            "anyOf": [
-              {
-                "maximum": 10000.0,
-                "minimum": 200.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Min Quiet Complete Ms"
-          },
-          "min_quiet_incomplete_ms": {
-            "anyOf": [
-              {
-                "maximum": 20000.0,
-                "minimum": 500.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Min Quiet Incomplete Ms"
           },
           "nudge_after_minutes": {
             "anyOf": [
@@ -1935,6 +1921,205 @@
         "title": "DealOut",
         "type": "object"
       },
+      "DecideIn": {
+        "properties": {
+          "code": {
+            "description": "a fresh authenticator code of the admin deciding",
+            "maxLength": 12,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "DecideIn",
+        "type": "object"
+      },
+      "DeleteIn": {
+        "properties": {
+          "code": {
+            "description": "a fresh authenticator code of the admin asking",
+            "maxLength": 12,
+            "minLength": 1,
+            "title": "Code",
+            "type": "string"
+          },
+          "confirm_name": {
+            "description": "the business's name, exactly",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Confirm Name",
+            "type": "string"
+          },
+          "reason": {
+            "description": "why it is being deleted; kept on the platform trail",
+            "maxLength": 300,
+            "minLength": 10,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "confirm_name",
+          "reason",
+          "code"
+        ],
+        "title": "DeleteIn",
+        "type": "object"
+      },
+      "DeletionRequestOut": {
+        "properties": {
+          "asked_at": {
+            "format": "date-time",
+            "title": "Asked At",
+            "type": "string"
+          },
+          "asked_by": {
+            "format": "uuid",
+            "title": "Asked By",
+            "type": "string"
+          },
+          "asked_by_username": {
+            "title": "Asked By Username",
+            "type": "string"
+          },
+          "business_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Business Id"
+          },
+          "business_name": {
+            "title": "Business Name",
+            "type": "string"
+          },
+          "cooling_off_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cooling Off Until"
+          },
+          "decided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided At"
+          },
+          "decided_by_username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Decided By Username"
+          },
+          "executed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed At"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "mine": {
+            "default": false,
+            "title": "Mine",
+            "type": "boolean"
+          },
+          "money": {
+            "additionalProperties": true,
+            "title": "Money",
+            "type": "object"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "description": "pending | approved | executed | refused | cancelled | expired",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "business_id",
+          "business_name",
+          "reason",
+          "money",
+          "asked_by",
+          "asked_by_username",
+          "asked_at",
+          "expires_at",
+          "status",
+          "decided_by_username",
+          "decided_at",
+          "note",
+          "executed_at"
+        ],
+        "title": "DeletionRequestOut",
+        "type": "object"
+      },
       "DeliveryOut": {
         "properties": {
           "alert_id": {
@@ -2113,6 +2298,76 @@
         "title": "Dist",
         "type": "object"
       },
+      "EmailCodeIn": {
+        "additionalProperties": false,
+        "properties": {
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "EmailCodeIn",
+        "type": "object"
+      },
+      "EmailCodeSent": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "minutes": {
+            "title": "Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "email",
+          "minutes"
+        ],
+        "title": "EmailCodeSent",
+        "type": "object"
+      },
+      "EmailVerified": {
+        "properties": {
+          "billing_email": {
+            "title": "Billing Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "billing_email"
+        ],
+        "title": "EmailVerified",
+        "type": "object"
+      },
+      "EmailVerifyIn": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "maxLength": 12,
+            "minLength": 4,
+            "title": "Code",
+            "type": "string"
+          },
+          "email": {
+            "maxLength": 254,
+            "minLength": 3,
+            "title": "Email",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "code"
+        ],
+        "title": "EmailVerifyIn",
+        "type": "object"
+      },
       "EventOut": {
         "properties": {
           "action": {
@@ -2132,6 +2387,18 @@
           "id": {
             "title": "Id",
             "type": "integer"
+          },
+          "who": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the admin's username; empty for an attempt whose username matched nobody",
+            "title": "Who"
           }
         },
         "required": [
@@ -5422,6 +5689,12 @@
             "description": "every proof used, e.g. authenticator+whatsapp+email, or extended",
             "title": "Method"
           },
+          "mine": {
+            "default": true,
+            "description": "false for the other admin's live session: shown, but only they can end it",
+            "title": "Mine",
+            "type": "boolean"
+          },
           "network": {
             "anyOf": [
               {
@@ -5500,6 +5773,18 @@
               }
             ],
             "title": "User Agent"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the admin the session belongs to",
+            "title": "Username"
           },
           "usual_network": {
             "description": "the network the founder's last good sign-in came from",
@@ -5627,9 +5912,17 @@
             "minLength": 1,
             "title": "Code",
             "type": "string"
+          },
+          "username": {
+            "description": "the admin's username (ADMIN_1_USERNAME or ADMIN_2_USERNAME)",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
           }
         },
         "required": [
+          "username",
           "code"
         ],
         "title": "SignInIn",
@@ -6414,6 +6707,11 @@
             "title": "Inbound 24H",
             "type": "integer"
           },
+          "makes_money": {
+            "default": false,
+            "title": "Makes Money",
+            "type": "boolean"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -6444,9 +6742,37 @@
             "title": "Plan",
             "type": "string"
           },
+          "plan_label": {
+            "default": "",
+            "title": "Plan Label",
+            "type": "string"
+          },
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "subscription_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subscription Status"
+          },
+          "trial_ends_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trial Ends At"
           },
           "turns_24h": {
             "title": "Turns 24H",
@@ -6723,19 +7049,6 @@
                 "type": "null"
               }
             ]
-          },
-          "slower_multiplier": {
-            "anyOf": [
-              {
-                "maximum": 6.0,
-                "minimum": 1.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Slower Multiplier"
           },
           "typing_ms_per_char": {
             "anyOf": [
@@ -7401,6 +7714,69 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/admin/v1/auth/activity": {
+      "get": {
+        "operationId": "activity_admin_v1_auth_activity_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ActivityOut"
+                  },
+                  "title": "Response Activity Admin V1 Auth Activity Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Who did what in the console, newest first (ADR 0085)",
+        "tags": [
+          "admin-auth"
+        ]
+      }
+    },
     "/admin/v1/auth/events": {
       "get": {
         "operationId": "events_admin_v1_auth_events_get",
@@ -7612,7 +7988,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Who is signed in and until when",
+        "summary": "Who is signed in and until when, and who the other admin is (if there is one)",
         "tags": [
           "admin-auth"
         ]
@@ -7675,7 +8051,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Every console session: where from, on what, how it was proven, for how long",
+        "summary": "Your console sessions, and the other admin's live ones (read-only): where from, on what, how proven",
         "tags": [
           "admin-auth"
         ]
@@ -7738,7 +8114,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "End every other session (or all, with include_this_session). Needs a fresh authenticator code",
+        "summary": "End every other session of yours (or all, with include_this_session). Needs a fresh authenticator code",
         "tags": [
           "admin-auth"
         ]
@@ -7800,7 +8176,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "End one session. Needs a fresh authenticator code",
+        "summary": "End one of your own sessions. Needs a fresh authenticator code",
         "tags": [
           "admin-auth"
         ]
@@ -7843,7 +8219,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "The authenticator code. Returns a session, or a ticket when more codes (WhatsApp, email) are needed as well",
+        "summary": "The username and authenticator code. Returns a session, or a ticket when more codes (WhatsApp, email) are needed as well",
         "tags": [
           "admin-auth"
         ]
@@ -7886,7 +8262,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Send one code, by WhatsApp or email, to the founder (needs a ticket)",
+        "summary": "Send one code, by WhatsApp or email, to the admin signing in (needs a ticket)",
         "tags": [
           "admin-auth"
         ]
@@ -8735,6 +9111,61 @@
         ]
       }
     },
+    "/api/v1/billing/invoices/{invoice_id}/pdf": {
+      "get": {
+        "operationId": "invoice_pdf_api_v1_billing_invoices__invoice_id__pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The tax invoice as a PDF (kept in S3, ADR 0084)",
+        "tags": [
+          "billing"
+        ]
+      }
+    },
     "/api/v1/billing/resume": {
       "post": {
         "operationId": "resume_api_v1_billing_resume_post",
@@ -9056,6 +9487,124 @@
           }
         },
         "summary": "Cancel a scheduled deletion; the assistant and renewals go back as they were",
+        "tags": [
+          "business"
+        ]
+      }
+    },
+    "/api/v1/business/email/code": {
+      "post": {
+        "operationId": "email_code_api_v1_business_email_code_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailCodeIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailCodeSent"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send a code to a new business email (from authenticator@)",
+        "tags": [
+          "business"
+        ]
+      }
+    },
+    "/api/v1/business/email/verify": {
+      "post": {
+        "operationId": "email_verify_api_v1_business_email_verify_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmailVerifyIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailVerified"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Confirm the code; the address becomes the business email",
         "tags": [
           "business"
         ]
@@ -12606,7 +13155,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Tenants with connection status, quality, AI status, volume and error rates (FR-OP-1)",
+        "summary": "Tenants with plan, connection status, quality, AI status, volume and error rates (FR-OP-1)",
         "tags": [
           "operator"
         ]
@@ -12670,75 +13219,6 @@
       }
     },
     "/api/v1/operator/businesses/{business_id}": {
-      "delete": {
-        "operationId": "delete_api_v1_operator_businesses__business_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "business_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Business Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "confirm_name",
-            "required": true,
-            "schema": {
-              "minLength": 1,
-              "title": "Confirm Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "header",
-            "name": "authorization",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Authorization"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Api V1 Operator Businesses  Business Id  Delete",
-                  "type": "object"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Hard-delete a tenant and every trace of its data (DPDP)",
-        "tags": [
-          "operator"
-        ]
-      },
       "patch": {
         "operationId": "patch_business_api_v1_operator_businesses__business_id__patch",
         "parameters": [
@@ -13038,6 +13518,136 @@
           }
         },
         "summary": "One conversation's messages (break-glass: needs ?grant=)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/businesses/{business_id}/deletion": {
+      "get": {
+        "operationId": "deletion_facts_api_v1_operator_businesses__business_id__deletion_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Deletion Facts Api V1 Operator Businesses  Business Id  Deletion Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Before deleting: does this business make money (plan, status, money received in 90 days, open invoices)?",
+        "tags": [
+          "operator"
+        ]
+      },
+      "post": {
+        "operationId": "delete_api_v1_operator_businesses__business_id__deletion_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "business_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Business Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Api V1 Operator Businesses  Business Id  Deletion Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete a business: name, reason and a fresh authenticator code. One that makes money waits for the other admin (202)",
         "tags": [
           "operator"
         ]
@@ -13382,6 +13992,270 @@
           }
         },
         "summary": "LLM cost per tenant and per conversation (NFR-14)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/deletions": {
+      "get": {
+        "operationId": "deletions_api_v1_operator_deletions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DeletionRequestOut"
+                  },
+                  "title": "Response Deletions Api V1 Operator Deletions Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deletion requests for businesses that make money: waiting ones first",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/deletions/{request_id}/approve": {
+      "post": {
+        "operationId": "approve_deletion_api_v1_operator_deletions__request_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Approve Deletion Api V1 Operator Deletions  Request Id  Approve Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve another admin's request (deletes the business). Needs your fresh authenticator code",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/deletions/{request_id}/cancel": {
+      "post": {
+        "operationId": "cancel_deletion_request_api_v1_operator_deletions__request_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Withdraw a waiting request (either admin; stopping a deletion needs no code)",
+        "tags": [
+          "operator"
+        ]
+      }
+    },
+    "/api/v1/operator/deletions/{request_id}/refuse": {
+      "post": {
+        "operationId": "refuse_deletion_api_v1_operator_deletions__request_id__refuse_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Request Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeletionRequestOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Refuse another admin's request. Needs your fresh authenticator code",
         "tags": [
           "operator"
         ]

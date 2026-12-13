@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { BarChart3, Building2, ChevronDown, CreditCard, FileText, Home, Inbox, KanbanSquare, LogOut, Megaphone, MessageCircle, Mic2, Moon, MoreHorizontal, Package, Play, Settings, ShieldCheck, Sun, Users } from 'lucide-react'
 import { useAuth } from '@/auth/AuthProvider'
 import { useT } from '@/i18n'
-import { Avatar, Logo, Skeleton, SignOutConfirm, Switch, Modal, useToast } from '@/ui'
+import { Avatar, Badge, Logo, Skeleton, SignOutConfirm, Switch, Modal, useToast } from '@/ui'
 import { cx } from '@/lib/format'
 import { tokens } from '@/auth/tokens'
 import { startLive } from '@/api/live'
@@ -44,7 +44,7 @@ export default function Shell({ booting = false }: { booting?: boolean }) {
     { to: '/home', icon: Home, key: 'nav.home', label: tr('Home') },
     { to: '/chats', icon: MessageCircle, key: 'nav.sales', label: tr('Sales'), also: ['/pipeline', '/try'] },
     { to: '/inbox', icon: Inbox, key: 'nav.inbox', label: tr('For you'), badge: needs },
-    { to: '/products', icon: Package, key: 'nav.products', label: tr('Products') },
+    { to: '/products', icon: Package, key: 'nav.products', label: tr('Products & services') },
     { to: '/offers', icon: Megaphone, key: 'nav.offers', label: tr('Offers') },
     { to: '/customers', icon: Users, key: 'nav.customers', label: tr('Customers') },
     { to: '/analytics', icon: BarChart3, key: 'nav.analytics', label: tr('Analytics'), also: ['/reports'] },
@@ -70,6 +70,7 @@ export default function Shell({ booting = false }: { booting?: boolean }) {
           <div className="mx-1 mb-3 rounded-2xl border border-line/70 bg-surface2/60 p-3">
             <div className="flex items-center justify-between gap-2">
               <div className="min-w-0">{booting ? <Skeleton className="h-4 w-32" /> : <div className="truncate text-sm font-bold">{me?.business?.name ?? '—'}</div>}
+                <PlanBadge b={bill.data} />
                 {aiPaused && <div className="flex items-center gap-1.5 text-xs text-muted"><span className="h-2 w-2 rounded-full bg-muted" />{t('ai.paused', 'AI assistant paused')}</div>}</div>
             </div>
           </div>)}
@@ -93,7 +94,7 @@ export default function Shell({ booting = false }: { booting?: boolean }) {
       <div className="flex min-w-0 flex-col pb-[76px] lg:pb-0">
         <header className={cx('sticky top-0 z-30 flex items-center gap-3 border-b border-line/70 bg-bg/85 px-4 py-2.5 backdrop-blur lg:px-8', !me?.impersonated && 'lg:hidden')}>
           <div className="lg:hidden"><Logo size={28} wordmark={false} /></div>
-          <div className="min-w-0 flex-1 lg:hidden">{booting ? <Skeleton className="h-4 w-40" /> : <div className="truncate text-sm font-bold">{me?.business?.name ?? t('nav.operator', 'Operator console')}</div>}</div>
+          <div className="min-w-0 flex-1 lg:hidden">{booting ? <Skeleton className="h-4 w-40" /> : <div className="flex min-w-0 items-center gap-2"><div className="truncate text-sm font-bold">{me?.business?.name ?? t('nav.operator', 'Operator console')}</div><PlanBadge b={bill.data} compact /></div>}</div>
           <div className="hidden flex-1 lg:block" />
           <button className="btn btn-ghost btn-icon lg:hidden" onClick={flipTheme} aria-label={tr('Theme')}>{theme === 'dark' ? <Sun className="h-[18px] w-[18px]" /> : <Moon className="h-[18px] w-[18px]" />}</button>
           <button className="grid h-11 w-11 place-items-center lg:hidden" onClick={() => setMenu(true)} aria-label={tr('Account')}><Avatar name={me?.name ?? me?.phone} size={32} /></button>
@@ -131,4 +132,17 @@ export default function Shell({ booting = false }: { booting?: boolean }) {
       </Modal>
     </div>
   )
+}
+
+/** Which plan the business is on, at a glance (owners only: billing is theirs). A trial shows the days left; an ended or unpaid plan says so in red. */
+function PlanBadge({ b, compact }: { b?: { state: string; plan_name: string; trial_days_left?: number | null }; compact?: boolean }) {
+  if (!b) return null
+  const days = b.trial_days_left ?? 0
+  const [text, tone] =
+    b.state === 'trialing' ? [days <= 0 ? tr('Trial · ends today') : days === 1 ? tr('Trial · 1 day left') : tr('Trial · {n} days left', { n: days }), days <= 3 ? 'amber' : 'blue']
+      : b.state === 'active' ? [b.plan_name, 'green']
+        : b.state === 'past_due' ? [tr('{plan} · payment due', { plan: b.plan_name }), 'red']
+          : b.state === 'trial_ended' ? [tr('Trial ended'), 'red']
+            : b.state === 'canceled' ? [tr('Plan ended'), 'red'] : [b.plan_name, 'gray']
+  return <Link to="/billing" className={cx('mt-1 inline-flex', compact && 'mt-0 shrink-0')} title={tr('Your plan')}><Badge tone={tone as 'green' | 'amber' | 'red' | 'blue' | 'gray'}>{text}</Badge></Link>
 }

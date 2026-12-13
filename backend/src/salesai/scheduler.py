@@ -105,6 +105,7 @@ class Scheduler:
                     "error_message='Sign-up took too long. Please start again.', finished_at=now() "
                     "WHERE status='pending' AND created_at < now() - interval '30 minutes'")).rowcount
                 out["number_connect_requests"] = (await c.execute("DELETE FROM number_connect_requests WHERE created_at < now() - interval '7 days'")).rowcount
+                out["email_verifications"] = (await c.execute("DELETE FROM email_verifications WHERE created_at < now() - interval '2 days'")).rowcount
                 out["auth_sessions"] = (await c.execute("DELETE FROM auth_sessions WHERE (revoked_at IS NOT NULL AND revoked_at < now() - interval '30 days') OR expires_at < now() - interval '30 days'")).rowcount
                 out["operator_alerts"] = (await c.execute(       # never an unresolved alert, however old
                     "DELETE FROM operator_alerts WHERE resolved_at IS NOT NULL AND resolved_at < now() - make_interval(days => %s)",
@@ -208,6 +209,7 @@ class Scheduler:
             await self.ping_outside()
         if "billing" in d:
             await self.rt.billing.run_cycle()
+            await self.rt.billing.store_pending_pdfs()       # each invoice's PDF into S3, issued and then paid (ADR 0084); failures retry next pass
         if "deletions" in d:
             await self.tick_deletions()
         if tidy and "retention" in d:
@@ -232,6 +234,8 @@ class Scheduler:
                     await self.rt.queue.reap_expired()
                     if "timers" in self.duties:
                         await self.tick_timers()                      # every pass: a follow-back should not wait for the half-minute tick
+                    if "alerts" in self.duties:
+                        await self.rt.mail.dispatch(purposes=("codes",))      # every pass: an emailed code must not wait for the half-minute tick
                     if loop.time() >= slow_at:
                         await self.tick_slow(tidy=int(loop.time()) % 3600 < 60)
                         slow_at = loop.time() + 30

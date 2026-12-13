@@ -45,6 +45,12 @@ class Principal:
     role: str                      # owner | staff (shop app) | operator (admin app only)
     phone: str
     impersonated_by: uuid.UUID | None = None
+    username: str | None = None    # the console admin's name (admin app only, ADR 0085); None in the shop app
+
+    @property
+    def actor(self) -> str:
+        """How this person is named on an audit line: `admin:<username>` for a console admin (ADR 0085), else the role."""
+        return f"admin:{self.username}" if self.username else self.role
 
     @property
     def bid(self) -> uuid.UUID:

@@ -63,7 +63,7 @@ scripts\stack.ps1 admin -Build     # only if you run the founder console
 ```
 
   On Linux or macOS use `scripts/stack.sh <part> --build` the same way. Migrations are append-only and checked: never edit one that has been applied.
-- **What to look at in a release:** `git log` and `docs/PROGRESS.md` say what changed; a **new or changed setting** is added to the matching `deploy/<part>/.env.example` (and to `deploy/.env.example`), so compare your file with the example. The release that added the founder login needs `FOUNDER_PHONE`, `FOUNDER_EMAIL`, `FOUNDER_TOTP_SECRET` and `ADMIN_EMAIL_FROM` for the admin part, and the SES settings for sending mail.
+- **What to look at in a release:** `git log` and `docs/PROGRESS.md` say what changed; a **new or changed setting** is added to the matching `deploy/<part>/.env.example` (and to `deploy/.env.example`), so compare your file with the example. The release that added the founder login needs `ADMIN_1_PHONE`, `ADMIN_1_EMAIL`, `ADMIN_1_TOTP_SECRET` and `ADMIN_EMAIL_FROM` for the admin part, and the SES settings for sending mail.
 - **Roll back:** `git checkout <the previous commit>`, then rebuild the same way. A database migration is not undone by this: restore a backup if one must be reversed.
 
 ## 3. Many machines, and copies
@@ -107,7 +107,7 @@ For each machine:
 | `ADMIN_JWT_SECRET` | admin only; **must differ** from `JWT_SECRET` | `openssl rand -base64 48` |
 | `MASTER_KEY` | gateway **and** admin, the same value | `openssl rand -base64 32`. **Back it up (a password manager plus one offline copy): if it is lost, every shop must reconnect its WhatsApp.** |
 | `META_VERIFY_TOKEN` | gateway | make up 32+ random characters; paste the same value into Meta's webhook form |
-| Your authenticator secret for the console | `FOUNDER_TOTP_SECRET` in `deploy/.env`, and the same key in your phone | Made by the console's deployment when empty; the deployment shows its QR and is done only after you type the app's code (ADR 0080). Keep a copy in a password manager. Your number and email are `FOUNDER_PHONE` and `FOUNDER_EMAIL` |
+| Your authenticator secret for the console | `ADMIN_1_TOTP_SECRET` in `deploy/.env`, and the same key in your phone | Made by the console's deployment when empty; the deployment shows its QR and is done only after you type the app's code (ADR 0080). Keep a copy in a password manager. Your number and email are `ADMIN_1_PHONE` and `ADMIN_1_EMAIL` |
 
 **You obtain these from other services:**
 

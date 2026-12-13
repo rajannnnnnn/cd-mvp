@@ -32,7 +32,7 @@ async def make_tenant(db, name: str) -> dict:
             (bid, acc["id"]))).fetchone()
         num = await (await c.execute(
             "INSERT INTO whatsapp_numbers (business_id, channel, phone_number_id, waba_id, display_phone)"
-            " VALUES (%s,'simulator',%s,'w','+919000000000') RETURNING id", (bid, f"pn-{bid}"))).fetchone()
+            " VALUES (%s,'simulator',%s,'w',%s) RETURNING id", (bid, f"pn-{bid}", f"+9190{uuid.uuid4().int % 10**8:08d}"))).fetchone()   # one live number per phone (0043)
         cust = await (await c.execute(
             "INSERT INTO customers (business_id, wa_id) VALUES (%s,'919111111111') RETURNING id", (bid,))).fetchone()
         conv = await (await c.execute(
@@ -176,7 +176,7 @@ async def test_platform_tables_unreachable_by_tenant_role(db):
                 await c.execute(f"SELECT 1 FROM {t}")  # noqa: S608
             # a failed statement aborts the txn; open a fresh one for the next table
             break
-    for t in ["jobs", "webhook_events", "auth_sessions", "otp_challenges", "business_keys", "sim_messages", "operator_alerts", "platform_audit_log", "otp_deliveries", "break_glass_grants", "admin_credentials", "admin_sessions", "deletion_requests", "mail_outbox"]:
+    for t in ["jobs", "webhook_events", "auth_sessions", "otp_challenges", "business_keys", "sim_messages", "operator_alerts", "platform_audit_log", "otp_deliveries", "break_glass_grants", "admin_credentials", "admin_sessions", "deletion_requests", "mail_outbox", "email_verifications"]:
         async with db.tenant(uuid.uuid4()) as c:
             with pytest.raises(psycopg.errors.InsufficientPrivilege):
                 await c.execute(f"SELECT 1 FROM {t}")  # noqa: S608
@@ -251,7 +251,9 @@ PLATFORM_ONLY: dict[str, str] = {   # no grant at all to the shop role (test_pla
     "otp_deliveries": "sign-in code requests between the web and gateway components (ADR 0025); no shop is involved",
     "deletion_requests": "a scheduled deletion (60-day grace) the owner asked for; the platform records and executes it, the shop role never touches it (0031)",
     "mail_outbox": "mail to shop owners, queued in the same transaction as the event and sent by the platform (ADR 0054); it names a shop but no shop role has a grant",
+    "email_verifications": "codes that prove a business email (ADR 0084), stored as HMACs; written by the web API on the system login only",
     "break_glass_grants": "platform staff's time-boxed permission to read a shop's conversations (ADR 0028); the shop sees the audit line, never this table",
+    "business_deletion_approvals": "a console admin's request to delete a paying business, waiting for the other admin (0058, ADR 0086); outlives the shop",
 }
 
 
