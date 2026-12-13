@@ -223,3 +223,12 @@ async def test_the_probe_calls_the_model_even_when_rules_would_answer_the_planne
     s = _real(rt).model_copy(update={"tiering_enabled": True})
     assert by_name(await run_checks(s, deploy=True))["model"].status == "ok"
     assert seen == [False]                          # rules in front of the planner (ADR 0039) would have answered the probe without a model call, and proved nothing
+
+
+def test_every_start_up_failure_says_what_it_means():
+    from salesai.doctor import plain
+    assert plain(RuntimeError("Error code: 401 - {'error': {'message': 'User not found.'}}")).startswith("the API key is wrong")
+    assert plain(RuntimeError("AccessDenied: not authorized to perform ses:GetSendQuota")).startswith("the key works but lacks a permission")
+    assert plain(RuntimeError("SignatureDoesNotMatch")).startswith("the secret key does not match")
+    assert "MessageRejected" in plain(RuntimeError("MessageRejected: Email address is not verified"))
+    assert plain(RuntimeError("something new")) == "RuntimeError: something new"     # unknown errors are shown as they are

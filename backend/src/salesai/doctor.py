@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -54,11 +55,35 @@ async def _migrations(s: Settings) -> Check:
         async with await _connect(s.migration_database_url or s.system_database_url) as c:
             rows = await (await c.execute("SELECT version FROM schema_migrations")).fetchall()
     except Exception as e:  # noqa: BLE001
-        return Check("migrations", "fail", f"could not read schema_migrations: {type(e).__name__}", "Run the migrations first: python -m salesai migrate (deploy/migrate).")
+        return Check("migrations", "fail", f"could not read schema_migrations: {plain(e)}", "Run the migrations first: python -m salesai migrate (deploy/migrate).")
     missing = [v for v in want if v not in {r[0] for r in rows}]
     if missing:
         return Check("migrations", "fail", f"{len(missing)} not applied, first: {missing[0]}", "Run the migration job (python -m salesai migrate) before starting any part.")
     return Check("migrations", "ok", f"{len(want)} applied")
+
+
+# What the error means, in plain words, in front of the raw error (founder, 13 Dec 2026: every start-up failure states the issue).
+_PLAIN = [
+    (r"\b401\b|User not found|invalid[_ ]api[_ ]key|Incorrect API key|Unauthorized", "the API key is wrong, deleted or expired: put a valid key in deploy/.env"),
+    (r"\b402\b|insufficient[_ ]credits|insufficient_quota|exceeded your current quota", "the account is out of credit: top it up with the provider"),
+    (r"\b403\b|AccessDenied|not authorized to perform", "the key works but lacks a permission: add the action named here to its IAM/user policy"),
+    (r"\b404\b|model.*not found|No endpoints found|NoSuchBucket", "the thing named does not exist: check the model name, bucket or URL"),
+    (r"\b429\b|rate.?limit|Throttling", "too many requests right now: wait a minute and run again"),
+    (r"InvalidClientTokenId|InvalidAccessKeyId", "the access key ID is wrong or deleted"),
+    (r"SignatureDoesNotMatch", "the secret key does not match the access key ID"),
+    (r"MessageRejected|not verified", "SES refuses the mail: verify the sender (and, in the sandbox, the recipients) in that region"),
+    (r"Timeout|timed out|ConnectError|Name or service not known|getaddrinfo|Connection refused|EndpointConnectionError", "could not reach the service: check this machine's network, firewall or proxy, and the URL"),
+    (r"password authentication failed", "the database password is wrong"),
+]
+
+
+def plain(e: object) -> str:
+    """The raw error with its meaning in front, e.g. "the API key is wrong ... (AuthenticationError: 401 User not found)"."""
+    raw = f"{type(e).__name__}: {e}" if isinstance(e, BaseException) else str(e)
+    for pat, meaning in _PLAIN:
+        if re.search(pat, raw, re.I):
+            return f"{meaning} ({raw[:160]})"
+    return raw[:200]
 
 
 async def _media(s: Settings) -> Check:
@@ -71,7 +96,7 @@ async def _media(s: Settings) -> Check:
                      "Set MEDIA_STORAGE=s3, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY (S3_REGION optional) in deploy/web, gateway and agent .env; the one command asks for them.")
     problem = await store.check_reachable()
     if problem:
-        return Check("pictures", "fail", f"the S3 bucket {s.s3_bucket} could not be written: {problem}",
+        return Check("pictures", "fail", f"the S3 bucket {s.s3_bucket} could not be written: {plain(problem)}",
                      "Check S3_BUCKET and the access keys (they need s3:GetBucketLocation, s3:PutObject, s3:GetObject and s3:DeleteObject on the bucket).")
     # one random file the database says is in S3 (a picture or an invoice PDF) should really be there: a writable but wrong bucket shows as a warning
     url = s.system_database_url              # the platform login: the shop login sees no rows without a business (row security)
@@ -83,7 +108,7 @@ async def _media(s: Settings) -> Check:
                 """SELECT k FROM (SELECT object_key AS k FROM media_images WHERE storage='s3' AND object_key IS NOT NULL
                                   UNION ALL SELECT pdf_key FROM invoices WHERE pdf_key IS NOT NULL) f ORDER BY random() LIMIT 1""")).fetchone()
     except Exception as e:  # noqa: BLE001
-        return Check("pictures", "skip", f"S3 bucket {s.s3_bucket} written; WARNING: the stored files could not be listed: {type(e).__name__}",
+        return Check("pictures", "skip", f"S3 bucket {s.s3_bucket} written; WARNING: the stored files could not be listed: {plain(e)}",
                      "Check this part's database login (SYSTEM_DATABASE_URL) and that the migrations ran.")
     if row is None:
         return Check("pictures", "ok", f"S3 bucket {s.s3_bucket}: written (no stored file yet to look for)")
@@ -119,7 +144,7 @@ async def _model(s: Settings, *, strict: bool = False) -> Check:
         try:
             r = await llm.generate(req, _Ping)
         except Exception as e:  # noqa: BLE001
-            return Check("model", "fail", f"{st}: {str(e)[:160]}", f"Check LLM_PROVIDER_{st.upper()} / LLM_PROVIDER, the API key, OPENAI_COMPAT_BASE_URL and LLM_MODEL_{st.upper()}.")
+            return Check("model", "fail", f"{st}: {plain(e)}", f"Check LLM_PROVIDER_{st.upper()} / LLM_PROVIDER, the API key, OPENAI_COMPAT_BASE_URL and LLM_MODEL_{st.upper()}.")
         done.append(f"{st} {r.model} {r.latency_ms}ms")
     return Check("model", "ok", "; ".join(done))
 
@@ -185,7 +210,7 @@ async def _model_probe(s: Settings) -> Check:
         try:
             res = await llm.generate(req, PlannerOutput)
         except Exception as e:  # noqa: BLE001
-            return Check("model", "fail", f"planner ({lang}): {str(e)[:200]}", "Check the API key, OPENAI_COMPAT_BASE_URL / the network path to the host, LLM_MODEL_PLANNER, and OPENAI_COMPAT_THINKING_TOKENS / LLM_EFFORT_PLANNER if the reply was cut off.")
+            return Check("model", "fail", f"planner ({lang}): {plain(e)}", "Check the API key, OPENAI_COMPAT_BASE_URL / the network path to the host, LLM_MODEL_PLANNER, and OPENAI_COMPAT_THINKING_TOKENS / LLM_EFFORT_PLANNER if the reply was cut off.")
         bad = _judge("planner", res, 1200, s)
         out: PlannerOutput = res.output
         if bad is None and any(str(ref.variant_id) != _PROBE_VARIANT for ref in out.product_refs):
@@ -206,14 +231,14 @@ async def _email(s: Settings, send: bool) -> Check:
         try:
             note = await asyncio.to_thread(ses_check, s.ses_region, s.ses_access_key_id, s.ses_secret_access_key, s.alert_email_from, s.alert_emails, send=send)
         except Exception as e:  # noqa: BLE001
-            return Check("email", "fail", f"{type(e).__name__}: {str(e)[:120]}", "Check SES_REGION (the region where the sender is verified), the access key and secret, and that ALERT_EMAIL_FROM (and in the SES sandbox ALERT_EMAIL_TO) is verified in SES.")
+            return Check("email", "fail", plain(e), "Check SES_REGION (the region where the sender is verified), the access key and secret, and that ALERT_EMAIL_FROM (and in the SES sandbox ALERT_EMAIL_TO) is verified in SES.")
         return Check("email", "ok", note + ("; test message sent to " + ", ".join(s.alert_emails) if send else "; add --send-test-mail to send one"))
     if not (s.alert_emails and s.smtp_host and s.alert_email_from):
         return Check("email", "skip", "alert email is not set up", "Fill in ALERT_EMAIL_TO, ALERT_EMAIL_FROM, SMTP_HOST (and SMTP_USERNAME / SMTP_PASSWORD) in deploy/web/.env.")
     try:
         await asyncio.to_thread(smtp_check, s.smtp_host, s.smtp_port, s.smtp_security, s.smtp_username, s.smtp_password, s.alert_email_from, s.alert_emails, send=send)
     except Exception as e:  # noqa: BLE001
-        return Check("email", "fail", f"{type(e).__name__}: {str(e)[:120]}", "Check SMTP_HOST, SMTP_PORT, SMTP_SECURITY (starttls/ssl), the username and password, and that ALERT_EMAIL_FROM is an address the provider allows.")
+        return Check("email", "fail", plain(e), "Check SMTP_HOST, SMTP_PORT, SMTP_SECURITY (starttls/ssl), the username and password, and that ALERT_EMAIL_FROM is an address the provider allows.")
     return Check("email", "ok", ("test message sent to " if send else "logged in; add --send-test-mail to send one to ") + ", ".join(s.alert_emails))
 
 
@@ -231,7 +256,7 @@ async def _meta(s: Settings) -> Check:
     except urllib.error.HTTPError as e:
         return Check("meta", "fail", f"Meta answered {e.code}", "The platform token is rejected or expired: create a new system-user token in Meta Business settings.")
     except Exception as e:  # noqa: BLE001
-        return Check("meta", "fail", f"{type(e).__name__}", "Could not reach Meta: check the server's outbound network and META_GRAPH_BASE.")
+        return Check("meta", "fail", plain(e), "Could not reach Meta: check the server's outbound network and META_GRAPH_BASE.")
     return Check("meta", "ok", f"token accepted (id {who})")
 
 
@@ -263,7 +288,7 @@ async def _ses(s: Settings) -> Check:
         return Check("email", "fail", f"SES would refuse the mail: {e}",
                      "Fix it in AWS SES (same region): verify the sender's address or domain, re-enable sending, or in the sandbox verify each recipient / request production access.")
     except Exception as e:  # noqa: BLE001
-        return Check("email", "fail", f"SES did not answer: {type(e).__name__}: {str(e)[:120]}",
+        return Check("email", "fail", f"SES did not answer: {plain(e)}",
                      "Check SES_REGION (where the sender is verified) and the access key and secret (they need ses:GetSendQuota and ses:SendEmail).")
     return Check("email", "ok", note)
 
@@ -295,7 +320,7 @@ async def _meta_reach(s: Settings) -> Check:
     try:
         await asyncio.to_thread(_reach, s.meta_graph_base)
     except Exception as e:  # noqa: BLE001
-        return Check("meta_reach", "fail", f"{s.meta_graph_base}: {type(e).__name__}: {str(e)[:100]}", "Check META_GRAPH_BASE and this server's outbound network (a firewall or proxy may block it).")
+        return Check("meta_reach", "fail", f"{s.meta_graph_base}: {plain(e)}", "Check META_GRAPH_BASE and this server's outbound network (a firewall or proxy may block it).")
     return Check("meta_reach", "ok", f"{s.meta_graph_base} answers")
 
 
