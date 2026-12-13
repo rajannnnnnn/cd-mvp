@@ -11,7 +11,9 @@ function Write-Settings([string]$path, $values, [string]$template) {
   foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path $template))) {
     if ($l -match '^([A-Z][A-Z0-9_]*)=(.*?)(?:(\s+)(#.*))?$') {        # a value may hold spaces (ALLOW_IPS); a note starts after spaces and #
       $k = $Matches[1]; $v = if ($values.Contains($k)) { [string]$values[$k] } else { '' }; $done[$k] = $true
-      $out.Add("$k=$v")                                 # no note: plain docker compose would read a note after an empty value as the value
+      $note = [string]$Matches[4]
+      if ($note -match 'KEEP SAFE|If lost') { $out.Add("# ${k}: $($note.TrimStart('#', ' '))") }    # the safety note, on its own line so it can never be read as the value
+      $out.Add("$k=$v")                                # no note: plain docker compose would read a note after an empty value as the value
     } else { $out.Add($l) }
   }
   $extra = @($values.Keys | Where-Object { -not $done.ContainsKey($_) })
