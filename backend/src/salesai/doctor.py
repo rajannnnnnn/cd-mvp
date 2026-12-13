@@ -22,7 +22,7 @@ from salesai.modules.agent import prompts
 from salesai.modules.agent.llm import factory
 from salesai.modules.agent.llm.base import LLMRequest, cost_micros_inr
 from salesai.modules.agent.models import PlannerOutput
-from salesai.modules.alerting.email_sink import ses_check, smtp_check
+from salesai.modules.alerting.email_sink import SesNotReady, ses_check, smtp_check
 
 Status = Literal["ok", "fail", "skip"]
 
@@ -259,6 +259,9 @@ async def _ses(s: Settings) -> Check:
         admins = [e for e in (s.admin_1_email, s.admin_2_email) if e]          # both admins' addresses: each gets their own sign-in codes
         sender, to = (s.admin_email_from, admins) if console else (s.alert_email_from, s.alert_emails)
         note = await asyncio.to_thread(ses_check, s.ses_region, s.ses_access_key_id, s.ses_secret_access_key, sender, to, send=False)
+    except SesNotReady as e:
+        return Check("email", "fail", f"SES would refuse the mail: {e}",
+                     "Fix it in AWS SES (same region): verify the sender's address or domain, re-enable sending, or in the sandbox verify each recipient / request production access.")
     except Exception as e:  # noqa: BLE001
         return Check("email", "fail", f"SES did not answer: {type(e).__name__}: {str(e)[:120]}",
                      "Check SES_REGION (where the sender is verified) and the access key and secret (they need ses:GetSendQuota and ses:SendEmail).")

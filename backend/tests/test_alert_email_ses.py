@@ -7,7 +7,7 @@ from email.message import EmailMessage
 import pytest
 
 from salesai.config import Settings
-from salesai.modules.alerting.email_sink import EmailSink, ses_check, ses_deliver
+from salesai.modules.alerting.email_sink import EmailSink, SesNotReady, ses_check, ses_deliver
 
 FOUNDER = "founder@chatdeal.example"
 
@@ -24,7 +24,15 @@ class FakeSes:
         return {"MessageId": "m-1"}
 
     def get_send_quota(self):
-        return {"Max24HourSend": 200.0}
+        return {"Max24HourSend": self.limit}
+
+    limit, enabled, verified = 200.0, True, frozenset({"chatdeal.example"})
+
+    def get_account_sending_enabled(self):
+        return {"Enabled": self.enabled}
+
+    def get_identity_verification_attributes(self, Identities):
+        return {"VerificationAttributes": {i: {"VerificationStatus": "Success" if i in self.verified else "Pending"} for i in Identities}}
 
 
 def settings(**kw) -> Settings:
@@ -121,3 +129,26 @@ async def test_a_refused_send_is_recorded_as_failed(world):
     async with world.rt.db.system_tx() as c:
         rows = await (await c.execute("SELECT ok, error FROM alert_deliveries")).fetchall()
     assert [r["ok"] for r in rows] == [False] and "MessageRejected" in rows[0]["error"]
+
+
+def test_start_up_proves_ses_would_accept_the_mail_not_only_the_keys():
+    """The console's codes were refused (MessageRejected) while the old check said "reachable": now start-up fails with the reason."""
+    ses = FakeSes()
+    assert "sender verified" in ses_check("ap-south-1", "", "", "Access <a@chatdeal.example>", [FOUNDER], send=False, client=ses)
+    ses.verified = frozenset({"a@chatdeal.example"})                       # sandbox, the recipient not verified
+    with pytest.raises(SesNotReady, match="sandbox.*founder@chatdeal.example"):
+        ses_check("ap-south-1", "", "", "a@chatdeal.example", [FOUNDER], send=False, client=ses)
+    ses.limit = 50000.0                                                       # production access: any recipient
+    assert "production access" in ses_check("ap-south-1", "", "", "a@chatdeal.example", [FOUNDER], send=False, client=ses)
+    with pytest.raises(SesNotReady, match="sender b@other.example"):
+        ses_check("ap-south-1", "", "", "b@other.example", [FOUNDER], send=False, client=ses)
+    ses.enabled = False
+    with pytest.raises(SesNotReady, match="paused"):
+        ses_check("ap-south-1", "", "", "a@chatdeal.example", [FOUNDER], send=False, client=ses)
+
+
+def test_a_key_that_may_only_send_is_not_stopped_at_start_up():
+    class SendOnly(FakeSes):
+        def get_account_sending_enabled(self):
+            raise RuntimeError("AccessDenied: not authorized to perform ses:GetAccountSendingEnabled")
+    assert "WARNING: could not check" in ses_check("ap-south-1", "", "", "a@chatdeal.example", [FOUNDER], send=False, client=SendOnly())

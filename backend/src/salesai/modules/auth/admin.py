@@ -434,7 +434,7 @@ class AdminAuth:
         try:
             await asyncio.wait_for(asyncio.to_thread(self.deliver, msg), timeout=12)
         except Exception as e:  # noqa: BLE001  a failed send must never let the sign-in through, and must say so
-            log.warning("console sign-in code email failed: %s", type(e).__name__)
+            log.warning("console sign-in code email failed: %s: %s", type(e).__name__, str(getattr(e, "response", {}).get("Error", {}).get("Message", ""))[:200])  # SES's reason; never the code
             async with self.db.console_tx() as c:
                 await c.execute("DELETE FROM admin_email_codes WHERE ticket_id=%s AND used_at IS NULL", (ticket_id,))
             raise AuthError("email_failed", "We could not send the code. Try WhatsApp instead.", 502) from None

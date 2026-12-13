@@ -8,6 +8,7 @@ import smtplib
 import ssl
 from collections.abc import Callable
 from email.message import EmailMessage
+from email.utils import parseaddr
 from typing import Any, Literal
 
 from salesai.modules.alerting.format import digest_parts, email_parts
@@ -117,12 +118,48 @@ def ses_deliver(region: str, access_key_id: str = "", secret_access_key: str = "
     return deliver
 
 
+SES_SANDBOX_LIMIT = 200   # SES's sandbox allows 200 a day; an account with production access has more
+
+
+class SesNotReady(RuntimeError):
+    """SES answers but would refuse this part's mail (sending paused, or a sender or sandbox recipient not verified)."""
+
+
+def _ses_can_send(client: Any, region: str, sender: str, to: list[str], *, sandbox: bool) -> str:
+    """The start-up proof that mail will actually leave, not only that the keys work: sending is enabled, the sender is verified (its
+    address or its domain), and in the sandbox every recipient is verified too. Nothing is sent. Without the IAM permission to ask, a
+    working setup is not stopped: the note says what could not be checked."""
+    try:
+        if not client.get_account_sending_enabled().get("Enabled", True):
+            raise SesNotReady(f"sending is paused for this AWS account in {region}: re-enable it in SES (Account dashboard)")
+        sender_addr = parseaddr(sender)[1].lower()
+        need = [sender_addr] + ([parseaddr(t)[1].lower() for t in to if t] if sandbox else [])
+        asked = sorted(set(need) | {a.rsplit("@", 1)[-1] for a in need})
+        status = client.get_identity_verification_attributes(Identities=asked).get("VerificationAttributes", {})
+    except SesNotReady:
+        raise
+    except Exception as e:  # noqa: BLE001  e.g. AccessDenied: the key may only send
+        if "AccessDenied" in type(e).__name__ + str(e):
+            return "; WARNING: could not check verification (the key lacks ses:GetAccountSendingEnabled / ses:GetIdentityVerificationAttributes)"
+        raise
+    def ok(a: str) -> bool:
+        return any(status.get(i, {}).get("VerificationStatus") == "Success" for i in (a, a.rsplit("@", 1)[-1]))
+    if not ok(sender_addr):
+        raise SesNotReady(f"the sender {sender_addr} (or its domain) is not verified in SES {region}")
+    bad = [a for a in need[1:] if not ok(a)]
+    if bad:
+        raise SesNotReady(f"SES {region} is in the sandbox and these recipients are not verified: {', '.join(bad)}")
+    return "; sender verified" + ("; SANDBOX: only verified recipients get mail, request production access" if sandbox else "; production access")
+
+
 def ses_check(region: str, access_key_id: str, secret_access_key: str, sender: str, to: list[str], *, send: bool, client: Any = None) -> str:
     """For `python -m salesai doctor`: ask SES for the account's send limit (proves the keys and region), and with `send` deliver one
     test message. Returns a short note. Raises on any failure."""
     client = client or _ses_client(region, access_key_id, secret_access_key)
     quota = client.get_send_quota()
-    note = f"SES {region} reachable, limit {int(quota.get('Max24HourSend', 0))} per day"
+    limit = int(quota.get("Max24HourSend", 0))
+    note = f"SES {region} reachable, limit {limit} per day"
+    note += _ses_can_send(client, region, sender, to, sandbox=limit <= SES_SANDBOX_LIMIT)
     if send:
         msg = EmailMessage()
         msg["Subject"], msg["From"], msg["To"] = "ChatDeal test alert", sender, ", ".join(to)
