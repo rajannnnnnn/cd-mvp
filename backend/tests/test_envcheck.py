@@ -61,4 +61,6 @@ def test_optional_settings_are_advice_and_never_block(monkeypatch):
     s = Settings(_env_file=None, role="api", jwt_secret="j" * 40, otp_secret="o" * 40, database_url="x", system_database_url="x",
                  migration_database_url="x", simulator_enabled=False)      # type: ignore[arg-type]
     notes = " ".join(advisories(s))
-    assert "ALERT_EMAIL_TO" in notes and "INVOICE_SELLER" in notes
+    assert "INVOICE_SELLER" in notes and "ALERT_EMAIL_TO" not in notes          # the shop API sends no alerts: not warned about them
+    timers = lambda part: " ".join(advisories(s.model_copy(update={"role": "scheduler", "scheduler_component": part})))
+    assert "ALERT_EMAIL_TO" in timers("web") and "ALERT_EMAIL_TO" not in timers("gateway") and "ALERT_EMAIL_TO" not in timers("agent")

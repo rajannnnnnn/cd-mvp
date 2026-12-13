@@ -8,9 +8,9 @@ from datetime import timedelta
 from salesai.db import Conn, jsonb
 from salesai.events.outbox import announce_change, emit
 
-# Handoffs that need a PERSON in the conversation pause the AI there (INV-10: owner control). A knowledge gap or an
-# on-request price only alerts the owner; the AI keeps helping with everything else.
-PAUSING_REASONS = {"customer_asked_human", "complaint", "below_floor", "high_value", "system_failure"}
+# A handoff alerts the owner (a ping); it does not stop the AI (ADR 0061).
+PAUSING_REASONS: frozenset[str] = frozenset()          # nothing pauses the AI any more: a handoff is a PING to the owner and the AI keeps talking (ADR 0061). Only the owner
+                                                      # actually replying (owner_reply) or pausing a chat by hand stops it (INV-10).
 HANDOFF_REASONS = ("unknown_answer", "on_request_price", "below_floor", "customer_asked_human", "complaint",
                    "high_value", "system_failure", "other")
 

@@ -24,6 +24,8 @@ class LocalRulesProvider:
         try:
             if req.stage == "planner":
                 raw = local_nlu.plan(req.input)
+            elif req.stage == "compose":
+                raw = {**local_nlu.plan(req.input), "parts": []}     # the stand-in plans only: its words come from the writer step (ADR 0076)
             elif req.stage == "writer":
                 raw = local_nlg.write(req.input)
             elif req.stage == "check":

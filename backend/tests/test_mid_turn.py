@@ -30,7 +30,7 @@ def test_the_window_is_the_newest_messages_that_fit_and_never_fewer_than_four():
 
 
 def test_the_default_is_a_token_budget_and_the_message_count_setting_is_gone():
-    assert CONVERSATION_SETTINGS["history_tokens"] >= 4000 and "history_messages" not in CONVERSATION_SETTINGS
+    assert CONVERSATION_SETTINGS["history_tokens"] == 1500 and "history_messages" not in CONVERSATION_SETTINGS   # the founder's small window (ADR 0062)
 
 
 async def _add_history(world, shop, cid, rows):
@@ -125,19 +125,27 @@ async def test_a_message_that_lands_while_the_send_is_being_prepared_cancels_it_
     assert await sim_texts(world, shop, phone) == before                                   # nothing reached the customer
 
 
-# ---------------------------------------------------------------- no human pacing; one to two seconds between the messages of one reply
+# ---------------------------------------------------------------- no deliberate delay at all; the send queue keeps the parts in order (ADR 0075)
 
-def test_the_defaults_have_no_reading_or_typing_wait_and_a_one_to_two_second_gap_between_parts():
+def test_the_defaults_have_no_reading_typing_or_part_wait():
     assert TIMING_PARAMS["read_delay"]["max_ms"] == 0 and TIMING_PARAMS["typing_ms_per_char"]["max_ms"] == 0
-    assert (TIMING_PARAMS["part_gap"]["min_ms"], TIMING_PARAMS["part_gap"]["max_ms"]) == (1000, 2000)
+    assert (TIMING_PARAMS["part_gap"]["min_ms"], TIMING_PARAMS["part_gap"]["max_ms"]) == (0, 0)
 
 
-def test_a_reply_leaves_at_once_and_its_parts_follow_one_to_two_seconds_apart():
+def test_a_reply_and_all_its_parts_leave_at_once_in_order():
     acts = plan_delivery(["first part", "second part", "third part"], None, TIMING_PARAMS)
     sends = [a for a in acts if a.action == "send_text"]
     assert [a.part_index for a in sends] == [0, 1, 2] and sends[0].delay_ms == 0 and acts[0].action == "mark_read" and acts[0].delay_ms == 0
     gaps = [sends[1].delay_ms - sends[0].delay_ms, sends[2].delay_ms - sends[1].delay_ms]
-    assert all(1000 <= g <= 2000 for g in gaps), gaps
+    assert all(g == 0 for g in gaps), gaps
+    assert [a.text for a in sends] == ["first part", "second part", "third part"]      # planned in order; the queue sends them in that order
+    assert [a.action for a in acts].count("typing") <= 1          # no "typing..." call to Meta between parts: it would hold the next part back
+
+
+def test_a_reaction_goes_with_the_reply_not_300_ms_before_it():
+    acts = plan_delivery(["thanks!"], "👍", TIMING_PARAMS)
+    assert [a.action for a in acts if a.action in ("send_reaction", "send_text")] == ["send_reaction", "send_text"]
+    assert all(a.delay_ms == 0 for a in acts)
     # the typing indicator was already showing while the words were written: the first part still leaves without an extra beat
     acts = plan_delivery(["only part"], None, TIMING_PARAMS, include_read=False, elapsed_ms=3000)
     assert [a for a in acts if a.action == "send_text"][0].delay_ms == 0

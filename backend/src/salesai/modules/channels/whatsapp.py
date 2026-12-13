@@ -209,6 +209,12 @@ class CloudApiChannel:
     async def send_reaction(self, number: NumberRef, to: str, message_id: str, emoji: str) -> SendResult:
         return await self._post(number, {"to": to, "type": "reaction", "reaction": {"message_id": message_id, "emoji": emoji}})
 
+    async def send_image(self, number: NumberRef, to: str, link: str, caption: str | None = None) -> SendResult:
+        image: dict[str, Any] = {"link": link}
+        if caption:
+            image["caption"] = caption[:1024]
+        return await self._post(number, {"to": to, "type": "image", "image": image})
+
     async def send_template(self, number: NumberRef, to: str, name: str, language: str, params: list[str]) -> SendResult:
         comp = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in params]}] if params else []
         return await self._post(number, {"to": to, "type": "template",

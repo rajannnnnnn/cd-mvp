@@ -4,7 +4,7 @@ picked up. The queue is how work normally moves; this sweep is the safety net un
 on start and then every half minute, and compares what the database says should be happening with what is, then re-drives the
 difference. It works the same whatever the queue backend is, and whether the queue lost the work or never had it.
 
-Each repair is safe to repeat: an end-of-turn check for an answered conversation finds nothing to do, a send is refused by the
+Each repair is safe to repeat: a turn request for an answered conversation finds nothing to do, a send is refused by the
 sender unless the message is still queued, and a hand-off is acted on once. A conversation that keeps failing is not retried
 for ever: after a few tries the owner is handed the conversation and the founder is alerted, so a customer is never left in silence
 (INV-12). A conversation the AI must not answer (INV-10) is never touched."""
@@ -13,6 +13,8 @@ from __future__ import annotations
 import logging
 import uuid
 from typing import Any
+
+import psycopg
 
 from salesai.alerts import raise_alert
 from salesai.db import Database
@@ -26,21 +28,25 @@ log = logging.getLogger("salesai.recovery")
 class Reconciler:
     def __init__(self, db: Database, *, stuck_after_s: float = 90, retry_after_s: float = 180, max_attempts: int = 3,
                  queued_message_s: float = 120, mailbox_s: float = 60, state_stuck_s: float = 600, run_stale_s: float = 900,
-                 timers: Any = None, business_id: uuid.UUID | None = None):
+                 timers: Any = None, business_id: uuid.UUID | None = None, pictures_on: bool = False):
         self.db = db
         self.only = business_id                                 # None = every shop; a value limits the sweep to one (operator tools, tests)
         self.stuck_after_s, self.retry_after_s, self.max_attempts = stuck_after_s, retry_after_s, max_attempts
         self.queued_message_s, self.mailbox_s, self.state_stuck_s = queued_message_s, mailbox_s, state_stuck_s
         self.run_stale_s = run_stale_s
         self.timers = timers                                    # the agent's clock, re-planned for active chats (ADR 0038)
+        self.pictures_on = pictures_on                          # a vision key is set: read pictures not yet read (ADR 0065)
 
     async def sweep(self) -> dict[str, int]:
-        out = {"retriggered": 0, "gave_up": 0, "resent": 0, "mailbox_redriven": 0, "owner_messages_redriven": 0, "state_reset": 0, "runs_interrupted": 0, "timers_planned": 0}
-        for step in (self._customer_messages, self._queued_replies, self._agent_mailbox, self._owner_messages, self._stuck_state, self._stale_runs, self._timers):
+        out = {"retriggered": 0, "gave_up": 0, "resent": 0, "mailbox_redriven": 0, "owner_messages_redriven": 0, "state_reset": 0, "runs_interrupted": 0, "timers_planned": 0, "pictures_requeued": 0}
+        for step in (self._customer_messages, self._queued_replies, self._agent_mailbox, self._owner_messages, self._stuck_state, self._stale_runs, self._timers, self._pictures):
             try:
                 for k, v in (await step()).items():
                     out[k] += v
-            except Exception:  # noqa: BLE001 - one failing repair must not stop the others
+            except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled, psycopg.OperationalError) as e:
+                # the database was busy or briefly out of reach: expected now and then, and the next sweep repairs it. One line, no traceback
+                log.warning("recovery step %s skipped this round (%s: %s)", step.__name__, type(e).__name__, str(e).splitlines()[0][:120])
+            except Exception:  # noqa: BLE001 - one failing repair must not stop the others; a real bug keeps its traceback
                 log.exception("recovery step %s failed", step.__name__)
         if any(out.values()):
             log.warning("recovery sweep: %s", {k: v for k, v in out.items() if v})
@@ -79,7 +85,7 @@ class Reconciler:
                     await c.execute("UPDATE conversations SET state='idle', last_recovery_at=now() WHERE id=%s", (cid,))
                     gave_up = True
                 else:
-                    await emit(c, "conversation.eot_recheck", {"conversation_id": cid, "message_id": msgs[0]["id"], "version": conv["version"], "rechecks": 0},
+                    await emit(c, "conversation.turn_requested", {"conversation_id": cid, "message_id": msgs[0]["id"], "version": conv["version"]},
                                business_id=bid, ordering_key=f"conv:{cid}", entity_key=f"conversation:{cid}", entity_version=conv["version"])
                     await c.execute("UPDATE conversations SET recovery_attempts = recovery_attempts + 1, last_recovery_at = now() WHERE id=%s", (cid,))
                     gave_up = False
@@ -101,7 +107,7 @@ class Reconciler:
                           NOT EXISTS (SELECT 1 FROM messages o WHERE o.turn_id = m.turn_id AND o.direction = 'out' AND o.status = 'queued' AND o.id <> m.id) AS only_one
                      FROM messages m JOIN turns t ON t.id = m.turn_id AND t.business_id = m.business_id
                      JOIN conversations cv ON cv.id = m.conversation_id
-                    WHERE m.direction = 'out' AND m.sender = 'ai' AND m.status = 'queued' AND m.kind IN ('text', 'reaction')
+                    WHERE m.direction = 'out' AND m.sender = 'ai' AND m.status = 'queued' AND m.kind IN ('text', 'reaction', 'image')
                       AND m.created_at < now() - make_interval(secs => %s) AND (%s::uuid IS NULL OR m.business_id = %s)
                     ORDER BY m.created_at LIMIT 200""", (self.queued_message_s, self.only, self.only))).fetchall()
         n = 0
@@ -114,7 +120,7 @@ class Reconciler:
                                        "allow_while_paused": False, "last_part": bool(r["only_one"])}
             if r["kind"] == "reaction":
                 payload.update(action="send_reaction", emoji=r["body"], inbound_wa_id=r["reply_to_wa_id"])
-            else:
+            else:                                                         # text, or a text part carrying a picture (the sender reads which, ADR 0064)
                 payload["action"] = "send_text"
             async with self.db.tenant(r["business_id"]) as c:
                 await emit(c, "outbound.action_requested", payload, business_id=r["business_id"], ordering_key=f"conv:{r['conversation_id']}",
@@ -123,6 +129,22 @@ class Reconciler:
         return {"resent": n}
 
     # ------------------------------------------------------------------ what the gateway handed over and nobody picked up
+    async def _pictures(self) -> dict[str, int]:
+        """Pictures not yet read: uploaded before a vision key was set ('off'), or whose job was lost ('pending' for 10 minutes).
+        Nothing to do while picture understanding is off."""
+        if not self.pictures_on:
+            return {"pictures_requeued": 0}
+        async with self.db.system_tx() as c:
+            rows = await (await c.execute(
+                """SELECT id, business_id FROM media_images
+                    WHERE (ai_status = 'off' OR (ai_status = 'pending' AND created_at < now() - interval '10 minutes')) AND ai_attempts < 3
+                      AND (%s::uuid IS NULL OR business_id = %s) ORDER BY created_at LIMIT 50""", (self.only, self.only))).fetchall()
+        for r in rows:
+            async with self.db.tenant(r["business_id"]) as c:
+                await c.execute("UPDATE media_images SET ai_status='pending' WHERE id=%s AND ai_status='off'", (r["id"],))
+                await emit(c, "picture.added", {"media_id": r["id"]}, business_id=r["business_id"])
+        return {"pictures_requeued": len(rows)}
+
     async def _agent_mailbox(self) -> dict[str, int]:
         async with self.db.system_tx() as c:
             rows = await (await c.execute(

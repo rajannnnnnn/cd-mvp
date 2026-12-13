@@ -62,3 +62,46 @@ ALTER ROLE app_pricing SET search_path = public, pg_catalog;
 ALTER ROLE app_system  SET search_path = public, pg_catalog;
 ALTER ROLE app_console SET search_path = public, pg_catalog;
 ALTER ROLE app_owner   SET search_path = public, pg_catalog;
+
+-- Everything in `public` belongs to the schema owner, so the migration job can change it. Tables made earlier by another login (for
+-- example migrations once run with the database's main URL) are handed over here; without this the migration stops with
+-- "permission denied for table schema_migrations". Objects that belong to an extension (pg_trgm) are left alone.
+-- On a managed database the main login is not a superuser: it must be a member of app_owner to give it something.
+SELECT format('GRANT app_owner TO %I', current_user) WHERE NOT (SELECT rolsuper FROM pg_roles WHERE rolname = current_user) \gexec
+DO $own$
+DECLARE r record;
+BEGIN
+  FOR r IN SELECT c.oid, c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND pg_get_userbyid(c.relowner) <> 'app_owner'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.classid = 'pg_class'::regclass AND d.deptype IN ('e', 'a', 'i'))
+             AND NOT c.relispartition
+  LOOP
+    BEGIN
+      EXECUTE format('ALTER %s public.%I OWNER TO app_owner',
+                     CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.relname);
+    EXCEPTION WHEN insufficient_privilege THEN
+      RAISE WARNING 'could not hand % to app_owner: the login running this does not own it (ask whoever owns it, or run this as a superuser)', r.relname;
+    END;
+  END LOOP;
+  FOR r IN SELECT p.oid::regprocedure AS sig, p.prokind FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+           WHERE n.nspname = 'public' AND pg_get_userbyid(p.proowner) <> 'app_owner'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype = 'e')
+  LOOP
+    BEGIN
+      EXECUTE format('ALTER %s %s OWNER TO app_owner', CASE r.prokind WHEN 'p' THEN 'PROCEDURE' WHEN 'a' THEN 'AGGREGATE' ELSE 'FUNCTION' END, r.sig);
+    EXCEPTION WHEN insufficient_privilege THEN
+      RAISE WARNING 'could not hand % to app_owner', r.sig;
+    END;
+  END LOOP;
+  FOR r IN SELECT t.oid::regtype AS typ, t.typtype FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+           WHERE n.nspname = 'public' AND t.typtype IN ('e', 'd') AND pg_get_userbyid(t.typowner) <> 'app_owner'
+             AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.classid = 'pg_type'::regclass AND d.deptype = 'e')
+  LOOP
+    BEGIN
+      EXECUTE format('ALTER %s %s OWNER TO app_owner', CASE r.typtype WHEN 'd' THEN 'DOMAIN' ELSE 'TYPE' END, r.typ);
+    EXCEPTION WHEN insufficient_privilege THEN
+      RAISE WARNING 'could not hand % to app_owner', r.typ;
+    END;
+  END LOOP;
+END
+$own$;

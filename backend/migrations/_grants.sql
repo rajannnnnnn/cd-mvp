@@ -82,6 +82,10 @@ GRANT SELECT (id, business_id, business_user_id, direction, purpose, status, cre
 -- the agent audit (ADR 0037): the agent writes its own shop's runs; the platform reads them as aggregates and never edits them
 GRANT SELECT, INSERT, UPDATE ON agent_runs TO app_user;
 GRANT SELECT ON agent_runs TO app_system;
+GRANT SELECT, INSERT ON ai_steps TO app_user;           -- every AI step, append-only (ADR 0063)
+GRANT SELECT ON ai_steps TO app_system;
+GRANT SELECT, INSERT, UPDATE, DELETE ON media_images TO app_user;   -- pictures (ADR 0064); limits enforced by a trigger
+GRANT SELECT ON media_images TO app_system;     -- the media link endpoint and the sender
 -- the agent's clock (ADR 0038): the agent writes its own shop's timers; the platform's scan for due ones reads them, never edits
 GRANT SELECT, INSERT, UPDATE, DELETE ON agent_timers TO app_user;
 GRANT SELECT ON agent_timers TO app_system;

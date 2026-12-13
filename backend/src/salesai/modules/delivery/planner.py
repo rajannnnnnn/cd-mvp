@@ -13,7 +13,7 @@ from typing import Any
 @dataclass(frozen=True)
 class PlannedAction:
     delay_ms: int
-    action: str                 # mark_read | typing | send_text | send_reaction
+    action: str                 # mark_read | typing | send_text | send_reaction (a part may carry a picture: one message, ADR 0064)
     text: str | None = None
     emoji: str | None = None
     part_index: int | None = None
@@ -40,14 +40,16 @@ def plan_delivery(parts: list[str], reaction: str | None, timing: dict[str, Any]
     t = sample(timing["read_delay"], rng, multiplier) if include_read else 0.0
     acts: list[PlannedAction] = [PlannedAction(round(t), "mark_read")] if include_read else []
     if reaction:
-        acts.append(PlannedAction(round(t + 250), "send_reaction", emoji=reaction))
-        t += 450
+        acts.append(PlannedAction(round(t), "send_reaction", emoji=reaction))
+        t += sample(timing["part_gap"], rng, multiplier)              # the same gap as between parts (0 by default: the send queue keeps the order)
     keepalive: list[PlannedAction] = []
     for i, part in enumerate(parts):
         credit = 0
         if i > 0:
-            t += sample(timing["part_gap"], rng, multiplier)
-            acts.append(PlannedAction(round(t), "typing"))
+            gap = sample(timing["part_gap"], rng, multiplier)
+            t += gap
+            if gap > 0:     # "typing..." between parts only when there is a pause to show it in: each one is a call to Meta that holds the next part back
+                acts.append(PlannedAction(round(t), "typing"))
         elif elapsed_ms is None:
             acts.append(PlannedAction(round(t), "typing"))             # the AI is going to reply and nothing is showing yet: start the indicator
         else:

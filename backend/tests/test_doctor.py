@@ -66,15 +66,58 @@ async def test_the_agents_deployment_check_fails_without_a_real_model_call(rt):
     agent = rt.settings.model_copy(update={"role": "worker", "worker_queues": "conversation.turns"})
     c = by_name(await run_checks(agent, deploy=True))
     assert c["model"].status == "fail" and "stand-in" in c["model"].detail            # the stand-in model is a skip in the plain doctor and a failure here
-    assert set(c) == {"database", "migrations", "model"}
+    assert set(c) == {"database", "migrations", "model", "pictures"}            # one model call; picture reading is not probed at start-up
 
 
 async def test_each_part_is_checked_for_what_it_needs_and_nothing_can_be_skipped(rt):
     api = by_name(await run_checks(rt.settings.model_copy(update={"role": "api"}), deploy=True))
-    assert set(api) == {"database", "migrations", "separation"} and all(c.status == "ok" for c in api.values()), api
+    assert set(api) == {"database", "migrations", "pictures"}, api          # pings only (ADR 0083); the shop API only queues mail: no SES check, no SES key
+    assert all(c.status == "ok" for n, c in api.items() if n != "pictures"), api
     mig = by_name(await run_checks(rt.settings.model_copy(update={"role": "migrate"}), deploy=True))
-    assert set(mig) == {"database", "migrations"} and all(c.status == "ok" for c in mig.values())
+    assert set(mig) == {"database", "migrations", "separation"} and all(c.status == "ok" for c in mig.values())   # the login separation (INV-1) once, in the migration
     assert not any(c.status == "skip" for c in api.values())
+
+
+async def test_pictures_not_in_s3_fail_every_deployment_even_in_dev(rt):
+    # founder, 11 Dec 2026: S3 is mandatory; pictures kept in the database (the tests' setting) never deploy
+    for role in ({"role": "api"}, {"role": "worker", "worker_queues": "conversation.turns"}, {"role": "worker", "worker_queues": "outbound.actions"}):
+        c = by_name(await run_checks(rt.settings.model_copy(update={**role, "env": "dev", "media_storage": "db"}), deploy=True))
+        assert c["pictures"].status == "fail" and "S3" in c["pictures"].detail, role
+
+
+async def test_mail_not_in_ses_fails_every_mail_sending_part_even_in_dev(rt):
+    # founder, 12 Dec 2026: SES is mandatory; the parts that send mail cannot deploy without it, and every missing value is named
+    bare = {"env": "dev", "email_transport": "smtp", "ses_region": "", "ses_access_key_id": "", "ses_secret_access_key": "",
+            "alert_email_from": "", "alert_email_to": ""}
+    for part in ("gateway", "agent"):             # their timers send no mail and no alerts: not asked for SES or an alert address
+        c = by_name(await run_checks(rt.settings.model_copy(update={"role": "scheduler", "scheduler_component": part, **bare}), deploy=True))
+        assert "email" not in c and "alerts" not in c, part
+    c = by_name(await run_checks(rt.settings.model_copy(update={"role": "scheduler", "scheduler_component": "web", **bare}), deploy=True))      # the web part's timers send it
+    assert c["email"].status == "fail"
+    for name in ("EMAIL_TRANSPORT=ses", "SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ALERT_EMAIL_FROM", "ALERT_EMAIL_TO"):
+        assert name in c["email"].detail, name
+    c = by_name(await run_checks(rt.settings.model_copy(update={"role": "admin", **bare, "admin_email_from": "", "founder_email": ""}), deploy=True))
+    assert c["email"].status == "fail"                                    # the console sends its sign-in codes: asked for ITS sender and recipient
+    for name in ("SES_REGION", "SES_ACCESS_KEY_ID", "SES_SECRET_ACCESS_KEY", "ADMIN_EMAIL_FROM", "FOUNDER_EMAIL"):
+        assert name in c["email"].detail, name
+    assert "ALERT_EMAIL" not in c["email"].detail
+    assert "email" not in by_name(await run_checks(rt.settings.model_copy(update={"role": "api", **bare}), deploy=True))   # queues mail only
+    for queues in ("conversation.turns", "outbound.actions"):          # the agent and the gateway send no mail: not asked for it
+        c = by_name(await run_checks(rt.settings.model_copy(update={"role": "worker", "worker_queues": queues, **bare}), deploy=True))
+        assert "email" not in c, queues
+
+
+async def test_ses_that_does_not_answer_fails_with_the_reason(rt, monkeypatch):
+    from salesai import doctor
+    def boom(*a, **k):
+        raise RuntimeError("InvalidClientTokenId: The security token included in the request is invalid")
+    monkeypatch.setattr(doctor, "ses_check", boom)
+    s = rt.settings.model_copy(update={"role": "scheduler", "email_transport": "ses", "ses_region": "ap-south-1", "ses_access_key_id": "AKIAEXAMPLE",
+                                       "ses_secret_access_key": "x" * 20, "alert_email_from": "a@b.co", "alert_email_to": "c@d.co"})
+    c = by_name(await run_checks(s, deploy=True))["email"]
+    assert c.status == "fail" and "InvalidClientTokenId" in c.detail and "SES_REGION" in c.hint
+    monkeypatch.setattr(doctor, "ses_check", lambda *a, **k: "SES ap-south-1 reachable, limit 200 per day")
+    assert by_name(await run_checks(s, deploy=True))["email"].status == "ok"
 
 
 async def test_the_gateways_deployment_check_needs_meta_reachable(rt):
@@ -83,12 +126,26 @@ async def test_the_gateways_deployment_check_needs_meta_reachable(rt):
     assert c["meta_reach"].status == "fail" and "META_GRAPH_BASE" in c["meta_reach"].hint and "model" not in c
 
 
-def test_the_stack_scripts_verify_every_deployment_and_cannot_be_told_to_skip_it():
+def test_the_checks_live_in_the_image_and_a_failing_container_exits_and_is_restarted():
+    """The founder (12 Dec 2026): the checks are not the scripts' job. Each container checks what it depends on before it serves and exits on a
+    failure; compose restarts it, so it comes up once the problem is fixed. The scripts only wait for healthy, and cannot skip anything."""
     import pathlib
-    scripts = pathlib.Path(__file__).parents[2] / "scripts"
+    import re
+
+    import yaml
+    root = pathlib.Path(__file__).parents[2]
+    main = (root / "backend" / "src" / "salesai" / "__main__.py").read_text(encoding="utf-8")
+    assert "await _startup_checks(s, role)" in main and "raise SystemExit(1)" in main
+    assert Settings.model_fields["startup_checks"].default is True
+    for part in ("gateway", "agent", "web", "admin"):
+        text = (root / "deploy" / part / "docker-compose.yml").read_text(encoding="utf-8")
+        assert "STARTUP_CHECKS" not in text, part                     # no compose file turns them off
+        for name, svc in yaml.safe_load(text)["services"].items():
+            if "build" in svc or "backend" in str(svc.get("image", "")):
+                assert svc.get("restart", "") == "unless-stopped" or "restart" not in svc and "unless-stopped" in text, f"{part}/{name}"
     for name in ("stack.ps1", "stack.sh"):
-        text = (scripts / name).read_text(encoding="utf-8")
-        assert "--deploy" in text and "DEPLOYMENT NOT DONE" in text, name
+        text = (root / "scripts" / name).read_text(encoding="utf-8")
+        assert "DEPLOYMENT NOT DONE" in text and not re.search(r"exec .*doctor .*--deploy", text), name
         assert "skipverify" not in text.lower() and "no-verify" not in text.lower(), name
 
 
@@ -124,10 +181,10 @@ async def test_a_healthy_model_passes_with_the_real_prompts_and_the_production_l
     fake = FakeModel()
     monkeypatch.setattr(factory, "make_llm", lambda s: fake)
     c = by_name(await run_checks(_real(rt), deploy=True))["model"]
-    assert c.status == "ok" and "English and Hindi" in c.detail, c
+    assert c.status == "ok" and "one real call" in c.detail, c
     stages = [(st, mt) for st, mt, _m, _p in fake.calls]
-    assert stages == [("planner", 1200), ("writer", 900), ("planner", 1200), ("writer", 900), ("check", 400)]            # the limits a customer turn really uses
-    assert all(ref.startswith(("planner", "writer", "checker")) for _s, _mt, _m, ref in fake.calls)                    # the shipped prompts, not a stand-in
+    assert stages == [("planner", 1200)]            # ONE call (ADR 0083), with the limit a customer turn really uses
+    assert all(ref.startswith("planner") for _s, _mt, _m, ref in fake.calls)                    # the shipped prompt, not a stand-in
 
 
 async def test_a_model_that_goes_wrong_in_any_of_these_ways_fails_the_deployment(rt, monkeypatch):

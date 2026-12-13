@@ -86,6 +86,7 @@ class VariantPatch(BaseModel):
     attributes: dict[str, Any] | None = None
     availability: str | None = Field(default=None, pattern="^(in_stock|limited|made_to_order|out_of_stock)$")
     stock_qty: int | None = Field(default=None, ge=0)
+    duration_min: int | None = Field(default=None, ge=5, le=10080, description="Services only: how long it takes, in minutes")
     is_default: bool | None = None
     active: bool | None = None
 

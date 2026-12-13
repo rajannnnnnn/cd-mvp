@@ -146,14 +146,14 @@ def planner_route(s: Settings):
     return r.routes["planner"]
 
 
-def test_a_real_model_gets_the_rules_in_front_of_it_by_default_and_the_local_stand_in_does_not():
-    assert isinstance(planner_route(settings()), TieredPlanner)
-    assert isinstance(planner_route(settings(tiering_enabled=False)), ResilientLLM)
+def test_the_rules_are_off_by_default_and_only_go_in_front_of_a_real_model_when_turned_on():
+    assert isinstance(planner_route(settings()), ResilientLLM)                                # ADR 0066: the model reads every message
+    assert isinstance(planner_route(settings(tiering_enabled=True)), TieredPlanner)
     assert isinstance(planner_route(settings(llm_provider="local")), ResilientLLM)           # nothing to put rules in front of
 
 
 def test_the_allow_list_is_configuration():
-    tp = planner_route(settings(tiering_planner_intents="greeting, thanks"))
+    tp = planner_route(settings(tiering_enabled=True, tiering_planner_intents="greeting, thanks"))
     assert tp.intents == frozenset({"greeting", "thanks"})
     with pytest.raises(ValueError, match="TIERING_PLANNER_INTENTS"):
         settings(tiering_planner_intents="greeting, teleport")

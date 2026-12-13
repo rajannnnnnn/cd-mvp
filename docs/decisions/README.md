@@ -65,7 +65,30 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0058](0058-owner-whatsapp-alerts-paused-until-platform-sender.md) | Owner WhatsApp alerts are paused until they leave from the platform's own sender |
 | [0059](0059-mock-payment-page.md) | A stand-in payment page (PAYMENT_PROVIDER=mock) |
 | [0060](0060-deployment-is-done-when-real-calls-succeed.md) | A deployment is done only when real calls succeed (database, migrations, a real-prompt model call, Meta) |
+| [0061](0061-a-handoff-is-a-ping-the-ai-keeps-talking.md) | A hand-over is a ping; the assistant keeps talking (no pause, no fixed message) |
+| [0062](0062-chat-window-for-the-model.md) | The model gets up to 48 hours of the chat (hard cap), sized by length, labelled by who said what, never summarised |
+| [0063](0063-every-ai-step-is-stored.md) | Every AI step (planner, sales rules, writer, checks) is stored with its input, output and reasoning |
+| [0064](0064-pictures.md) | Pictures: 2 per product, 3 per business, one welcome picture; sent with the reply as one message, chosen before writing, never repeated |
+| [0065](0065-picture-reading.md) | Every picture has the business's description plus an optional, non-blocking AI reading done in the background; welcome picture again after 3 days |
+| [0066](0066-rules-shortcut-off-by-default.md) | The planner's word-list rules shortcut is off by default: the model reads every message in every language |
+| [0067](0067-products-and-services.md) | Every item is a product or a service; the business describes itself in its own words, stored as typed |
+| [0068](0068-no-deliberate-delays.md) | No deliberate delay in replies: parts 300 ms apart for order only, no after-hours slowing |
+| [0069](0069-short-messages.md) | A longer reply goes as 2–3 short messages: the writer splits, and a long single part is cut at sentence ends |
+| [0070](0070-fast-writer.md) | The writer thinks less (low effort) and OpenRouter serves it from the fastest host first |
+| [0071](0071-one-settings-file-self-checking-containers.md) | One settings file, five keys asked together, build only for new code, containers check themselves before they start |
+| [0072](0072-database-from-one-url.md) | The database, its logins and its tables from one URL, in the migration job |
+| [0073](0073-no-wait-for-the-customer-to-finish.md) | No wait for the customer to finish: a turn starts the moment a message is filed (supersedes turn detection in 0036 and 0057) |
+| [0074](0074-event-driven-hand-offs.md) | Event-driven hand-offs: Postgres LISTEN/NOTIFY wakes the relay, the workers and a running turn; a 0.5 s poll is only the backup |
+| [0075](0075-no-gap-between-reply-parts.md) | Not a millisecond of deliberate delay: reply parts back to back, order kept by the send queue (supersedes the 300 ms gap of 0068) |
+| [0076](0076-one-call-fast-path.md) | One model call per turn where safe (AGENT_CALLS=one): compose plans and drafts, prices as engine-filled placeholders; the writer when the draft does not fit |
+| [0077](0077-every-part-has-its-own-https-door.md) | Every part has its own HTTPS door; the webhook comes in through the gateway's own Caddy |
+| [0078](0078-one-env-file-per-part-lists-no-local-database.md) | deploy/.env is the one settings file (was all.env); each part's folder lists its own lines; notes on the same line, compose gets a cleaned copy; no local database container |
+| [0079](0079-each-part-gets-only-its-own-settings.md) | Each part receives only the settings its compose file names (no env_file): fixes the INV-11 breach from ADR 0071 |
+| [0080](0080-console-deploy-confirms-the-authenticator.md) | The console's deployment makes the authenticator secret, shows its QR code and is done only after the app's code is confirmed |
+| [0081](0081-plain-compose-deploy-env-layout.md) | Plain docker compose from each folder with `--env-file ../.env`; deploy/.env in the template's layout without notes; no deploy/.env.compose |
+| [0082](0082-mail-check-asks-each-part-for-what-it-sends.md) | The mail check asks each part for what it sends with: the web timers (alert addresses), the console (its sender and the founder); the shop API only queues mail and holds no SES key |
+| [0083](0083-start-up-checks-are-pings.md) | Start-up checks are pings, all at the same time: one SELECT 1 per login, one S3 write, one SES call, one model call; separation once in the migration; no per-table reads |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0061**.
+reserved as noted. New ADRs continue from **0084**.

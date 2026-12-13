@@ -26,14 +26,18 @@ class DealReq:
 @dataclass
 class Plan:
     intent: str
+    show_picture: bool = False                  # the planner judged a product picture useful in this reply (ADR 0064)
     directives: list[dict[str, Any]] = field(default_factory=list)
     reaction_emoji: str | None = None
     lead_stage: str = "new"
     lost_reason: str | None = None
     qualification: dict[str, Any] = field(default_factory=dict)
+    pictures: list[dict[str, Any]] = field(default_factory=list)   # chosen before writing: [{media_id, kind: welcome|product, about}] (ADR 0064)
     selling_stopped: bool = False
     handoffs: list[tuple[str, str | None]] = field(default_factory=list)
     gaps: list[str] = field(default_factory=list)
+    # a question sent to the business's own words: logged and pinged only if the writer finds the answer is not there
+    own_words_gap: tuple[str, str] | None = None
     deals: list[DealReq] = field(default_factory=list)
     evaluations: list[Evaluation] = field(default_factory=list)
     issued: set[Decimal] = field(default_factory=set)
@@ -84,7 +88,7 @@ async def build_plan(ctx: ctxmod.TurnContext, out: PlannerOutput, pricing: Prici
     qual.update({k: v for k, v in out.qualification.items() if v not in (None, "")})
     qual["last_language"] = out.language                  # kept with the chat: the one message sent when the AI cannot answer is in this language
     plan = Plan(intent=out.intent, language=out.language, script=out.script,
-                sincere_identity_question=out.sincere_identity_question)
+                sincere_identity_question=out.sincere_identity_question, show_picture=out.show_picture)
     plan.selling_stopped = out.selling_stopped or ctx.conv["selling_stopped"]
     plan.lead_stage = next_stage(ctx.conv["lead_stage"], out.lead_stage, selling_stopped=plan.selling_stopped)
     plan.reaction_emoji = out.reaction_emoji if out.action in ("react_only", "reply") else None
@@ -192,8 +196,15 @@ async def build_plan(ctx: ctxmod.TurnContext, out: PlannerOutput, pricing: Prici
                 answered += 1
             else:
                 missing.append(topic)
-        if missing:
-            q = " ".join(m["body"] or "" for m in ctx.unanswered)[:400]
+        own = ctxmod.own_words(profile) if missing else None
+        q = " ".join(m["body"] or "" for m in ctx.unanswered)[:400]
+        if own:
+            # Not one of the fixed fields: the business's own description of everything else, as written (no AI rewrite). The writer answers
+            # only from what it says; when it is not there the writer says so, and the question is logged and the business pinged then.
+            D.append({"type": "info", "topic": "in_the_business_own_words", "text": own})
+            plan.allowed_texts.append(own)
+            plan.own_words_gap = (q, f"Missing business info: {', '.join(missing)}")
+        elif missing:
             plan.gaps.append(q)
             handoff("unknown_answer", f"Missing business info: {', '.join(missing)}", notice=True)
     elif intent in ("product_inquiry", "availability"):
@@ -204,7 +215,7 @@ async def build_plan(ctx: ctxmod.TurnContext, out: PlannerOutput, pricing: Prici
                 focus(ref)
                 D.append({"type": "availability" if intent == "availability" else "product_info", "product": cand["product_name"],
                           "variant": cand["variant_name"] if cand.get("variant_count", 2) > 1 else None, "description": cand.get("description"),
-                          "availability": cand["availability"], "attributes": cand.get("attributes") or {}, "also_in": _others(ctx, ref)})
+                          **ctxmod.kind_facts(cand), "attributes": cand.get("attributes") or {}, "also_in": _others(ctx, ref)})
                 plan.allowed_texts += [str(cand.get("description") or ""), str(cand.get("attributes") or ""), cand["product_name"]]
         else:
             names = list(dict.fromkeys(c["product_name"] for c in ctx.candidates))[:6]
@@ -218,9 +229,16 @@ async def build_plan(ctx: ctxmod.TurnContext, out: PlannerOutput, pricing: Prici
     else:   # unknown
         q = out.knowledge_question or " ".join(m["body"] or "" for m in ctx.unanswered)[:400]
         facts = ctxmod.matching_facts(profile, q) if q else []
+        own = ctxmod.own_words(profile)
         if facts:
             D.append({"type": "facts", "items": facts})
             plan.allowed_texts += facts
+        elif own and q:
+            # the business's own description of everything else (ADR 0067): the writer answers from it, or says it will check, and then
+            # the question is saved for the business and the chat handed over (see the writer's `not_in_own_words`)
+            D.append({"type": "info", "topic": "in_the_business_own_words", "text": own})
+            plan.allowed_texts.append(own)
+            plan.own_words_gap = (q, f"Customer question: {q[:200]}")
         elif out.action == "handoff" or out.handoff_reason == "unknown_answer":
             plan.gaps.append(q)
             handoff("unknown_answer", f"Customer question: {q[:200]}", notice=True)

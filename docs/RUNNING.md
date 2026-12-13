@@ -1,16 +1,17 @@
 # Running, testing and operating the project
 
-## 1. Everything in Docker (one machine, one command)
+## 1. Everything in Docker
 
-```bash
-# Windows (PowerShell, from the repository folder):  powershell -ExecutionPolicy Bypass -File scripts\up.ps1 -Demo   (-Down / -Reset also work)
-scripts/up.sh --demo      # Mac/Linux/WSL/Git Bash: builds images, generates deploy/.env with fresh secrets, starts the stack, loads demo data
-scripts/up.sh --down      # stop        scripts/up.sh --reset    # stop and delete the database volume
+The database is always an existing Postgres server (a cloud database or your own); nothing here starts one.
+
+```powershell
+copy deploy\.env.example deploy\.env            # fill it in: MIGRATION_DATABASE_URL, the model key, S3, SES, Meta
+powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 migrate   # the database, its logins and the tables
+powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 all       # web, admin, gateway, agent
 ```
-Open `http://localhost:8080` (marketing site) and `/app` (the product). The stack is `postgres`, one-off `migrate`,
-`api`, `ingress` (webhook receiver), `worker`, `scheduler`, `web` (Caddy), plus optional `redis` and `seed` profiles
-(`deploy/docker-compose.yml`). Demo mode (`APP_ENV=staging`, simulated WhatsApp, local AI stand-in) is selected by
-environment variables only; production refuses to start in that mode.
+(`scripts/stack.sh migrate` and `scripts/stack.sh all` on Mac/Linux.) Open `http://localhost:8080` for the owner app.
+
+Each part is its own compose project (`deploy/<part>/docker-compose.yml`); see `docs/DEPLOYMENT.md`.
 
 **Demo sign-in.** The WhatsApp network is simulated: on the login page choose a demo number and the login code appears in
 the simulated phone and is filled in automatically.
@@ -21,10 +22,8 @@ the simulated phone and is filled in automatically.
 Demo logins: owner `+91 99999 00001` (shop "Sharma Sarees & Fabrics"), operator `+91 99999 00000`; other demo shops: Gupta Mobile Point
 (`+91 99999 00011`), Fresh Basket Kirana (`+91 99999 00021`).
 
-Status of this path: the compose file validates (`docker compose config`) and the backend wheel, role start-up and
-migrations were exercised outside Docker, but **the images have not been built with a Docker daemon in the authoring
-environment**. CI (`compose` and `e2e` jobs) builds them and runs the browser suite against the running stack. If the first
-`scripts/up.sh` run fails, fix it and record the fix in `docs/PROGRESS.md`.
+CI (`compose` job) checks every part's compose file and builds the three images. The browser suite (`frontend`, Playwright) is not run in
+CI any more: it ran against the removed all-in-one demo stack, and needs a database and the parts to run against.
 
 ## 2. Local development without Docker
 

@@ -25,7 +25,6 @@ class MessageReceived(_P):
     conversation_id: uuid.UUID
     message_id: uuid.UUID
     version: int
-    rechecks: int = 0                      # end-of-turn re-checks so far for this version
     cause: str | None = None               # "takeover": the agent's clock re-opened a message the AI had stood back from (ADR 0038)
 
 
@@ -114,6 +113,10 @@ class NumberStatusChanged(_P):
     status: str
 
 
+class PictureAdded(_P):
+    media_id: uuid.UUID                    # a picture to read (ADR 0065); only the id travels
+
+
 @dataclass(frozen=True)
 class Subscription:
     queue: str
@@ -135,8 +138,8 @@ def _e(name: str, model: type[BaseModel], *subs: tuple[str, str], version: int =
 CATALOG: dict[str, EventSpec] = {s.name: s for s in [
     _e("webhook.received", WebhookReceived, ("inbound.events", "route_webhook")),
     _e("channel.event_received", ChannelEventReceived, ("conversation.events", "channel_event")),   # the gateway hands the agent what Meta sent
-    _e("message.received", MessageReceived, ("conversation.turns", "eot_check")),
-    _e("conversation.eot_recheck", MessageReceived, ("conversation.turns", "eot_check")),
+    _e("message.received", MessageReceived, ("conversation.turns", "start_turn")),
+    _e("conversation.turn_requested", MessageReceived, ("conversation.turns", "start_turn")),   # recovery and the take-over clock ask for a turn
     _e("conversation.nudge_due", NudgeDue, ("conversation.turns", "nudge")),
     _e("conversation.state_changed", ConversationStateChanged, ("conversation.events", "plan_timers")),
     _e("outbound.action_requested", OutboundActionRequested, ("outbound.actions", "execute")),
@@ -151,4 +154,5 @@ CATALOG: dict[str, EventSpec] = {s.name: s for s in [
     _e("owner.message_requested", OwnerMessageRequested, ("outbound.actions", "send_owner_message")),   # the agent decides, the gateway sends   # the web asks, the gateway performs            # the web asks, the gateway sends
     _e("platform.account_update", AccountUpdate, ("platform.events", "account_update")),
     _e("number.status_changed", NumberStatusChanged, ("platform.events", "number_status")),
+    _e("picture.added", PictureAdded, ("owner.notifications", "describe_picture")),   # the agent part holds the model keys
 ]}

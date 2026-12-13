@@ -61,6 +61,9 @@ class Settings(BaseSettings):
     worker_queues: str = ",".join(ALL_QUEUES)
     scheduler_component: Literal["all", "web", "gateway", "agent"] = "all"   # which component's timers this scheduler runs (ADR 0025)
     worker_concurrency: int = 8
+    # how many jobs of ONE shop a queue runs at the same time, across all copies (fairness: one busy shop cannot take every
+    # slot). Different chats of the same shop run side by side up to this; one chat's jobs always run one at a time, in order.
+    worker_tenant_cap: int = Field(4, ge=1, le=64)
     # restart tolerance (ADR 0035): a job's lease is short and renewed while it runs, so a crashed worker's jobs return within
     # seconds; on a stop request, unfinished jobs are given back after the grace period instead of waiting for a lease
     worker_lease_s: int = Field(30, ge=5, le=600)
@@ -71,7 +74,11 @@ class Settings(BaseSettings):
     recovery_max_attempts: int = Field(3, ge=1)               # after this many tries the owner is handed the chat and the founder is alerted
     recovery_queued_reply_s: float = Field(120.0, ge=0)       # a reply planned this long ago and still not sent is requested again
     recovery_mailbox_s: float = Field(60.0, ge=0)             # a hand-off row between components nobody picked up for this long is requested again
-    relay_poll_ms: int = 100
+    relay_poll_ms: int = 100                 # the relay's own poll, used only while database notifications are not flowing
+    # event-driven hand-offs (ADR 0074): the database notifies the waiting part the moment there is work. The backup poll catches a
+    # notification that was ever missed; while the notification connection is down, every part falls back to its own fast poll.
+    wake_enabled: bool = True
+    wake_backup_poll_ms: int = Field(500, ge=50, le=10_000)
     blob_backend: Literal["fs"] = "fs"
     blob_path: str = "./.data/blobs"
 
@@ -131,7 +138,7 @@ class Settings(BaseSettings):
     # stage at medium effort, until the benchmark says a stage needs more. Misconfiguration stops startup.
     # Rules before models (ADR 0039): the planner tries deterministic rules first and keeps their answer only for the cases below, when they are
     # sure and it is safe; everything else goes to the language model. Money, negotiation and commitments are never on the list.
-    tiering_enabled: bool = True
+    tiering_enabled: bool = False   # off by default (ADR 0066): the rules read only some languages by word lists; the model reads every language
     tiering_planner_intents: str = ""          # comma-separated intents the rules may decide alone; empty = the built-in safe list
     tiering_skip_check_when_low_risk: bool = True    # skip the optional model check for replies that state nothing risky (greetings, thanks, questions back)
     llm_provider: Literal["local", "anthropic", "openai_compat"] = "openai_compat"   # OpenRouter by default (the base URL below decides the vendor); `local` is the test stand-in only
@@ -140,25 +147,22 @@ class Settings(BaseSettings):
     llm_provider_check: Literal["", "local", "anthropic", "openai_compat"] = ""
     llm_fallback_provider: Literal["local", "anthropic", "openai_compat", "none"] = "none"
     llm_fallback_model: str = ""                       # model the fallback runs; "" = each stage's own model
-    eot_provider: Literal["rules", "jev"] = Field("jev", description="how the end of the customer's turn is judged: the rules alone, or a small fast decision model that can release a turn early when it is confident (ADR 0057)")
-    eot_model: str = Field("typesafe/jev-1.14", description="the decision model on OpenRouter; pin a version, because thresholds are tuned against one")
-    eot_base_url: str = "https://openrouter.ai/api"
-    eot_api_key: str = Field("", description="an OpenRouter key for the end-of-turn model; empty = the model key (OPENAI_COMPAT_API_KEY) when that is an OpenRouter one")
-    eot_after_ms: int = Field(600, ge=100, le=5000, description="the quiet time after which the model is asked whether the customer has finished")
-    eot_release_p: float = Field(0.85, ge=0.5, le=0.999, description="how sure the model must be that the customer has finished before a turn starts early")
-    eot_timeout_ms: int = Field(800, ge=100, le=5000, description="how long to wait for the model before the rules decide")
     owner_wa_alerts: bool = Field(False, description="send the owner a WhatsApp alert when a customer needs them, a deal is captured or a plan is nearly used. Off: those go out from the shop's own number to the owner's own number, which is a message to oneself. Turn on again when they are sent from the platform's own sender (see docs/PROGRESS.md)")
     anthropic_api_key: str = ""
     anthropic_base_url: str = "https://api.anthropic.com"
     openai_compat_base_url: str = "https://openrouter.ai/api/v1"   # OpenRouter by default; e.g. https://api.groq.com/openai/v1, or a self-hosted vLLM
     openai_compat_api_key: str = ""
     openai_compat_thinking_tokens: int = Field(0, ge=0, le=32000)   # extra tokens per reply for a thinking model (Gemini 2.5, gpt-oss); billed only as used
+    openai_compat_provider_sort: Literal["throughput", "latency", "price", ""] = "throughput"   # OpenRouter only: which host first ("" = OpenRouter's own choice)
     llm_json_mode: Literal["json_schema", "json_object"] = "json_schema"   # json_object for hosts without schema support
+    # ADR 0076: "one" = one model call plans and drafts the reply; the writer runs only when the draft does not fit what the code decided.
+    # "two" = the planner and the writer, always (the path before ADR 0076).
+    agent_calls: Literal["one", "two"] = "one"
     llm_model_planner: str = "openai/gpt-oss-20b"
     llm_model_writer: str = "openai/gpt-oss-20b"
     llm_model_check: str = "openai/gpt-oss-20b"
     llm_effort_planner: Literal["low", "medium", "high"] = "medium"
-    llm_effort_writer: Literal["low", "medium", "high"] = "medium"
+    llm_effort_writer: Literal["low", "medium", "high"] = "low"
     llm_effort_check: Literal["low", "medium", "high"] = "low"
     llm_prices: str = ""                               # JSON {"model": [input, output, cached_input, cache_write]}, USD/1M tokens
     llm_timeout_s: float = 30.0
@@ -186,6 +190,8 @@ class Settings(BaseSettings):
     # (the founder) and never to a shop owner: the recipients below are the only addresses the alert path knows.
     deletion_grace_days: int = Field(60, ge=0, le=365, description="days between an owner asking to delete their shop and the erasure; the owner can cancel until then")
     alert_email_to: str = ""                # comma-separated addresses, e.g. you@yourcompany.example
+    alert_email_cc: str = ""                # comma-separated; copied openly on every alert mail
+    alert_email_bcc: str = ""               # comma-separated; copied, hidden from the other recipients
     alert_email_from: str = ""              # the sender address the mail provider allows, e.g. alerts@yourcompany.example
     email_transport: Literal["smtp", "ses"] = Field("ses", description="how alert mail leaves: any SMTP server, or the Amazon SES API (ADR 0052)")
     ses_region: str = Field("", description="the AWS region where the sender address or domain is verified, e.g. ap-south-1. Used when EMAIL_TRANSPORT=ses")
@@ -202,6 +208,21 @@ class Settings(BaseSettings):
     client_email_bcc_updates: str = ""
     client_email_per_minute: int = Field(60, ge=1, le=1000, description="the most shop-owner mails sent per minute: a share of the provider's rate, so founder alerts always have room")
     site_url: str = Field("", description="the public address of the owner app, used in mail links. Empty = the first ALLOWED_ORIGINS entry")
+    # pictures (ADR 0064): product and business pictures, and the welcome picture sent at the start of a chat
+    media_storage: Literal["db", "s3"] = Field("db", description="where pictures are kept: s3 for real use (WhatsApp fetches them from a presigned link); db for local development")
+    s3_bucket: str = Field("", description="the S3 bucket for pictures (MEDIA_STORAGE=s3)")
+    startup_checks: bool = Field(True, description="each container checks the database, model, S3 and Meta for its role before it starts (off only in tests)")
+    s3_region: str = Field("", description="the bucket's AWS region, e.g. ap-south-1; optional: empty = found from the bucket with the keys")
+    s3_access_key_id: str = Field("", description="AWS access key for the bucket; empty = the machine's IAM role. Web and gateway parts")
+    s3_secret_access_key: str = Field("", description="secret for S3_ACCESS_KEY_ID. Web and gateway parts")
+    s3_endpoint_url: str = Field("", description="only for an S3-compatible store that is not AWS (e.g. Cloudflare R2, MinIO)")
+    s3_prefix: str = Field("pictures", description="folder inside the bucket")
+    media_public_url: str = Field("", description="MEDIA_STORAGE=db only: the address the phone simulator reaches the API on. Empty = SITE_URL")
+    # picture understanding (ADR 0065): optional; without a key pictures are still sent, described only by the business's own words
+    vision_provider: Literal["none", "openai_compat"] = Field("openai_compat", description="who reads the pictures; none = off")
+    vision_base_url: str = Field("https://openrouter.ai/api/v1", description="an OpenAI-compatible endpoint that accepts image input")
+    vision_api_key: str = Field("", description="key for VISION_BASE_URL; empty = picture understanding is off. Agent part")
+    vision_model: str = Field("google/gemini-2.5-flash-lite", description="a vision-capable model at VISION_BASE_URL")
     smtp_host: str = ""
     smtp_port: int = Field(587, ge=1, le=65535)
     smtp_security: Literal["starttls", "ssl", "none"] = "starttls"
@@ -315,6 +336,8 @@ class Settings(BaseSettings):
             v = getattr(self, name)
             if v and len(v) < minimum:
                 raise ValueError(f"{name.upper()} must be at least {minimum} characters")
+        if self.media_storage == "s3" and not self.s3_bucket:
+            raise ValueError("MEDIA_STORAGE=s3 needs S3_BUCKET (S3_REGION is optional: the bucket's region is found with the keys)")
         if self.role == "admin" and self.otp_channel != "simulator":        # the console sends its own sign-in code emails, so it needs a way to send them
             if self.email_transport == "ses" and not self.ses_region:
                 raise ValueError("SES_REGION is required for the console's sign-in code emails when EMAIL_TRANSPORT=ses")
@@ -340,11 +363,6 @@ class Settings(BaseSettings):
     def uses_model(self) -> bool:
         """Whether this process can call a model: the agent's workers, or everything-in-one. The web and gateway parts never do."""
         return self.role == "all" or (self.role == "worker" and bool(set(self.queues) & MODEL_QUEUES))
-
-    @property
-    def eot_key(self) -> str:
-        """The key the end-of-turn model is called with: its own, or the model key when that one is an OpenRouter key."""
-        return self.eot_api_key or (self.openai_compat_api_key if "openrouter.ai" in self.openai_compat_base_url else "")
 
     @property
     def client_mail_enabled(self) -> bool:
@@ -421,6 +439,10 @@ class Settings(BaseSettings):
                 raise ValueError(f"PAYMENT_PROVIDER={self.payment_provider} settles invoices without taking money; use PAYMENT_PROVIDER=manual in production")
             if self.role == "admin" and (not self.admin_origins or "*" in self.admin_origins):
                 raise ValueError("ADMIN_ALLOWED_ORIGINS must name the console's own origin in production (never empty or *)")
+            if self.role == "admin" and any(not o.startswith("https://") for o in self.admin_origins):
+                raise ValueError("ADMIN_ALLOWED_ORIGINS must be https:// addresses in production")
+            if self.role in ("api", "all") and "*" in self.origins:
+                raise ValueError("ALLOWED_ORIGINS must name the owner app's own origin in production, never *")
             weak = ("change-me", "dev-", "test-")
             for name in ("jwt_secret", "otp_secret", "admin_jwt_secret", "meta_app_secret", "meta_verify_token"):
                 if any(w in getattr(self, name).lower() for w in weak):
@@ -432,9 +454,12 @@ class Settings(BaseSettings):
         unknown_intents = sorted(set(n.strip() for n in self.tiering_planner_intents.split(",") if n.strip()) - set(KNOWN_INTENTS))
         if unknown_intents:
             raise ValueError(f"TIERING_PLANNER_INTENTS names intents that do not exist: {unknown_intents}")
-        for e in self.alert_emails:
-            if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", e):
-                raise ValueError(f"ALERT_EMAIL_TO entry {e!r} is not an email address")
+        for name, emails in (("ALERT_EMAIL_TO", self.alert_emails), ("ALERT_EMAIL_CC", self.alert_cc), ("ALERT_EMAIL_BCC", self.alert_bcc)):
+            for e in emails:
+                if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", e):
+                    raise ValueError(f"{name} entry {e!r} is not an email address")
+        if (self.alert_cc or self.alert_bcc) and not self.alert_emails:
+            raise ValueError("ALERT_EMAIL_CC / ALERT_EMAIL_BCC need ALERT_EMAIL_TO: set at least one main recipient")
         if self.alert_emails:
             if self.email_transport == "smtp" and not self.smtp_host:
                 raise ValueError("SMTP_HOST is required when ALERT_EMAIL_TO is set")
@@ -483,6 +508,14 @@ class Settings(BaseSettings):
     @property
     def alert_emails(self) -> list[str]:
         return [e.strip() for e in self.alert_email_to.split(",") if e.strip()]
+
+    @property
+    def alert_cc(self) -> list[str]:
+        return [e.strip() for e in self.alert_email_cc.split(",") if e.strip()]
+
+    @property
+    def alert_bcc(self) -> list[str]:
+        return [e.strip() for e in self.alert_email_bcc.split(",") if e.strip()]
 
     @property
     def alert_numbers(self) -> list[str]:

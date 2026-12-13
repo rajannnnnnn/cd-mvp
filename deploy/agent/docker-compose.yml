@@ -5,7 +5,7 @@
 #
 #   scripts/stack.sh agent            Scale:  scripts/stack.sh agent --scale agent=3
 #
-# Needs deploy/agent/.env (copy .env.example). Start the database job (deploy/db) first.
+# Needs deploy/agent/.env (copy .env.example). Start the database job (deploy/migrate) first.
 # Throughput = copies x AGENT_CONCURRENCY. Replicas are safe: the queue gives each conversation to one worker at a time.
 # Holds: the database and the model key. It does NOT hold the Meta master key, the Meta app secret or any WhatsApp token.
 name: chatdeal-agent
@@ -21,10 +21,30 @@ x-agent: &agent
     retries: 4
     start_period: 20s
   environment: &agent-env
-    ENV: ${APP_ENV:?set APP_ENV in deploy/agent/.env}
+    # a part receives ONLY the settings named in this file, never the whole settings file (INV-11, ADR 0079). The main login and the
+    # schema owner never reach a running part (INV-5): blanked here so a value in the shell cannot slip in either
+    MIGRATION_DATABASE_URL: ""
+    SCHEMA_OWNER_DATABASE_URL: ""
+    CONSOLE_DATABASE_URL: ""
+    PRICING_DATABASE_URL: ""
+    ENV: ${APP_ENV:?set APP_ENV in deploy/.env}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
-    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/agent/.env}
-    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/agent/.env}
+    WAKE_ENABLED: ${WAKE_ENABLED:-true}               # event-driven hand-offs (ADR 0074)
+    WAKE_BACKUP_POLL_MS: ${WAKE_BACKUP_POLL_MS:-500}  # the backup look for a missed notification
+    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/.env}
+    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/.env}
+    # pictures (ADR 0064): S3 for every deployment, from deploy/.env (the region is optional: found from the bucket)
+    MEDIA_STORAGE: ${MEDIA_STORAGE:-s3}
+    S3_BUCKET: ${S3_BUCKET:-}
+    S3_REGION: ${S3_REGION:-}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+    S3_PREFIX: ${S3_PREFIX:-pictures}
+    VISION_PROVIDER: ${VISION_PROVIDER:-openai_compat}      # picture reading (ADR 0065): optional, off without a key
+    VISION_BASE_URL: ${VISION_BASE_URL:-https://openrouter.ai/api/v1}
+    VISION_API_KEY: ${VISION_API_KEY:-}
+    VISION_MODEL: ${VISION_MODEL:-google/gemini-2.5-flash-lite}
     QUEUE_BACKEND: ${QUEUE_BACKEND:-postgres}
     REDIS_URL: ${REDIS_URL:-}
     OTP_CHANNEL: ${OTP_CHANNEL:-whatsapp_cloud}
@@ -39,8 +59,10 @@ services:
       <<: *agent-env
       WORKER_QUEUES: conversation.events,conversation.turns,owner.notifications,platform.events
       # The login that can read price floors (INV-1) goes to this worker only: it decides the turns. The scheduler and every other part go without it.
-      PRICING_DATABASE_URL: ${PRICING_DATABASE_URL:?set PRICING_DATABASE_URL in deploy/agent/.env}
+      PRICING_DATABASE_URL: ${PRICING_DATABASE_URL:?set PRICING_DATABASE_URL in deploy/.env}
       WORKER_CONCURRENCY: ${AGENT_CONCURRENCY:-8}
+      WORKER_TENANT_CAP: ${WORKER_TENANT_CAP:-4}      # jobs of ONE shop at once; other shops keep their turn
+      AGENT_CALLS: ${AGENT_CALLS:-one}                # one: one model call where safe (ADR 0076); two: planner + writer always
       # The model: vendor, model and effort per step are settings (ADR 0034). Default: openai/gpt-oss-20b on every step.
       LLM_PROVIDER: ${LLM_PROVIDER:-openai_compat}
       LLM_PROVIDER_PLANNER: ${LLM_PROVIDER_PLANNER:-}
@@ -52,7 +74,8 @@ services:
       LLM_MODEL_WRITER: ${LLM_MODEL_WRITER:-openai/gpt-oss-20b}
       LLM_MODEL_CHECK: ${LLM_MODEL_CHECK:-openai/gpt-oss-20b}
       LLM_EFFORT_PLANNER: ${LLM_EFFORT_PLANNER:-medium}
-      LLM_EFFORT_WRITER: ${LLM_EFFORT_WRITER:-medium}
+      LLM_EFFORT_WRITER: ${LLM_EFFORT_WRITER:-low}
+      OPENAI_COMPAT_PROVIDER_SORT: ${OPENAI_COMPAT_PROVIDER_SORT:-throughput}
       LLM_EFFORT_CHECK: ${LLM_EFFORT_CHECK:-low}
       LLM_PRICES: ${LLM_PRICES:-}
       LLM_JSON_MODE: ${LLM_JSON_MODE:-json_schema}
@@ -60,13 +83,6 @@ services:
       OPENAI_COMPAT_BASE_URL: ${OPENAI_COMPAT_BASE_URL:-https://openrouter.ai/api/v1}
       OPENAI_COMPAT_API_KEY: ${OPENAI_COMPAT_API_KEY:-}
       OPENAI_COMPAT_THINKING_TOKENS: ${OPENAI_COMPAT_THINKING_TOKENS:-0}
-      EOT_PROVIDER: ${EOT_PROVIDER:-jev}
-      EOT_MODEL: ${EOT_MODEL:-typesafe/jev-1.14}
-      EOT_BASE_URL: ${EOT_BASE_URL:-https://openrouter.ai/api}
-      EOT_API_KEY: ${EOT_API_KEY:-}
-      EOT_AFTER_MS: ${EOT_AFTER_MS:-600}
-      EOT_RELEASE_P: ${EOT_RELEASE_P:-0.85}
-      EOT_TIMEOUT_MS: ${EOT_TIMEOUT_MS:-800}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
 
   scheduler:

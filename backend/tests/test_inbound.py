@@ -17,7 +17,7 @@ async def test_message_is_stored_routed_and_versioned(world):
     assert conv["version"] == 1 and conv["state"] == "listening" and conv["last_inbound_at"] is not None
     [m] = await world.q(shop, "SELECT * FROM messages WHERE conversation_id=%s", conv["id"])
     assert m["body"] == "Hi, do you have silk sarees?" and m["direction"] == "in" and not m["answered"]
-    # the end-of-turn check was scheduled for exactly this version
+    # the turn was requested for exactly this version
     stats = (await world.rt.queue.stats(["conversation.turns"]))[0]
     assert stats.pending >= 1
 

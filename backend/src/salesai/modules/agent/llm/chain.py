@@ -1,5 +1,5 @@
 """Provider routing with a per-provider circuit breaker and fallback (HLD: LLM provider down or slow).
-If every provider fails, `LLMUnavailable` is raised and the pipeline sends a holding message + handoff."""
+If every provider fails, `LLMUnavailable` is raised; the turn is retried by the queue and the founder alerted (no fixed customer message, no hand-over: ADR 0061)."""
 from __future__ import annotations
 
 import dataclasses
@@ -61,16 +61,21 @@ class ResilientLLM:
             br = self.breakers[i]
             if br.open:
                 errors.append(f"{p.name}: circuit open")
+                log.warning("llm call SKIPPED: stage=%s provider=%s: the circuit is open after repeated failures; every call fails at once until it closes", req.stage, p.name)
                 continue
             r = dataclasses.replace(req, model=self.fallback_model) if i > 0 and self.fallback_model else req
+            t_call = time.monotonic()
             try:
+                t_call = time.monotonic()
                 res = await p.generate(r, schema)
                 br.record(True)
+                log.info("llm call ok: stage=%s provider=%s model=%s prompt=%s tokens=%d in/%d out cached=%d %dms cost=₹%.4f", req.stage, p.name, res.model, req.prompt_ref,
+                         res.input_tokens, res.output_tokens, res.cache_read_tokens, int((time.monotonic() - t_call) * 1000), res.cost_micros / 1_000_000)
                 LLM_CALLS.labels(p.name, req.stage, "ok").inc()
                 return res
             except LLMError as e:
                 br.record(False)
                 LLM_CALLS.labels(p.name, req.stage, "error").inc()
                 errors.append(f"{p.name}: {e}")
-                log.warning("llm provider %s failed at %s: %s", p.name, req.stage, e)
+                log.warning("llm call FAILED: stage=%s provider=%s model=%s prompt=%s after %dms: %s (circuit %s)", req.stage, p.name, r.model, req.prompt_ref, int((time.monotonic() - t_call) * 1000), e, "open" if br.open else "closed")
         raise LLMUnavailable("; ".join(errors) or "no providers configured")

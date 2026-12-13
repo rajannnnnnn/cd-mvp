@@ -284,7 +284,7 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     other side answers (migrations 0017-0020; `gateway_wait.py`; `channel_events` mailbox; new queue `conversation.events`). One
     scheduler per component (`SCHEDULER_COMPONENT`). The agent's workers no longer need the Meta master key (`SENDING_QUEUES` is
     just the gateway's send queue); the web API holds no Meta secret; the gateway and web parts are no longer asked for a model key.
-    Deploy: `deploy/db|web|gateway|agent` with their own `.env.example`, `scripts/stack.sh|ps1`, `deploy/README.md`, and
+    Deploy: `deploy/migrate|web|gateway|agent` with their own `.env.example`, `scripts/stack.sh|ps1`, `deploy/README.md`, and
     `tests/test_deploy_files.py` (reads the compose files as data, no Docker needed). **Not verified:** no image was built or started
     (no Docker daemon); the compose files only pass `docker compose config` and the tests above.
     **Still open from ADR 0025:** per-component database roles; the web API still holds the master key for the operator's manual
@@ -438,3 +438,83 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     (3) **ADR 0059:** `PAYMENT_PROVIDER=mock`, a stand-in hosted payment page with "Mark as paid" and a return to Billing; asking for manual payment details twice no longer errors.
     (4) ADR 0057 work (mid-turn handling, token history, no pacing, Jev) is still uncommitted with the above. **Test note:** the `chatdeal-test:local` image bakes an old `salesai` and an old `MIGRATIONS_DIR=/app/migrations` (ends at 0035);
     run the product tests with `-e PYTHONPATH=/repo/backend/src -e MIGRATIONS_DIR=/repo/backend/migrations`. A local database that is behind the migrations shows `'billing_email'` toasts: run `scripts\stack.ps1 db -Build`.
+
+  - **Session 2026-12-11 (committed locally on chatdeal-mvp-launch-ready, NOT pushed; tests partly run).**
+    (1) **Hand-over is a ping (ADR 0061):** the assistant keeps talking and the business gets a ping; no fixed holding message and no pause
+    (`holding.py` removed). If the model is down, the turn waits for the queue to retry.
+    (2) **Chat window (ADR 0062):** history covers the last 48 hours (a hard cap), limited by length within that, and is never summarised.
+    Every line is labelled customer, assistant, or the business replying by hand.
+    (3) **Every AI step stored (ADR 0063):** planner, sales rules, writer and checks go into `ai_steps` (migration 0042) with input,
+    output, reasoning and tokens.
+    (4) **Onboarding rebuilt:** five steps, each step saved on the device, any business type (37 categories including medical and
+    clinics), products or services or both, price optional, no language choice. Assistant settings are in business words.
+    (5) **WhatsApp numbers (migration 0043):**
+        - one live row per number across all businesses (409 `number_taken`) and one test number per business;
+        - the plan limit enforced in the database (`plan_limits` and a trigger);
+        - removing a number has deliberate friction: a reason, then typing the last 4 digits.
+    (6) **Pictures (ADR 0064, migration 0044):**
+        - up to 2 per product and 3 per business, one of them the welcome picture;
+        - stored in S3 (or the database locally);
+        - sent as ONE message, with the reply part as the caption;
+        - at most one picture per reply, chosen before writing so the writer knows about it;
+        - never repeated to a customer; the welcome picture again only after 3 days without a reply;
+        - none on complaints, pings, opt-outs, or "are you a bot?".
+    (7) **Picture reading (ADR 0065, migration 0045):** a background vision reading is stored next to the business's own description.
+    It is optional and non-blocking: `VISION_API_KEY` is empty for now, and pictures uploaded before the key is set are read once it is.
+    (8) **ADR 0066:** the planner's word-list rules shortcut is off by default (no language decided by code).
+    (9) **Deploy check:** every login reads every table it may read; S3 is written and read; picture reading reports but never blocks.
+    (10) **Setup:** `CHATDEAL_DATABASE_URL`, or the first-run question, uses your own PostgreSQL. The second-copy guard compares
+    folders by identity, so a short 8.3 name or a different case no longer counts as another copy.
+    (11) **Wording:** "business" instead of "shop" or "shop owner" across the app.
+    **Open:**
+    - S3 and vision keys to be supplied by the founder.
+    - The local stand-in (`LLM_PROVIDER=local`, tests only, refused in production) still has English, Hindi and Hinglish fixed texts.
+    - The flooding test fails, as it does on the committed code.
+    - Nothing yet run in a browser or against a real database of your own.
+    (12) **History window cut to 1,500 tokens** (founder, ADR 0062): within the 48-hour cap; nothing beyond it is summarised. Adjustable
+    per business, 500 to 5,000. Migration 0041 moves businesses on an older default (6,000 or 20,000) to 1,500.
+    **Test status, where it stopped** (the machine was overloaded by other projects; the founder paused and then stopped the run):
+    - First run, 164 tests, stopped at 13% when Docker restarted:
+      - evaluation scenarios: 37 run, 25 failing. Timeouts: one rerun with `EVAL_TIMEOUT_S=90` passed (price quoted exactly, no errors).
+      - `test_agent_runs.py`: 13 run, 5 failing, not triaged.
+      - `test_agent_timers.py`: 10 run, 3 failing, not triaged.
+      - `test_anthropic_adapter.py`: 9 run, 1 failing (already failing on the committed code).
+      - `test_api.py`: 21 run, 1 failing, not triaged.
+      - all other files run so far passed: admin auth 24, boards 10, writer context 2, alert email 19, SES 9, alert routing 6, analytics 4.
+    - The suite from `test_api.py` onward has not run.
+    - `test_mid_turn.py` now pins the 1,500 default; it has not run since.
+    **Later the same day (live on this computer, committed locally, NOT pushed):**
+    - Deploy fixes found by going live: migrations 0040 and 0041 had changed nothing on existing businesses (`businesses` is FORCE ROW
+      LEVEL SECURITY, so the owner login saw no rows); 0046 applies both again. 0043 lifts row security around its clean-up. `update.ps1`
+      starts a stopped local database. The support reply box had a duplicate attribute that broke the site build.
+    - Onboarding rebuilt with the founder (ADR 0067): full address instead of city; "About your business" plus a large "Everything else
+      customers should know" box, stored as typed (no AI rewrite) and given to the assistant when a question is not in the fixed fields;
+      working hours per day with time pickers and "by appointment only"; payment chips; pictures chosen first, then described; no
+      "optional" or "skip" wording; every item is a product or a service (a service has no stock and may say how long it takes, enforced
+      in the database); price never required. Settings and the Catalogue editor ask the same way (shared `business-fields.tsx`).
+    - One page frame for every page (`.page`, 1,200 px; forms keep a 760 px column).
+    - No deliberate delays (ADR 0068): reply parts 300 ms apart for order only; the after-hours "slower" / "wait until open" choice removed.
+    - Migrations 0047 (kinds), 0048 (no delays), 0049 (kind guards run as the caller). Clicked through onboarding end to end on the live
+      app with a test number: business, details, a service with no price, WhatsApp, go-live summary.
+    - The founder's rule: never run full test suites; only targeted tests, after asking; ship changes live by rebuilding only the part that changed.
+    - A longer reply goes as 2–3 short messages (ADR 0069). The writer is fast (ADR 0070): low effort and OpenRouter's fastest host
+      first; writer calls went from 8–21 s to about 1 s (a full turn with a redraft and two checks: 6.3 s).
+    - Same width on every page at every zoom: form pages use the full frame, Settings tabs line up, the scrollbar is always shown.
+    - The plan's number limit was checked as the app's own login: it refuses a number over the limit. It sees nothing only inside
+      migrations, which never add numbers, so it is left as is.
+    - The business's "everything else" text now answers questions that match no fixed field too (it was never consulted for those).
+      When it does not hold the answer, the writer says so (`not_in_own_words`) and the question goes to For you → Unanswered
+      questions with a hand-over, as before the text existed.
+    - Short answers stay one message; a customer writing in short bursts still gets short bursts (ADR 0026 kept, ADR 0069).
+    - The update script moves an existing computer's writer effort from the old default (medium) to low once.
+    - Tests (bench Postgres, targeted only): reply shape 16, own words and kinds 5 (new), onboarding 4, migrations 2 (new: a database
+      at 0040 with data updates to today), timing, timers, catalog, writer context, API, business-info flow: all pass. Evaluation
+      scenarios at low writer effort: 37 of 37 pass.
+    **Open:**
+    - When a business wrote "everything else", questions not in the fixed fields no longer ping the business (the writer answers from the
+      text or says it will check); a gap the text does not cover is not recorded. Revisit if owners miss questions.
+    - Targeted tests for the changed areas (catalog kinds, onboarding API, delivery planner, policy) not run yet: ask the founder first.
+    - Push: on hold; confirm the GitHub account first.
+    **Machine state:** ChatDeal runs locally (app http://localhost:8085, test phones http://localhost:9100). datacortex containers were
+    removed (their volumes kept). `chatdeal-bench-pg` is running for targeted tests.
+

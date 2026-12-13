@@ -23,11 +23,12 @@ class EmailSink:
     levels = frozenset({"low", "medium", "high", "critical"})
     digests = True                                # takes the rollups and the daily digest as well as single alerts
 
-    def __init__(self, host: str, port: int, *, sender: str, to: list[str], security: Literal["starttls", "ssl", "none"] = "starttls",
+    def __init__(self, host: str, port: int, *, sender: str, to: list[str], cc: list[str] | None = None, bcc: list[str] | None = None, security: Literal["starttls", "ssl", "none"] = "starttls",
                  username: str = "", password: str = "", timeout_s: float = 15.0,
                  deliver: Callable[[EmailMessage], str | None] | None = None,
                  html_alert: Callable[[dict[str, Any], str], str] | None = None, html_digest: Callable[[str, list[dict[str, Any]]], str] | None = None):
         self.host, self.port, self.sender, self.to = host, port, sender, list(to)
+        self.cc, self.bcc = list(cc or ()), list(bcc or ())   # configuration only (ALERT_EMAIL_CC/BCC), never text from an alert
         self.security, self.username, self.password, self.timeout_s = security, username, password, timeout_s
         self.html_alert, self.html_digest = html_alert, html_digest       # the laid-out version of the same words (modules/mail/templates.py)
         self.last_ref: str | None = None            # the provider's id for the last message (SES), for the delivery record
@@ -44,6 +45,10 @@ class EmailSink:
     async def send_mail(self, subject: str, body: str, html: str | None = None) -> None:
         msg = EmailMessage()
         msg["Subject"], msg["From"], msg["To"] = _one_line(subject)[:200], _one_line(self.sender), ", ".join(self.to)
+        if self.cc:
+            msg["Cc"] = ", ".join(self.cc)
+        if self.bcc:
+            msg["Bcc"] = ", ".join(self.bcc)          # SES and smtplib both deliver to it and leave it out of the mail itself
         msg.set_content(body)
         if html:
             msg.add_alternative(html, subtype="html")
@@ -62,7 +67,7 @@ class EmailSink:
                 smtp.starttls(context=ctx)
             if self.username:
                 smtp.login(self.username, self.password)
-            smtp.send_message(msg, from_addr=self.sender, to_addrs=self.to)
+            smtp.send_message(msg, from_addr=self.sender, to_addrs=self.to + self.cc + self.bcc)
 
 
 def smtp_check(host: str, port: int, security: str, username: str, password: str, sender: str, to: list[str], *, send: bool, timeout_s: float = 15.0) -> None:
@@ -100,6 +105,8 @@ def ses_deliver(region: str, access_key_id: str = "", secret_access_key: str = "
         def addrs(header: str) -> list[str]:
             return [a.strip() for a in str(msg[header] or "").split(",") if a.strip()]
         dest: dict[str, Any] = {"ToAddresses": addrs("To")}
+        if addrs("Cc"):
+            dest["CcAddresses"] = addrs("Cc")
         if addrs("Bcc"):
             dest["BccAddresses"] = addrs("Bcc")
         extra: dict[str, Any] = {"ReplyToAddresses": addrs("Reply-To")} if addrs("Reply-To") else {}

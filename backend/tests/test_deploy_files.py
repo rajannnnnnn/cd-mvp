@@ -19,7 +19,7 @@ import yaml
 from salesai.config import Settings
 
 DEPLOY = Path(__file__).resolve().parents[2] / "deploy"
-PARTS = ("db", "web", "gateway", "agent", "admin")
+PARTS = ("migrate", "web", "gateway", "agent", "admin")
 
 SECRETS = {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "META_APP_SECRET", "META_VERIFY_TOKEN", "PLATFORM_WA_ACCESS_TOKEN",
            "OPENAI_COMPAT_API_KEY", "ANTHROPIC_API_KEY", "SMTP_PASSWORD", "ADMIN_JWT_SECRET", "FOUNDER_TOTP_SECRET", "SES_SECRET_ACCESS_KEY"}
@@ -27,7 +27,7 @@ SECRETS = {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "META_APP_SECRET", "META_VE
 # What each service may hold. This table is the architecture, written as a test: a secret added to a service must be added here
 # deliberately, with a reason.
 EXPECTED_SECRETS: dict[str, set[str]] = {
-    "db/migrate": set(),
+    "migrate/migrate": set(),
     "web/api": {"JWT_SECRET", "OTP_SECRET"},                                   # no master key and no admin secret: the public app cannot reach the console (ADR 0028)
     "admin/api": {"MASTER_KEY", "JWT_SECRET", "OTP_SECRET", "ADMIN_JWT_SECRET", "FOUNDER_TOTP_SECRET", "SMTP_PASSWORD", "SES_SECRET_ACCESS_KEY"},   # the console: master key for a pilot number by hand, its own secret, the founder's authenticator secret, and what it needs to email a sign-in code (ADR 0056)
     "admin/site": set(),
@@ -36,6 +36,7 @@ EXPECTED_SECRETS: dict[str, set[str]] = {
     "gateway/inbound": set(),
     "gateway/send": {"MASTER_KEY", "META_APP_SECRET", "PLATFORM_WA_ACCESS_TOKEN"},
     "gateway/scheduler": set(),
+    "gateway/proxy": set(),                                                    # Caddy: the HTTPS door for Meta, holds nothing (ADR 0077)
     "agent/agent": {"OPENAI_COMPAT_API_KEY", "ANTHROPIC_API_KEY"},             # the model key; never a WhatsApp token or the master key
     "agent/scheduler": set(),
 }
@@ -117,7 +118,7 @@ def test_every_variable_a_service_passes_is_a_real_setting(sid, svc, part):
 @pytest.mark.parametrize("part", PARTS)
 def test_the_env_example_documents_every_variable_the_compose_file_uses(part):
     compose = (DEPLOY / part / "docker-compose.yml").read_text()
-    used = set(re.findall(r"\$\{([A-Z0-9_]+)", compose))
+    used = set(re.findall(r"\$\{([A-Z0-9_]+)", compose)) - {"CHATDEAL_SETTINGS"}            # set by the start scripts, not a setting
     documented = set(re.findall(r"^#? ?([A-Z0-9_]+)=", (DEPLOY / part / ".env.example").read_text(), re.M))   # `# KEY=` documents an optional one
     assert used <= documented, f"{part}: not in .env.example: {sorted(used - documented)}"
 
@@ -125,7 +126,7 @@ def test_the_env_example_documents_every_variable_the_compose_file_uses(part):
 @pytest.mark.parametrize("part", PARTS)
 def test_every_part_builds_the_same_backend_image(part):
     doc = yaml.safe_load((DEPLOY / part / "docker-compose.yml").read_text())
-    images = {svc.get("image") for n, svc in doc["services"].items() if n != "site"}
+    images = {svc.get("image") for n, svc in doc["services"].items() if n not in ("site", "proxy")}
     assert images == {"${BACKEND_IMAGE:-chatdeal-backend:local}"}                  # one artifact, run in different modes
 
 
@@ -150,7 +151,7 @@ def test_every_setting_a_part_documents_actually_reaches_its_containers(part):
 
 def test_the_only_services_that_publish_a_port_are_the_ones_meant_to():
     published = {sid for sid, svc, _ in _services() if svc.get("ports")}
-    assert published == {"web/site", "gateway/receive", "admin/site"}             # the website, Meta's webhook and the founder's console, nothing else
+    assert published == {"web/site", "gateway/proxy", "gateway/receive", "admin/site"}   # the website, Meta's webhook (its door, and `receive` for this machine) and the console
 
 
 def test_published_ports_are_this_machine_only_by_default_and_widened_only_by_setting():
@@ -159,13 +160,28 @@ def test_published_ports_are_this_machine_only_by_default_and_widened_only_by_se
     for sid, svc, _ in _services():
         for port in svc.get("ports", []):
             text = str(port)
-            if sid in ("web/site", "admin/site"):
-                assert text.startswith(("${WEB_BIND:-127.0.0.1}:", "${ADMIN_BIND:-127.0.0.1}:")), f"{sid} is not private by default, or cannot be widened by setting: {text}"
+            if sid in ("web/site", "admin/site", "gateway/proxy"):
+                assert text.startswith(("${WEB_BIND:-127.0.0.1}:", "${ADMIN_BIND:-127.0.0.1}:", "${WEBHOOK_BIND:-127.0.0.1}:")), f"{sid} is not private by default, or cannot be widened by setting: {text}"
             else:
                 assert text.startswith("127.0.0.1:"), f"{sid} publishes {text} beyond this machine"
 
 
+def test_the_webhook_has_its_own_door_in_the_gateway_and_none_in_web():
+    """ADR 0077: every part runs on its own server, so Meta's webhook comes in through the gateway's own Caddy, never through the web site:
+    a web deploy or crash cannot stop customer messages. The gateway's door serves the webhook and a health check, and nothing else."""
+    gw = (DEPLOY / "gateway" / "Caddyfile").read_text()
+    routes = re.findall(r"handle (/\S+)", gw)
+    assert routes == ["/webhooks/whatsapp", "/healthz"] and "reverse_proxy receive:8000" in gw and "respond 404" in gw
+    web = (DEPLOY.parent / "frontend" / "deploy" / "Caddyfile").read_text()
+    assert "/webhooks" not in re.sub(r"#.*", "", web) and "INGRESS_UPSTREAM" not in web
+    proxy = yaml.safe_load((DEPLOY / "gateway" / "docker-compose.yml").read_text())["services"]["proxy"]
+    assert proxy["environment"]["WEBHOOK_ADDRESS"] == "${WEBHOOK_DOMAIN:-:80}"
+
+
 def test_the_old_combined_deploy_files_are_gone():
+    # the all-in-one demo and everything that made or started a local Postgres container (the database is always external)
+    for gone in ("deploy/docker-compose.yml", "scripts/up.sh", "scripts/up.ps1", "scripts/demo.ps1", "scripts/server-setup.sh", "scripts/fresh-start.ps1", "scripts/setup-db.ps1"):
+        assert not (DEPLOY.parent / gone).exists(), gone
     assert not (DEPLOY / "standalone").exists()
 
 
@@ -215,50 +231,104 @@ def test_the_stand_in_wiring_script_only_writes_settings_each_part_documents_and
         assert all("${" + k in compose for k in keys), f"{part}: written but never passed to a container: {sorted(k for k in keys if '${' + k not in compose)}"
 
 
-@pytest.mark.parametrize("template", sorted([*DEPLOY.glob("*/.env.example"), DEPLOY.parent / ".env.example", DEPLOY / "all.env.example"]), ids=lambda p: str(p.relative_to(DEPLOY.parent)))
-def test_no_template_line_has_an_empty_value_followed_by_a_comment(template):
-    """`KEY=   # note` is read by docker compose as the value "# note", so an untouched optional setting becomes garbage (an address list, an API key).
-    A note goes on the line above; an empty setting is just `KEY=`."""
-    bad = [ln for ln in template.read_text().splitlines() if re.match(r"^[A-Z0-9_]+=\s+#", ln)]
-    assert not bad, f"{template.name}: put these notes on their own line: {[b.split('=')[0] for b in bad]}"
+@pytest.mark.parametrize("template", sorted([*DEPLOY.glob("*/.env.example"), DEPLOY / ".env.example"]), ids=lambda p: str(p.relative_to(DEPLOY.parent)))
+def test_no_template_comments_out_a_setting_or_names_one_in_a_note(template):
+    """Every setting is a real line (filled, or empty) with its note on the same line; none is commented out, and no note line names a setting."""
+    bad = [ln for ln in template.read_text().splitlines() if re.match(r"^#\s*[A-Z][A-Z0-9_]*\s*[=:]", ln)]
+    assert not bad, f"{template.name}: {bad[:3]}"
 
 
-# ---------------------------------------------------------------- the one shared file for an easy deploy (deploy/all.env)
+def _clean(text: str) -> dict[str, str]:
+    """The rule scripts/settings.ps1 (and stack.sh) apply before compose sees the file: a note is never part of a value."""
+    out = {}
+    for ln in text.splitlines():
+        m = re.match(r"^\s*([A-Z][A-Z0-9_]*)=(.*)$", ln)
+        if m:
+            v = m.group(2).strip()
+            out[m.group(1)] = "" if v.startswith("#") else re.sub(r"\s+#.*$", "", v)
+    return out
+
+
+def test_compose_is_always_given_a_copy_without_the_notes():
+    """docker compose reads `KEY=      # note` as the value "# note" (tested with compose v5.6). The templates keep notes on the same line, so every
+    start script hands compose a cleaned copy, in the temp folder and never in the project (ADR 0081)."""
+    scripts = DEPLOY.parent / "scripts"
+    for name in ("update.ps1", "stack.ps1", "start-all.ps1"):
+        text = (scripts / name).read_text()
+        assert "settings.ps1" in text and "Get-ComposeSettings" in text, name
+        assert not re.search(r"'--env-file', \$(all|envArg|settings)\b", text), f"{name} passes the raw settings file to compose"
+    helper = (scripts / "settings.ps1").read_text()
+    assert "GetTempPath()" in helper and "Remove-ComposeSettings" in helper
+    sh = (scripts / "stack.sh").read_text()
+    assert "CHATDEAL_SETTINGS=" in sh and 'clean="$(mktemp)"' in sh and '> "$here/.env.compose"' not in sh
+    cleaned = _clean((DEPLOY / ".env.example").read_text())
+    assert cleaned["FOUNDER_PHONE"] == "" and cleaned["ALLOW_IPS"] == "0.0.0.0/0 ::/0" and cleaned["APP_ENV"] == "dev"
+    assert not any("#" in v for v in cleaned.values())
+
+
+# ---------------------------------------------------------------- the one shared file for an easy deploy (deploy/.env)
 
 def _all_compose_vars() -> set[str]:
     return {v for part in PARTS for v in re.findall(r"\$\{([A-Z0-9_]+)", (DEPLOY / part / "docker-compose.yml").read_text())}
 
 
+@pytest.mark.parametrize("template", sorted([*DEPLOY.glob("*/.env.example"), DEPLOY / ".env.example"]), ids=lambda p: str(p.relative_to(DEPLOY)))
+def test_a_template_fills_configuration_but_never_a_secret_or_a_persons_address(template):
+    """The repository is public: a template holds every configuration value as deployed, and never a secret, a login, a person's phone or email."""
+    for ln in template.read_text().splitlines():
+        m = re.match(r"^([A-Z][A-Z0-9_]*)=(.*?)(?:\s+#.*)?$", ln)
+        if not m or not m.group(2).strip():
+            continue
+        k, v = m.group(1), m.group(2).strip()
+        assert not re.search(r"(KEY|SECRET|TOKEN|PASSWORD|DATABASE_URL|_KEY_ID)$", k), f"{template.name}: {k} has a value"
+        assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", v) and not re.search(r"\+\d{8,}", v), f"{template.name}: {k} holds an address or number"
+
+
 def test_the_shared_env_example_only_names_settings_some_part_actually_uses():
-    """A line in deploy/all.env that no compose file passes on would be silently ignored: the operator edits it and nothing changes."""
-    text = (DEPLOY / "all.env.example").read_text()
+    """A line in deploy/.env that no compose file passes on would be silently ignored: the operator edits it and nothing changes."""
+    text = (DEPLOY / ".env.example").read_text()
     documented = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=", text, re.M))
-    assert documented, "deploy/all.env.example documents nothing"
+    assert documented, "deploy/.env.example documents nothing"
     unused = sorted(documented - _all_compose_vars())
-    assert not unused, f"in deploy/all.env.example but passed by no compose file: {unused}"
+    assert not unused, f"in deploy/.env.example but passed by no compose file: {unused}"
 
 
 def test_the_shared_env_example_covers_every_mandatory_setting_of_every_part():
     """Fill in this one file and each part starts: every setting a compose file requires (`${X:?...}`) is in it."""
-    documented = set(re.findall(r"^([A-Z][A-Z0-9_]*)=", (DEPLOY / "all.env.example").read_text(), re.M))
+    documented = set(re.findall(r"^([A-Z][A-Z0-9_]*)=", (DEPLOY / ".env.example").read_text(), re.M))
     required = set()
     for part in PARTS:
         required |= set(re.findall(r"\$\{([A-Z0-9_]+):\?", (DEPLOY / part / "docker-compose.yml").read_text()))
-    assert not (required - documented), f"required by a compose file but missing from deploy/all.env.example: {sorted(required - documented)}"
+    assert not (required - documented), f"required by a compose file but missing from deploy/.env.example: {sorted(required - documented)}"
 
 
-def test_the_shared_env_file_is_never_committed_and_the_scripts_read_it_before_the_parts_own_file():
-    ignore = (DEPLOY.parent / ".gitignore").read_text()
-    assert "deploy/all.env" in ignore.replace("\\", "/")
-    ps, sh = (DEPLOY.parent / "scripts" / "stack.ps1").read_text(), (DEPLOY.parent / "scripts" / "stack.sh").read_text()
-    assert ps.index("$shared") < ps.index("$envFile") and "all.env" in ps                 # the shared file comes first, so the part's own file wins
-    assert sh.index('here/all.env') < sh.index('"$dir/.env"') and "all.env" in sh
-    assert "Merge-Env" in ps and "merge_env" in sh                                        # an empty value in a part's own file must not blank one set in the shared file
+@pytest.mark.parametrize("part", PARTS)
+def test_no_part_is_handed_the_whole_settings_file(part):
+    """INV-11 (ADR 0079): a part receives only the settings its compose file names. `env_file:` would hand every container every line of
+    deploy/.env, so the agent would hold the Meta secret and the gateway the model key; the per-service secret table above could not see it."""
+    doc = yaml.safe_load((DEPLOY / part / "docker-compose.yml").read_text())
+    for name, svc in doc["services"].items():
+        assert "env_file" not in svc, f"{part}/{name} is handed a whole settings file"
+    assert "env_file" not in str(doc.get("x-" + part, "")) and "env_file:" not in (DEPLOY / part / "docker-compose.yml").read_text()
+
+
+def test_the_one_settings_file_is_never_committed():
+    ignore = (DEPLOY.parent / ".gitignore").read_text().replace("\\", "/")
+    assert "deploy/.env" in ignore and ".env.*" in ignore and "!.env.example" in ignore
+
+
+def test_the_one_command_writes_deploy_env_in_the_template_layout_without_notes():
+    """ADR 0081: deploy/.env keeps the example's groups and order, with plain KEY=value (no note), so plain `docker compose --env-file ../.env`
+    reads it right; and a value a person put in any setting the example lists survives a run (not only a fixed list)."""
+    helper = (DEPLOY.parent / "scripts" / "settings.ps1").read_text()
+    assert "function Write-Settings" in helper and '$out.Add("$k=$v")' in helper
+    update = (DEPLOY.parent / "scripts" / "update.ps1").read_text()
+    assert "Write-Settings" in update and "$listed" in update
 
 
 def test_a_shared_value_survives_an_empty_line_in_a_parts_own_file():
     """The rule the scripts implement, stated on the sample both files really have: copying a part's .env.example gives empty lines for settings that
-    all.env.example fills in once; the merge keeps the filled one."""
+    .env.example fills in once; the merge keeps the filled one."""
     def merge(*texts: str) -> dict[str, str]:
         out: dict[str, str] = {}
         for text in texts:
@@ -273,3 +343,14 @@ def test_a_shared_value_survives_an_empty_line_in_a_parts_own_file():
     merged = merge("JWT_SECRET=from-shared\nSES_REGION=ap-south-1\n", "JWT_SECRET=\nSES_REGION=   # note\nAPP_ENV=dev\n")
     assert merged["JWT_SECRET"] == "from-shared" and merged["SES_REGION"] == "ap-south-1" and merged["APP_ENV"] == "dev"
     assert merge("JWT_SECRET=shared\n", "JWT_SECRET=part\n")["JWT_SECRET"] == "part"        # a non-empty value in the part's own file still wins
+
+
+def test_no_powershell_script_has_an_else_without_its_if():
+    """Removing an `if` line leaves `elseif` as a COMMAND: PowerShell's parser accepts it and the script fails only when it runs
+    (info.ps1, 12 Dec 2026). Every elseif/else must follow a closing brace."""
+    for script in sorted((DEPLOY.parent / "scripts").glob("*.ps1")):
+        lines = script.read_text(encoding="utf-8-sig").splitlines()
+        for i, ln in enumerate(lines):
+            if re.match(r"^\s*(elseif|else)\b", ln):
+                prev = next(p for p in reversed(lines[:i]) if p.strip())
+                assert re.sub(r"\s+#.*$", "", prev).rstrip().endswith("}"), f"{script.name}:{i + 1} {ln.strip()[:60]}"

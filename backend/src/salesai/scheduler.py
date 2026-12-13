@@ -227,7 +227,7 @@ class Scheduler:
                     await self._sleep(stop, 5)
                     continue
                 if relay_task is None or relay_task.done():
-                    relay_task = asyncio.create_task(self.rt.relay.run(stop, self.rt.settings.relay_poll_ms))
+                    relay_task = asyncio.create_task(self.rt.relay.run(stop, self.rt.settings.relay_poll_ms, self.rt.waker))
                 try:
                     await self.rt.queue.reap_expired()
                     if "timers" in self.duties:
@@ -235,7 +235,9 @@ class Scheduler:
                     if loop.time() >= slow_at:
                         await self.tick_slow(tidy=int(loop.time()) % 3600 < 60)
                         slow_at = loop.time() + 30
-                except Exception:  # noqa: BLE001
+                except (psycopg.errors.LockNotAvailable, psycopg.errors.QueryCanceled, psycopg.OperationalError) as e:
+                    log.warning("scheduler tick skipped (%s: %s); the next pass, in 2 s, picks it up", type(e).__name__, str(e).splitlines()[0][:120])
+                except Exception:  # noqa: BLE001 - a real bug keeps its traceback
                     log.exception("scheduler tick failed")
                 await self._sleep(stop, 2)
         finally:

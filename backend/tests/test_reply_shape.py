@@ -1,4 +1,4 @@
-"""Replies split into several WhatsApp messages only when that is natural (founder's instruction; ADR 0026).
+"""Replies split into several WhatsApp messages only when that is natural (founder's instruction; ADR 0026, ADR 0069).
 
 Since 1 Oct 2026 every delivered message is billed, so a short answer arriving as three buzzes costs three times as
 much and reads worse. The rule: one message by default; several only when the answer is genuinely long, or when the
@@ -22,6 +22,27 @@ def test_a_short_answer_to_one_message_goes_as_one_message():
 def test_a_long_answer_may_go_as_several():
     long = ["a" * 150, "b" * 150, "c" * 150]
     assert shape_reply(long, ["tell me everything about your sarees please"], split_over_chars=320) == long
+
+
+def test_one_long_block_is_cut_at_sentence_ends_into_short_messages():
+    # ADR 0069 (founder: "ai is always replying in one full message always even it is big")
+    long = ("Bridal makeup is 15,000 and includes hair styling and draping. We need the booking at least two weeks before the date. "
+            "We also come to your venue anywhere in Bengaluru for 1,500 extra. Would you like me to check a date for you?")
+    out = shape_reply([long], ["tell me about bridal makeup"])
+    assert 2 <= len(out) <= 3
+    assert all(m.endswith((".", "?")) for m in out)                       # never cut inside a sentence
+    assert " ".join(out) == long                                          # INV-2: not a word changed
+
+
+def test_a_sentence_longer_than_the_limit_is_never_cut():
+    one = "a" * 300 + "."
+    assert shape_reply([one], ["hi"]) == [one]
+
+
+def test_sentence_ends_of_other_scripts_are_cut_points_too():
+    hi = "दुल्हन मेकअप 15,000 का है। बुकिंग कम से कम दो हफ्ते पहले चाहिए। हम बेंगलुरु में कहीं भी आपके स्थान पर 1,500 अतिरिक्त में आते हैं। क्या मैं आपके लिए कोई तारीख देखूं?"
+    out = shape_reply([hi], ["bridal makeup?"])
+    assert len(out) >= 2 and " ".join(out) == hi
 
 
 def test_a_customer_writing_in_short_bursts_gets_short_bursts_back():

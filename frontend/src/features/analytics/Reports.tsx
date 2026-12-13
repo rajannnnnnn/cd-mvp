@@ -37,7 +37,7 @@ export default function Reports() {
     } catch (e) { toast((e as Error).message, 'error') }
   }
   return (
-    <div className="mx-auto max-w-[900px] space-y-5 px-4 py-6 lg:px-8 lg:py-8">
+    <div className="page page-form">
       <SectionTabs tabs={INSIGHT_TABS()} className="print:hidden" />
       <div className="flex flex-wrap items-end justify-between gap-3 print:hidden">
         <div><h1 className="text-[28px] font-extrabold">{tr('Reports')}</h1><p className="text-[15px] text-muted">{tr('A summary for any period, to print or share, and your data as spreadsheets.')}</p></div>

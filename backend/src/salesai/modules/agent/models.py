@@ -71,6 +71,7 @@ class PlannerOutput(_M):
     sincere_identity_question: bool = False
     wants_human: bool = False
     complaint: bool = False
+    show_picture: bool = False         # a product picture would genuinely help right now (ADR 0064)
     selling_stopped: bool = False
     reaction_emoji: str | None = None
     handoff_reason: Literal["unknown_answer", "on_request_price", "below_floor", "customer_asked_human",
@@ -81,6 +82,15 @@ class PlannerOutput(_M):
 class WriterOutput(_M):
     parts: list[str] = Field(min_length=1, max_length=4)
     reaction_emoji: str | None = None
+    not_in_own_words: bool = False     # the business's own description did not say what was asked: the question is logged and the business pinged
+
+
+class ComposeOutput(PlannerOutput):
+    """One call does the planner's job and the writer's (ADR 0076). The planning fields go through the same rules and pricing engine as a
+    planner's; `parts` is a draft that is used only when it fits what the code decided, with every price a `{price:<variant_id>}`
+    placeholder filled from the engine. Empty `parts` = the model leaves the words to the writer."""
+    parts: list[str] = Field(default_factory=list, max_length=4)
+    not_in_own_words: bool = False
 
 
 class CheckOutput(_M):

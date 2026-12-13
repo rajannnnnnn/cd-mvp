@@ -10,6 +10,7 @@ import hashlib
 import logging
 import os
 from pathlib import Path
+from typing import Any
 
 import psycopg
 
@@ -53,6 +54,20 @@ def run_migrations(url: str, directory: Path | None = None) -> list[str]:
             if grants.exists():
                 with conn.transaction():
                     conn.execute(grants.read_text())
+            _sync_plan_limits(conn)
         finally:
             conn.execute("SELECT pg_advisory_unlock(%s)", (LOCK_ID,))
     return applied_now
+
+
+def _sync_plan_limits(conn: psycopg.Connection[Any]) -> None:
+    """The database enforces each plan's limits too (migration 0043): write them from the one plan list in code on every run."""
+    exists = conn.execute("SELECT to_regclass('public.plan_limits') IS NOT NULL").fetchone()
+    if not exists or not exists[0]:
+        return
+    from salesai.modules.billing.plans import PLANS
+    with conn.transaction():
+        for p in PLANS.values():
+            conn.execute("INSERT INTO plan_limits (plan, max_numbers, updated_at) VALUES (%s, %s, now()) "
+                         "ON CONFLICT (plan) DO UPDATE SET max_numbers = EXCLUDED.max_numbers, updated_at = now()", (p.code, p.max_numbers))
+        conn.execute("DELETE FROM plan_limits WHERE NOT (plan = ANY(%s))", (list(PLANS),))

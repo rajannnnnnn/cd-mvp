@@ -28,7 +28,7 @@ export default function Customers() {
   })
   const items = q.data?.pages.flatMap((p) => p.items) ?? []
   return (
-    <div className="mx-auto max-w-[980px] space-y-5 px-4 py-6 lg:px-8 lg:py-8">
+    <div className="page">
       <div><h1 className="text-[28px] font-extrabold">{t('nav.customers', 'Customers')}</h1><p className="text-[15px] text-muted">{tr('Everyone who has messaged your number. Mark family and friends as personal and the assistant will never reply to them.')}</p></div>
       <div className="flex flex-wrap items-center gap-3">
         <div className="relative min-w-[220px] flex-1 sm:max-w-xs"><Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted" /><input maxLength={80} className="input pl-10" placeholder={tr('Search name or number')} value={search} onChange={(e) => setSearch(e.target.value)} /></div>

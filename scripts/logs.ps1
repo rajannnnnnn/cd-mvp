@@ -26,7 +26,7 @@ if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { Write-Host 'Docke
 $names = @(docker ps --format '{{.Names}}' 2>$null | Where-Object { $_ -match '^(chatdeal-|meta-sim)' -and $_ -notmatch 'bench' } | Sort-Object)
 if ($names.Count -eq 0) { Write-Host 'No services are running (is Docker Desktop started?).' -ForegroundColor Yellow; exit 1 }
 
-$groups = @{ web = 'chatdeal-web'; gateway = 'chatdeal-gateway'; agent = 'chatdeal-agent'; admin = 'chatdeal-admin'; sim = 'meta-sim'; db = 'chatdeal-pg' }
+$groups = @{ web = 'chatdeal-web'; gateway = 'chatdeal-gateway'; agent = 'chatdeal-agent'; admin = 'chatdeal-admin'; sim = 'meta-sim' }
 $pick = if ($Part -eq 'all') { $names } elseif ($groups.ContainsKey($Part)) { $names | Where-Object { $_ -like "$($groups[$Part])*" } } else { $names | Where-Object { $_ -like "*$Part*" } }
 if ($List -or -not $pick) { Write-Host 'Running services:'; $names | ForEach-Object { "  $_" }; if (-not $pick -and -not $List) { Write-Host "No service matches '$Part'." -ForegroundColor Yellow }; exit 0 }
 

@@ -74,7 +74,7 @@ class BillingService:
             conv = (await (await c.execute(
                 "SELECT count(DISTINCT conversation_id) AS n FROM turns WHERE created_at >= %s AND created_at < %s AND status IN ('planned','sent')", (start, end))).fetchone())["n"]
             products = (await (await c.execute("SELECT count(*) AS n FROM products WHERE active")).fetchone())["n"]
-            numbers = (await (await c.execute("SELECT count(*) AS n FROM whatsapp_numbers")).fetchone())["n"]
+            numbers = (await (await c.execute("SELECT count(*) AS n FROM whatsapp_numbers WHERE status <> 'disconnected'")).fetchone())["n"]      # a disconnected number frees its place
             team = (await (await c.execute("SELECT count(*) AS n FROM business_users")).fetchone())["n"]
         return {"conversations": conv, "products": products, "numbers": numbers, "team": team}
 

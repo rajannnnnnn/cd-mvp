@@ -101,7 +101,7 @@ function Gaps() {
   const dismiss = useMutation({ mutationFn: (id: string) => ok(api.POST('/api/v1/knowledge-gaps/{gap_id}/dismiss', { params: { path: { gap_id: id } } })), onSuccess: () => { refresh(); toast(tr('Dismissed')) } })
   if (q.isLoading) return <CardListSkeleton count={3} />
   if (q.error) return <ErrorNote error={q.error} retry={() => q.refetch()} />
-  if (!q.data?.length) return <div className="card"><EmptyState icon={<CircleHelp className="h-6 w-6" />} title={tr('No unanswered questions')} body={tr('Questions the AI couldn’t answer from your shop details land here. Answer once and it knows forever.')} /></div>
+  if (!q.data?.length) return <div className="card"><EmptyState icon={<CircleHelp className="h-6 w-6" />} title={tr('No unanswered questions')} body={tr('Questions the AI couldn’t answer from your business details land here. Answer once and it knows forever.')} /></div>
   return (
     <div className="space-y-3">
       {q.data.map((g: Schemas['GapOut']) => (
@@ -112,7 +112,7 @@ function Gaps() {
         </div>
       ))}
       <Modal open={!!target} onClose={() => setTarget(null)} title={tr('Teach the assistant')}
-        footer={<><button className="btn btn-ghost" onClick={() => setTarget(null)}>{tr('Cancel')}</button><button className="btn btn-primary" disabled={!answer.trim() || send.isPending} onClick={() => target && send.mutate({ id: target.id, answer: answer.trim() })}>{send.isPending ? <Spinner /> : <ClipboardCheck className="h-4 w-4" />} {tr('Save as a shop fact')}</button></>}>
+        footer={<><button className="btn btn-ghost" onClick={() => setTarget(null)}>{tr('Cancel')}</button><button className="btn btn-primary" disabled={!answer.trim() || send.isPending} onClick={() => target && send.mutate({ id: target.id, answer: answer.trim() })}>{send.isPending ? <Spinner /> : <ClipboardCheck className="h-4 w-4" />} {tr('Save as a business fact')}</button></>}>
         <p className="rounded-xl bg-surface2 px-3 py-2 text-sm font-medium">“{target?.question}”</p>
         <label className="mt-4 block text-sm font-semibold">{tr('Your answer')}<span aria-hidden="true" className="ml-0.5 font-bold text-danger"> *</span></label>
         <textarea aria-required maxLength={1000} className="textarea mt-1.5 min-h-[110px]" value={answer} onChange={(e) => setAnswer(e.target.value)} placeholder={tr('Your answer')} autoFocus />
@@ -132,7 +132,7 @@ export default function Inbox() {
   }
   const label = (n: string, c: number) => <span className="inline-flex items-center gap-1.5">{n}{c > 0 && <span className="rounded-full bg-danger px-1.5 text-[11px] font-bold leading-4 text-white">{c}</span>}</span>
   return (
-    <div className="mx-auto max-w-[880px] space-y-5 px-4 py-6 lg:px-8 lg:py-8">
+    <div className="page">
       <div><h1 className="text-[28px] font-extrabold">{t('nav.inbox', 'For you')}</h1><p className="text-[15px] text-muted">{tr('Things only you can do. The assistant keeps everything else moving.')}</p></div>
       <Segmented value={tab} onChange={setTab} options={[{ value: 'handoffs', label: label('Customers waiting', counts.handoffs) }, { value: 'deals', label: label('To confirm', counts.deals) }, { value: 'gaps', label: label('Questions', counts.gaps) }]} />
       {tab === 'handoffs' && <Handoffs />}{tab === 'deals' && <Deals />}{tab === 'gaps' && <Gaps />}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+from typing import Any
 
 from salesai.db import Database
 from salesai.events.catalog import CATALOG
@@ -39,13 +40,20 @@ class OutboxRelay:
                 await c.execute("UPDATE outbox SET published_at = now() WHERE id = %s", (r["id"],))
         return len(rows)
 
-    async def run(self, stop: asyncio.Event, poll_ms: int = 100) -> None:
+    async def run(self, stop: asyncio.Event, poll_ms: int = 100, waker: Any = None) -> None:
+        """Publish whatever the outbox holds; then wait for the database to say a new event was written (ADR 0074), or the poll."""
+        wake = waker.outbox() if waker is not None else None
         while not stop.is_set():
+            if wake is not None:
+                wake.clear()
             try:
                 n = await self.publish_batch()
             except Exception:  # noqa: BLE001
                 log.exception("relay batch failed")
                 n = 0
             if n < self.batch:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), poll_ms / 1000)
+                if wake is not None:
+                    await wake.wait(waker.poll_s(poll_ms / 1000), stop)
+                else:
+                    with contextlib.suppress(TimeoutError):
+                        await asyncio.wait_for(stop.wait(), poll_ms / 1000)

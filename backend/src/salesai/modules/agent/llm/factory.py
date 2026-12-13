@@ -28,7 +28,8 @@ BUILDERS: dict[str, Callable[[Settings], LLMProvider]] = {
     "anthropic": lambda s: AnthropicProvider(s.anthropic_api_key, base_url=s.anthropic_base_url, timeout_s=s.llm_timeout_s),
     "openai_compat": lambda s: OpenAICompatProvider(s.openai_compat_api_key, s.openai_compat_base_url,
                                                     timeout_s=s.llm_timeout_s, json_mode=s.llm_json_mode,
-                                                    thinking_tokens=s.openai_compat_thinking_tokens),
+                                                    thinking_tokens=s.openai_compat_thinking_tokens,
+                                                    provider_sort=s.openai_compat_provider_sort),
 }
 
 
@@ -73,6 +74,7 @@ def make_llm(s: Settings) -> StageRouter:
     fallback = None if s.llm_fallback_provider == "none" else one(s.llm_fallback_provider)
     routes: dict[str, LLMProvider] = {st: ResilientLLM(one(s.llm_stage_provider(st)), fallback, fallback_model=s.llm_fallback_model or None)
                                       for st in STAGES}
+    routes["compose"] = routes["planner"]      # the one-call path (ADR 0076) runs on the planner's vendor and model; never the rules tier: it must write too
     if s.tiering_enabled and s.llm_stage_provider("planner") != "local":       # rules in front of the model (ADR 0039); nothing to do for the stand-in
         routes["planner"] = TieredPlanner(routes["planner"], LocalRulesProvider(), intents=s.tiering_intents)
     return StageRouter(routes, default=routes["check"])

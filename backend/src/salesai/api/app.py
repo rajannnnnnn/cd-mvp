@@ -31,6 +31,7 @@ from salesai.api.routes import (
     metrics,
     onboarding,
     operator,
+    pictures,
     pricing,
     simulator,
     support,
@@ -100,7 +101,7 @@ def create_app(rt: Runtime | None = None, role: str = "web", *, owns_runtime: bo
     if role in ("api", "web", "all"):
         v1 = "/api/v1"
         app.include_router(system.public, prefix=v1)
-        for r in (auth.router, business.router, catalog.router, contacts.router, conversations.router, workflow.router, metrics.router, events.router, pricing.router, simulator.router, onboarding.router, billing.router, analytics.router, support.router):
+        for r in (auth.router, business.router, catalog.router, contacts.router, conversations.router, workflow.router, metrics.router, events.router, pricing.router, simulator.router, onboarding.router, billing.router, analytics.router, support.router, pictures.router, pictures.public):
             app.include_router(r, prefix=v1)
     if role in ("admin", "all"):
         app.include_router(admin_auth.router, dependencies=[Depends(admin_gate)])

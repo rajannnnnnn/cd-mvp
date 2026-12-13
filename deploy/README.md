@@ -1,38 +1,47 @@
 # Deploying one part at a time
 
-The product is four parts. Each is its own folder, its own `.env`, and its own docker compose project, so you can clone the
-repository, configure only the parts you need, and launch, restart and scale them separately. They share the database and
-nothing else: no part calls another, and a rule in CI fails the build if the code ever starts to (ADR 0025).
+The product is four parts and the migration job. Each is its own folder and its own docker compose project, so you can launch,
+restart and scale them separately. **Every folder reads the one settings file, `deploy/.env`**, and each part receives only the
+settings its compose file names (ADR 0079). They share the database and nothing else: no part calls another (ADR 0025).
 
 | Part | Folder | What it is | Holds | Published |
 |---|---|---|---|---|
-| **db** | `deploy/db` | the database migrations, a one-off job | the schema-owner credential | nothing |
+| **db** | `deploy/migrate` | the database migrations, a one-off job | the schema-owner credential | nothing |
 | **web** | `deploy/web` | the site, its REST API, and its own timer (billing, trials, alerts, sign-in data) | `JWT_SECRET`, `OTP_SECRET` | the site, `:8080` |
 | **gateway** | `deploy/gateway` | the only part that talks to Meta: `receive`, `inbound`, `send`, its own timer | `META_APP_SECRET`, `META_VERIFY_TOKEN`, `MASTER_KEY`, the platform's WhatsApp token | `receive`, `:8001` |
 | **admin** | `deploy/admin` | the founder's console: boards, agent audit, alerts, support, reading a chat as a recorded exception. Its own address and sign-in | `ADMIN_JWT_SECRET`, `MASTER_KEY`, `JWT_SECRET`, `OTP_SECRET` | the console, `:8082` |
 | **agent** | `deploy/agent` | the ChatDeal AI: turns, pricing, the writer, owner alerts, follow-ups | the model key | nothing |
 
 Two things to notice. The web part holds no Meta secret and the agent holds no WhatsApp token, so a break-in on either cannot
-reach WhatsApp. And the database is **external**: it is never part of a compose file. Point all four `.env` files at it.
+reach WhatsApp. And the database is **external**: it is never part of a compose file.
 
-## First time
+## Deploy with docker compose (ADR 0081)
 
-1. Create the database and its roles with `db/bootstrap_roles.sql` (pass `-v console_pw=...` to give the console its own login, `app_console`).
-2. For each part you want, copy `.env.example` to `.env` in its folder and fill it in. A value that must be the same in several
-   parts says so (`MASTER_KEY`: admin and gateway). Database logins: every part has `DATABASE_URL`, `SYSTEM_DATABASE_URL` and `MIGRATION_DATABASE_URL`; only the agent also has
-   `PRICING_DATABASE_URL` (the login that can read price floors) and only the console has `CONSOLE_DATABASE_URL` (ADR 0042, 0043).
-3. Run the migrations, then start the parts:
+You bring `deploy/.env`, already filled: the template is `deploy/.env.example` (same groups and order, with a note per setting;
+`deploy/<part>/.env.example` shows only that part's lines). Write `deploy/.env` as plain `KEY=value`, **with no note after a value**:
+docker compose would read a note after an empty value as the value itself. The database logins (`DATABASE_URL`, `SYSTEM_DATABASE_URL`,
+`PRICING_DATABASE_URL`, `CONSOLE_DATABASE_URL`, `SCHEMA_OWNER_DATABASE_URL`) can stay empty: the migration makes them from
+`MIGRATION_DATABASE_URL` and writes them into `deploy/.env`.
+
+From each folder, pointing at the one file:
 
 ```bash
-scripts/stack.sh db          # the migrations, a one-off job: do this first, and again after every release
-scripts/stack.sh web
-scripts/stack.sh gateway
-scripts/stack.sh agent
+cd deploy/migrate && docker compose --env-file ../.env run --rm --build migrate     # first, and after every release
+cd ../web         && docker compose --env-file ../.env up -d --build
+cd ../gateway     && docker compose --env-file ../.env up -d --build
+cd ../agent       && docker compose --env-file ../.env up -d --build
+cd ../admin       && docker compose --env-file ../.env up -d --build
 ```
 
-or all four on one machine: `scripts/stack.sh all`. On Windows use `scripts\stack.ps1` with the same names.
+Each container checks what it depends on before it serves (the database, the model, S3, Meta); `docker compose --env-file ../.env ps`
+shows each one healthy, and `logs` says what is missing when one is not.
 
-4. **Check what you filled in:** `python -m salesai doctor` (see `docs/GO_LIVE_CHECKLIST.md`). It tells you which setting to change; run it again after each change.
+**The console's second factor**, once per secret: make `FOUNDER_TOTP_SECRET` before the first start
+(`docker run --rm chatdeal-backend:local admin-enroll --new-secret` prints it with its QR code), then, after `up`, from `deploy/admin`:
+`docker compose --env-file ../.env exec api python -m salesai admin-enroll --show` (the QR again) and
+`... admin-enroll --check <the app's 6-digit code>` (0 = your phone holds the right key).
+
+The scripts (`scripts/stack.ps1 <part>`, the one command) do the same steps and also make the secrets and show the QR themselves.
 
 ## Running only some of them
 
@@ -71,6 +80,3 @@ part with its own image, built from `frontend/`.
 under the application's production rules, holds exactly the secrets its part needs and no more, passes only settings the
 application knows, and has every variable it uses documented in its `.env.example`. Add a secret to a service and the test
 fails until the change is deliberate.
-
-The older all-in-one demo (`scripts/up.sh --demo`, `deploy/docker-compose.yml`) is separate and unchanged: one machine, a
-Postgres container, demo flags on. It is not for production.

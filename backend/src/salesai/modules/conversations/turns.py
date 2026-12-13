@@ -1,5 +1,7 @@
-"""Turn worker: end-of-turn check loop, agent invocation, nudges. Runs on conversation.turns, serialized per
-conversation by the queue's ordering key. Every wait is a DELAYED JOB, never a sleep inside a worker."""
+"""Turn worker: starts the AI's turn the moment a customer message is filed (no wait for the customer to finish:
+founder, 12 Dec 2026, ADR 0073), and nudges. Runs on conversation.turns, serialized per conversation by the queue's
+ordering key. A message that arrives while a turn is running makes that turn stale (INV-7): it stops, and the next
+turn answers everything unanswered at once. Every wait is a DELAYED JOB, never a sleep inside a worker."""
 from __future__ import annotations
 
 import logging
@@ -13,7 +15,6 @@ from salesai.db import Database, required
 from salesai.events.outbox import emit
 from salesai.logsummary import turn_line
 from salesai.modules.agent import AgentService
-from salesai.modules.conversations.eot import EndOfTurnPredictor, EotInput
 from salesai.modules.conversations.runs import finish_run, finish_with, record_instant, start_run
 from salesai.modules.delivery import sample
 from salesai.modules.handoffs import create_handoff
@@ -25,24 +26,23 @@ log = logging.getLogger("salesai.turns")
 
 
 class TurnWorker:
-    def __init__(self, db: Database, agent: AgentService, eot: EndOfTurnPredictor, *, max_turns_per_10min: int = 0, alert_turns_per_10min: int = 60):
-        self.db, self.agent, self.eot = db, agent, eot
+    def __init__(self, db: Database, agent: AgentService, *, max_turns_per_10min: int = 0, alert_turns_per_10min: int = 60):
+        self.db, self.agent = db, agent
         self.max_turns_per_10min = max_turns_per_10min          # 0 = no limit: a customer is never refused a reply (founder, 2026-11-23)
         self.alert_turns_per_10min = alert_turns_per_10min      # a conversation this active is told to the founder, never blocked
 
-    async def eot_check(self, job: Job) -> None:
+    async def start_turn(self, job: Job) -> None:
         p = job.spec.payload
         bid, cid, version = job.spec.business_id, uuid.UUID(p["conversation_id"]), int(p["version"])
         assert bid is not None
-        rechecks = int(p.get("rechecks", 0))
         try:
-            await self._eot(bid, cid, version, rechecks, p.get("cause"))
+            await self._turn(bid, cid, version, p.get("cause"))
         except Exception:
             if job.attempts >= job.spec.max_attempts:       # INV-12: last attempt failed -> handoff, not silence
                 await self._give_up(bid, cid, version)
             raise
 
-    async def _eot(self, bid: uuid.UUID, cid: uuid.UUID, version: int, rechecks: int, cause: str | None = None) -> None:
+    async def _turn(self, bid: uuid.UUID, cid: uuid.UUID, version: int, cause: str | None = None) -> None:
         now = datetime.now(UTC)
         with bind(business_id=bid, conversation_id=cid):
             async with self.db.tenant(bid) as c:
@@ -60,29 +60,11 @@ class TurnWorker:
                 num = required(await (await c.execute(            # no access token here: only the send part reads it (INV-11, ADR 0020)
                     "SELECT id, business_id, channel, phone_number_id, display_phone, verified_name, status, quality_rating, coexistence "
                     "FROM whatsapp_numbers WHERE id=%s", (conv["whatsapp_number_id"],))).fetchone(), "num")
-                gaps = [r["gap_ms"] for r in await (await c.execute(
-                    "SELECT gap_ms FROM messages WHERE conversation_id=%s AND direction='in' AND gap_ms IS NOT NULL ORDER BY created_at DESC LIMIT 20", (cid,))).fetchall()]
-                last_ai = await (await c.execute(
-                    "SELECT body FROM messages WHERE conversation_id=%s AND direction='out' AND sender='ai' AND kind='text' AND status <> 'cancelled' ORDER BY created_at DESC, id DESC LIMIT 1",
-                    (cid,))).fetchone()
-                ai_asked = bool(last_ai and (last_ai["body"] or "").rstrip().endswith(("?", "？")))     # a short reply to our question is an answer, not a fragment
             block = ai_block_reason(business=biz, conv=conv, customer=cust, number=num, now=now)
             if block:                                         # INV-10: recorded, never answered
                 await self._release(bid, cid, version)
                 log.info("AI blocked (%s): messages recorded, not answered", block)
                 await record_instant(self.db, bid, cid, "turn_detection", {"messages": len(msgs)}, "blocked", block, msgs[0]["created_at"])
-                return
-            settings = biz["conversation_settings"] or {}
-            decision = await self.eot.decide(EotInput(
-                texts=[m["body"] or "" for m in msgs], kinds=[m["kind"] for m in msgs],
-                last_message_at=msgs[-1]["created_at"], first_unanswered_at=msgs[0]["created_at"], now=now, gaps_ms=gaps, settings=settings,
-                ai_asked_question=ai_asked, message_times=[m["created_at"] for m in msgs]))
-            if not decision.ready:
-                async with self.db.tenant(bid) as c:
-                    await emit(c, "conversation.eot_recheck",
-                               {"conversation_id": cid, "message_id": msgs[-1]["id"], "version": version, "rechecks": rechecks + 1, "cause": cause},
-                               business_id=bid, ordering_key=f"conv:{cid}", entity_key=f"conversation:{cid}", entity_version=version,
-                               run_at=now + timedelta(milliseconds=decision.wait_ms))
                 return
             turns_10min = await self._recent_turns(bid, cid)
             if self.max_turns_per_10min and turns_10min >= self.max_turns_per_10min:      # only when someone set a limit on purpose
@@ -93,11 +75,10 @@ class TurnWorker:
                 return
             if self.alert_turns_per_10min and turns_10min >= self.alert_turns_per_10min:
                 await self._tell_founder_unusually_active(bid, cid, turns_10min)             # visible, never blocking
-            signals: dict[str, Any] = {"eot": {"reason": decision.reason, "rechecks": rechecks,
-                               "waited_ms": int((now - msgs[0]["created_at"]).total_seconds() * 1000), "messages": len(msgs),
-                               **({"model": decision.detail} if decision.detail else {})}}
-            signals["read_sent"] = await self._read_now(bid, cid, version, biz, msgs, signals["eot"]["waited_ms"])
-            detail = {"eot_reason": decision.reason, **signals["eot"]}
+            waited_ms = int((now - msgs[0]["created_at"]).total_seconds() * 1000)       # queue time only: nothing waits on purpose
+            signals: dict[str, Any] = {"turn": {"waited_ms": waited_ms, "messages": len(msgs)}}
+            signals["read_sent"] = await self._read_now(bid, cid, version, biz, msgs, waited_ms)
+            detail = dict(signals["turn"])
             trigger = "takeover" if cause == "takeover" else "turn_detection"          # the clock woke it, or the customer did
             run = await start_run(self.db, bid, cid, trigger, detail, msgs[0]["created_at"])
             try:
@@ -106,11 +87,10 @@ class TurnWorker:
                 await finish_run(self.db, bid, run, outcome="failed", reason=f"{type(e).__name__}: {e}")
                 raise
             await finish_with(self.db, bid, run, outcome)
-            log.info("%s", turn_line(outcome, signals["eot"]["reason"], signals["eot"]["waited_ms"]))
+            log.info("%s", turn_line(outcome, waited_ms, len(msgs)))
 
     async def _read_now(self, bid: uuid.UUID, cid: uuid.UUID, version: int, biz: dict[str, Any], msgs: list[dict[str, Any]], waited_ms: int) -> bool:
-        """The customer has stopped writing and the AI will look at it: show the read ticks now, after the rest of a believable reading
-        time, not after the model has finished. The wait for the end of the turn counts as reading time."""
+        """The AI is looking at it: show the read ticks now, not after the model has finished."""
         wa = next((m["wa_message_id"] for m in reversed(msgs) if m["wa_message_id"]), None)
         if not wa:
             return False

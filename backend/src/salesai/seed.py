@@ -24,7 +24,7 @@ from salesai.runtime import Runtime
 log = logging.getLogger("salesai.seed")
 OPERATOR_PHONE = "+919999900000"
 
-FAST_CONV = {**defaults.CONVERSATION_SETTINGS, "first_check_ms": 20, "min_quiet_complete_ms": 80, "min_quiet_incomplete_ms": 300, "default_gap_ms": 150, "max_wait_ms": 2500}
+FAST_CONV = {**defaults.CONVERSATION_SETTINGS}
 FAST_TIMING = {**defaults.TIMING_PARAMS, "read_delay": {"mu": 3.0, "sigma": 0.2, "min_ms": 10, "max_ms": 40},
                "typing_ms_per_char": {"mu": 0.5, "sigma": 0.1, "min_ms": 0, "max_ms": 2}, "part_gap": {"mu": 3.0, "sigma": 0.2, "min_ms": 10, "max_ms": 40},
                "max_total_delay_ms": 800}

@@ -1,6 +1,6 @@
 """Process entrypoint. One build artifact, several roles selected by configuration:
     python -m salesai [api|ingress|web|admin|worker|scheduler|migrate|all]
-    python -m salesai admin-enroll [--new-secret]  (show the founder's authenticator as a QR code, or make a new secret for the settings; see docs/ADMIN_CONSOLE.md)
+    python -m salesai admin-enroll [--new-secret | --show | --check CODE]  (show the founder's authenticator as a QR code, or make a new secret for the settings; see docs/ADMIN_CONSOLE.md)
 Every role exposes /healthz and /readyz; migrations are a separate one-off step."""
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import contextlib
 import logging
 import signal
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import uvicorn
 from fastapi import FastAPI
@@ -57,6 +57,30 @@ def admin_new_secret() -> None:
     print(f"Put this line in deploy/admin/.env:{NL}FOUNDER_TOTP_SECRET={secret}{NL}Keep a copy of the key in a password manager or print it and lock it away: with it, a lost phone is not a lost console.{NL}")  # noqa: T201
 
 
+def admin_show() -> int:
+    """For the deployment (ADR 0080): show the QR code for the secret this console runs with, read from its own settings. Needs no database and
+    changes nothing: no session ends, no trusted browser is forgotten."""
+    import os
+    secret = os.environ.get("FOUNDER_TOTP_SECRET", "").strip()
+    if not secret:
+        print("FOUNDER_TOTP_SECRET is not set in this container")  # noqa: T201
+        return 1
+    who = os.environ.get("FOUNDER_EMAIL") or os.environ.get("FOUNDER_PHONE") or "founder"
+    _print_enrolment(secret, who, headline="Set up the console's second factor: the authenticator.")
+    return 0
+
+
+def admin_check(code: str) -> int:
+    """For the deployment: 0 when `code` is the authenticator's current code for this console's secret, else 1. Proves the phone holds the right
+    secret before the deployment is called done. Changes nothing (a sign-in still needs its own, later code)."""
+    import os
+    import time
+
+    from salesai.modules.auth import totp
+    secret = os.environ.get("FOUNDER_TOTP_SECRET", "").strip()
+    return 0 if secret and totp.verify(secret, code.strip(), now=time.time()) is not None else 1
+
+
 async def admin_enroll() -> None:
     """Run on the server (ADR 0056). Shows the QR code for the authenticator secret in the deployment's settings, to add to a phone, and starts the founder's
     sign-in state afresh: every console session ends and every trusted browser is forgotten. The secret, the number and the email are settings; this
@@ -74,6 +98,20 @@ async def admin_enroll() -> None:
     print("The next sign-in from any browser is a first one: it asks for a WhatsApp code and an email code too. Every console session was signed out.")  # noqa: T201
 
 
+async def _startup_checks(s: Any, role: str) -> None:
+    """A container checks what it depends on before it starts: the database (every login, every migration, every table), and, for its
+    role, the model, S3, Meta or the simulator, the alert route. Real calls, nothing skipped. One fails: it says what and exits, and Docker
+    starts it again later, so it comes up by itself once the problem is fixed. Never half-working (founder, 11 Dec 2026)."""
+    if not s.startup_checks:
+        return
+    from salesai.doctor import render, verify
+    text, code = render(await verify(s))
+    print(text, flush=True)
+    if code != 0:
+        log.error("start-up checks failed for %s: not starting (see above)", role)
+        raise SystemExit(1)
+
+
 async def run(role: str) -> None:
     s = get_settings()
     setup_logging(s.log_level)
@@ -84,7 +122,9 @@ async def run(role: str) -> None:
         from salesai.migrate import run_migrations
         done = run_migrations(s.migration_database_url)
         log.info("migrations applied: %s", done or "none (up to date)")
+        await _startup_checks(s, role)
         return
+    await _startup_checks(s, role)
 
     from salesai.api.app import create_app
     from salesai.runtime import Runtime
@@ -109,6 +149,8 @@ async def run(role: str) -> None:
         serve(create_app(rt, role))
     elif role in ("worker", "scheduler"):
         serve(health_app(rt, role))
+    if rt.waker is not None and role in ("worker", "scheduler", "all"):
+        await rt.waker.start()                  # ADR 0074: hand-offs are event-driven from here on
     if role in ("worker", "all"):
         runner = rt.worker()
         tasks.append(asyncio.create_task(runner.run(stop)))
@@ -132,8 +174,12 @@ def _dispatch(args: list[str]) -> int:
         if args[1:] == ["--new-secret"]:
             admin_new_secret()
             return 0
+        if args[1:] == ["--show"]:
+            return admin_show()
+        if len(args) == 3 and args[1] == "--check":
+            return admin_check(args[2])
         if len(args) != 1:
-            print("Usage: python -m salesai admin-enroll [--new-secret]   (the founder's number, email and authenticator secret are settings; nothing is typed)")
+            print("Usage: python -m salesai admin-enroll [--new-secret | --show | --check CODE]   (the founder's number, email and authenticator secret are settings; nothing is typed)")
             return 2
         os.environ["ROLE"] = "admin"
         asyncio.run(admin_enroll())
@@ -157,6 +203,9 @@ def _dispatch(args: list[str]) -> int:
         return code
     role = args[0] if args else os.environ.get("ROLE", "all")
     os.environ["ROLE"] = role
+    if role == "migrate":
+        from salesai.dbsetup import ensure          # every run, always: the database, then the logins, then (below) the tables (ADR 0072)
+        ensure(os.environ.get("MIGRATION_DATABASE_URL", ""), os.environ.get("SETTINGS_FILE", ""))
     asyncio.run(run(role))
     return 0
 

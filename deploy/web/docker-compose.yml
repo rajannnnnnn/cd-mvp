@@ -4,7 +4,7 @@
 #
 #   scripts/stack.sh web             Scale the API:  scripts/stack.sh web --scale api=3
 #
-# Needs deploy/web/.env (copy .env.example). Start the database job (deploy/db) first.
+# Needs deploy/web/.env (copy .env.example). Start the database job (deploy/migrate) first.
 # Holds: JWT_SECRET, OTP_SECRET. It does NOT hold the Meta app secret, the master key, any model key or the admin console's secret (ADR 0028).
 # Published: the site on WEB_PORT (put a TLS proxy in front). The database is external.
 name: chatdeal-web
@@ -20,11 +20,27 @@ x-web: &web
     retries: 4
     start_period: 20s
   environment: &web-env
-    ENV: ${APP_ENV:?set APP_ENV in deploy/web/.env}
+    # a part receives ONLY the settings named in this file, never the whole settings file (INV-11, ADR 0079). The main login and the
+    # schema owner never reach a running part (INV-5): blanked here so a value in the shell cannot slip in either
+    MIGRATION_DATABASE_URL: ""
+    SCHEMA_OWNER_DATABASE_URL: ""
+    CONSOLE_DATABASE_URL: ""
+    PRICING_DATABASE_URL: ""
+    ENV: ${APP_ENV:?set APP_ENV in deploy/.env}
     LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    WAKE_ENABLED: ${WAKE_ENABLED:-true}               # event-driven hand-offs (ADR 0074)
+    WAKE_BACKUP_POLL_MS: ${WAKE_BACKUP_POLL_MS:-500}  # the backup look for a missed notification
     TRUST_PROXY: ${TRUST_PROXY:-true}
-    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/web/.env}
-    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/web/.env}
+    DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in deploy/.env}
+    SYSTEM_DATABASE_URL: ${SYSTEM_DATABASE_URL:?set SYSTEM_DATABASE_URL in deploy/.env}
+    # pictures (ADR 0064): S3 for every deployment, from deploy/.env (the region is optional: found from the bucket)
+    MEDIA_STORAGE: ${MEDIA_STORAGE:-s3}
+    S3_BUCKET: ${S3_BUCKET:-}
+    S3_REGION: ${S3_REGION:-}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+    S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-}
+    S3_PREFIX: ${S3_PREFIX:-pictures}
     QUEUE_BACKEND: ${QUEUE_BACKEND:-postgres}
     REDIS_URL: ${REDIS_URL:-}
     OTP_CHANNEL: ${OTP_CHANNEL:-whatsapp_cloud}
@@ -41,9 +57,9 @@ services:
     command: ["api"]
     environment:
       <<: *web-env
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in deploy/web/.env}
-      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/web/.env}
-      OTP_SECRET: ${OTP_SECRET:?set OTP_SECRET in deploy/web/.env}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?set ALLOWED_ORIGINS in deploy/.env}
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      OTP_SECRET: ${OTP_SECRET:?set OTP_SECRET in deploy/.env}
       OTP_ACCEPT_ANY: ${OTP_ACCEPT_ANY:-false}
       OTP_MIN_INTERVAL_S: ${OTP_MIN_INTERVAL_S:-20}
       OTP_PER_PHONE_PER_HOUR: ${OTP_PER_PHONE_PER_HOUR:-5}
@@ -55,7 +71,7 @@ services:
       META_CONFIG_ID: ${META_CONFIG_ID:-}
       META_SDK_URL: ${META_SDK_URL:-https://connect.facebook.net/en_US/sdk.js}
       META_SIGNUP_ORIGINS: ${META_SIGNUP_ORIGINS:-https://www.facebook.com,https://web.facebook.com}
-      META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/web/.env}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/.env}
     expose: ["8000"]
 
   scheduler:
@@ -66,6 +82,8 @@ services:
       SCHEDULER_COMPONENT: web           # billing, trials, platform alert delivery, sign-in and sign-up data
       # Platform alerts to the founder (ADR 0029): email first; Critical also on WhatsApp; High and Critical to the webhook
       ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      ALERT_EMAIL_CC: ${ALERT_EMAIL_CC:-}
+      ALERT_EMAIL_BCC: ${ALERT_EMAIL_BCC:-}
       ALERT_EMAIL_FROM: ${ALERT_EMAIL_FROM:-}
       CLIENT_EMAIL_FROM: ${CLIENT_EMAIL_FROM:-}
       CLIENT_EMAIL_FROM_BILLING: ${CLIENT_EMAIL_FROM_BILLING:-}
@@ -94,7 +112,7 @@ services:
       # The WhatsApp copy of a Critical alert goes out from the platform's own sender
       PLATFORM_SENDER_PHONE_NUMBER_ID: ${PLATFORM_SENDER_PHONE_NUMBER_ID:-sim-platform}
       PLATFORM_WA_ACCESS_TOKEN: ${PLATFORM_WA_ACCESS_TOKEN:-}
-      META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/web/.env}
+      META_GRAPH_VERSION: ${META_GRAPH_VERSION:?set META_GRAPH_VERSION in deploy/.env}
       META_GRAPH_BASE: ${META_GRAPH_BASE:-https://graph.facebook.com}
 
   site:
@@ -107,11 +125,19 @@ services:
     restart: unless-stopped
     depends_on: [api]
     environment:
-      SITE_ADDRESS: ":80"
+      SITE_ADDRESS: ${SITE_DOMAIN:-:80}            # Caddy: a domain (app.example.com) gets a free HTTPS certificate on its own; empty = plain http on :80 behind a proxy
       API_BASE: ${API_BASE:-}                       # empty = same origin: the site proxies /api to the API below
       API_UPSTREAM: api:8000
-      INGRESS_UPSTREAM: ${WEBHOOK_UPSTREAM:-host.docker.internal:8001}   # the gateway's `receive`, so one public address serves both
       ALLOW_IPS: ${ALLOW_IPS:-0.0.0.0/0 ::/0}
       META_SDK_ORIGIN: ${META_SDK_ORIGIN:-https://connect.facebook.net}   # the one host the site's security policy lets the sign-up script come from
     extra_hosts: ["host.docker.internal:host-gateway"]
-    ports: ["${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"]      # this machine only by default; WEB_BIND=0.0.0.0 publishes it to the network (a real server puts a TLS proxy in front)
+    ports:
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8080}:80"     # http; on a server with SITE_DOMAIN set: WEB_BIND=0.0.0.0 and WEB_PORT=80 (the certificate check and the redirect to https)
+      - "${WEB_BIND:-127.0.0.1}:${WEB_TLS_PORT:-8443}:443"  # https; on a server: WEB_TLS_PORT=443
+    volumes:
+      - caddy_data:/data        # the certificates: kept across recreates, so Let's Encrypt is not asked again
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:

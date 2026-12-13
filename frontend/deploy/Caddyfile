@@ -25,7 +25,7 @@
 		respond "This demo is private." 403
 	}
 
-	# --- backend: the API (incl. the live SSE stream) and the WhatsApp webhook ingress scale and fail independently (NFR-1)
+	# --- backend: the API (incl. the live SSE stream). The WhatsApp webhook is NOT here: the gateway has its own door (ADR 0077)
 	handle /api/* {
 		reverse_proxy {$API_UPSTREAM} {
 			flush_interval -1
@@ -33,9 +33,6 @@
 				read_timeout 1h
 			}
 		}
-	}
-	handle /webhooks/* {
-		reverse_proxy {$INGRESS_UPSTREAM}
 	}
 
 	handle /healthz {

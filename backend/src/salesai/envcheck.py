@@ -63,12 +63,13 @@ def explain(exc: BaseException, role: str = "") -> str:
 def advisories(s: Any) -> list[str]:
     """Optional settings that are not set. Printed as warnings; they never block a start."""
     out: list[str] = []
-    if s.role in ("api", "scheduler", "all", "web") and not s.alert_emails:
+    sends_alerts = s.role == "all" or (s.role == "scheduler" and getattr(s, "scheduler_component", "all") in ("web", "all"))   # only the web timers send them
+    if sends_alerts and not s.alert_emails:
         out.append("ALERT_EMAIL_TO (and SMTP_HOST or SES_REGION) are not set: platform alerts will appear in the console only, not by email.")
     if s.role in ("api", "all", "web") and str(getattr(s, "invoice_seller_name", "")).startswith("["):
         out.append("INVOICE_SELLER_NAME / ADDRESS / GSTIN still hold the placeholder text: invoices will show it.")
-    if getattr(s, "uses_model", False) and getattr(s, "eot_provider", "") == "jev" and not getattr(s, "eot_key", ""):
-        out.append("EOT_PROVIDER=jev but there is no OpenRouter key (EOT_API_KEY, or OPENAI_COMPAT_API_KEY pointing at OpenRouter): the rules alone decide when a customer has finished.")
+    if s.env == "production" and s.role in ("api", "all") and any(not o.startswith("https://") for o in s.origins):
+        out.append("ALLOWED_ORIGINS has an address that is not https:// (e.g. localhost): set it to the owner app's own https address.")
     if getattr(s, "uses_model", False) and all(s.llm_stage_provider(st) == "local" for st in ("planner", "writer", "check")):
         out.append("LLM_PROVIDER is the local stand-in: replies are rule-based, not from a real model.")
     return out

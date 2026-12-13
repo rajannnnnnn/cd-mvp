@@ -367,6 +367,46 @@ def test_email_settings_are_validated_at_startup():
     assert _settings().alert_emails == []                                        # unset: console only, as before
 
 
+async def test_alerts_go_to_every_to_cc_and_bcc_address_and_bcc_stays_hidden(world, smtp):
+    shop = await world.make_shop("Many Readers")
+    await raised(world, shop, "critical", "send_failed", "boom")
+    sink = EmailSink("127.0.0.1", smtp.port, sender="alerts@chatdeal.example", to=[FOUNDER, "two@chatdeal.example"],
+                     cc=["cc1@chatdeal.example", "cc2@chatdeal.example"], bcc=["hidden@chatdeal.example"], security="none")
+    await router(world, [sink]).dispatch()
+    assert sorted(smtp.envelopes[0]["to"]) == sorted([FOUNDER, "two@chatdeal.example", "cc1@chatdeal.example", "cc2@chatdeal.example",
+                                                      "hidden@chatdeal.example"])
+    m = smtp.messages[0]
+    assert m["Cc"] == "cc1@chatdeal.example, cc2@chatdeal.example" and m["Bcc"] is None and "hidden@" not in m.as_string()
+
+
+def test_ses_is_given_the_cc_and_bcc_lists():
+    from email.message import EmailMessage
+
+    from salesai.modules.alerting.email_sink import ses_deliver
+
+    class Client:
+        def send_email(self, **kw):
+            self.kw = kw
+            return {"MessageId": "m1"}
+    client = Client()
+    msg = EmailMessage()
+    msg["Subject"], msg["From"], msg["To"], msg["Cc"], msg["Bcc"] = "s", "a@x.example", "t@x.example", "c1@x.example, c2@x.example", "b@x.example"
+    msg.set_content("hi")
+    ses_deliver("ap-south-1", client=client)(msg)
+    assert client.kw["Destination"] == {"ToAddresses": ["t@x.example"], "CcAddresses": ["c1@x.example", "c2@x.example"],
+                                        "BccAddresses": ["b@x.example"]}
+
+
+def test_cc_and_bcc_settings_are_lists_checked_at_startup():
+    s = _settings(alert_email_to=FOUNDER, alert_email_cc="a@chatdeal.example, b@chatdeal.example", alert_email_bcc="c@chatdeal.example",
+                  smtp_host="smtp.example", alert_email_from="alerts@chatdeal.example")
+    assert s.alert_cc == ["a@chatdeal.example", "b@chatdeal.example"] and s.alert_bcc == ["c@chatdeal.example"]
+    with pytest.raises(ValueError, match="ALERT_EMAIL_BCC"):
+        _settings(alert_email_to=FOUNDER, alert_email_bcc="nope", smtp_host="smtp.example", alert_email_from="alerts@chatdeal.example")
+    with pytest.raises(ValueError, match="need ALERT_EMAIL_TO"):
+        _settings(alert_email_cc="a@chatdeal.example", smtp_host="smtp.example", alert_email_from="alerts@chatdeal.example")
+
+
 def test_the_old_severity_names_in_an_existing_env_file_still_load():
     assert _settings(alert_min_severity="warning").alert_min_severity == "medium"
     assert _settings(alert_min_severity="info").alert_min_severity == "low"

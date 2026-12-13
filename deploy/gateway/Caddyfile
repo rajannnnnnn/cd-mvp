@@ -1,0 +1,22 @@
+# The gateway's own HTTPS door (ADR 0077): Meta calls https://<WEBHOOK_DOMAIN>/webhooks/whatsapp. Only the webhook is served;
+# everything else is 404. With WEBHOOK_DOMAIN set Caddy gets and renews the certificate on its own; empty = plain http on :80.
+{
+	admin off
+}
+
+{$WEBHOOK_ADDRESS} {
+	request_body {
+		max_size 2MB
+	}
+	header -Server
+
+	handle /webhooks/whatsapp {
+		reverse_proxy receive:8000
+	}
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle {
+		respond 404
+	}
+}

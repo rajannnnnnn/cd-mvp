@@ -27,7 +27,7 @@ button.p{background:var(--bl);border-color:var(--bl);color:#fff}button.p:hover{b
 "use strict";
 const $=s=>document.querySelector(s);
 function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e}
-const S={step:"phone",digits:"",sentTo:"",err:""};
+const S={step:"phone",digits:"",sentTo:"",err:"",demo:""};
 const post=m=>{if(window.opener)window.opener.postMessage(m,"*")};
 function cleanPhone(raw){let d=String(raw||"").replace(/\D/g,"");if(d.length>10&&d.startsWith("91"))d=d.slice(2);if(d.length>10&&d.startsWith("0"))d=d.slice(1);d=d.slice(0,10);if(d&&!/[6-9]/.test(d[0]))return"";return d}
 /* one rule for every mobile box: digits only, ten of them; a pasted +91, 91 or 0 in front is dropped; a first digit that cannot start an Indian mobile (6 to 9) is refused */
@@ -53,7 +53,7 @@ const R={
     frame("Connect your WhatsApp number",null,b,nav(null,send,"Send code"));setTimeout(()=>i.focus(),30)},
   verify(){
     const b=el("div"),i=el("input");i.id="code";i.type="text";i.inputMode="numeric";i.maxLength=7;i.autocomplete="one-time-code";i.style.cssText="font-size:22px;letter-spacing:4px;text-align:center";
-    i.oninput=()=>{i.value=i.value.replace(/\D/g,"").slice(0,6)};i.onkeydown=e=>{if(e.key==="Enter")verify()};b.append(field("6-digit code",i,"Sent to "+S.sentTo+"."));
+    i.oninput=()=>{i.value=i.value.replace(/\D/g,"").slice(0,6)};i.onkeydown=e=>{if(e.key==="Enter")verify()};b.append(field("6-digit code",i,"Sent to "+S.sentTo+"."));if(S.demo){const n=el("div","hint");n.style.cssText="background:#fff4d6;color:#7a4b00;border-radius:8px;padding:10px;margin-top:10px";n.textContent="Test page: no phone with this number exists here to receive the text, so here is the code: "+S.demo.slice(0,3)+"-"+S.demo.slice(3);b.append(n)}
     const rs=el("button","","Send a new code");rs.style.marginTop="12px";let left=20;rs.disabled=true;rs.textContent="Send a new code in "+left+"s";
     const t=setInterval(()=>{left--;if(left<=0){clearInterval(t);rs.disabled=false;rs.textContent="Send a new code"}else rs.textContent="Send a new code in "+left+"s"},1000);
     rs.onclick=()=>{clearInterval(t);send(true)};b.append(rs);S.stop=()=>clearInterval(t);
@@ -64,7 +64,7 @@ function render(){R[S.step]()}
 async function send(again){
   if(S.digits.length!==10){S.err=S.digits.length?"Enter all 10 digits ("+S.digits.length+" so far).":"Enter your 10-digit mobile number.";return render()}
   const r=await j("/sim/api/signup/code",{number:S.digits,method:"sms"});
-  if(r.status===200){S.sentTo=fmt(S.digits);if(S.stop)S.stop();return go("verify")}
+  if(r.status===200){S.sentTo=fmt(S.digits);S.demo=r.demo_code||"";if(S.stop)S.stop();return go("verify")}
   S.err=({invalid_number:"Enter a valid 10-digit mobile number.",no_phone:"We couldn't reach a phone with this number. Add a phone with this number in the simulator first (the Phones button), then try again.",already_connected:"This number is already connected to a WhatsApp Business account.",too_many:"Too many codes requested. Wait a few minutes and try again."})[r.error]||"Something went wrong. Try again.";
   if(S.step==="verify"){go("phone")}else render()}
 async function verify(){

@@ -533,6 +533,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/business/pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The business's own pictures (up to 3) */
+        get: operations["business_pictures_api_v1_business_pictures_get"];
+        put?: never;
+        /** Add a picture of the business (owner; up to 3) */
+        post: operations["add_business_picture_api_v1_business_pictures_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/business/pictures/{picture_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a picture of the business (owner) */
+        delete: operations["remove_business_picture_api_v1_business_pictures__picture_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change a picture's description, or make it the welcome picture */
+        patch: operations["edit_business_picture_api_v1_business_pictures__picture_id__patch"];
+        trace?: never;
+    };
     "/api/v1/business/platform-access": {
         parameters: {
             query?: never;
@@ -841,6 +877,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mock-pay/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The stand-in payment page (test gateway only) */
+        get: operations["mock_page_api_v1_mock_pay__ref__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mock-pay/{ref}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Leave the stand-in payment page without paying */
+        post: operations["mock_cancel_api_v1_mock_pay__ref__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/mock-pay/{ref}/paid": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** The stand-in for the gateway's callback: mark the payment as paid, then return to the app */
+        post: operations["mock_paid_api_v1_mock_pay__ref__paid_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/numbers": {
         parameters: {
             query?: never;
@@ -886,6 +973,27 @@ export interface paths {
         put?: never;
         /** Add a simulated WhatsApp test number (demo and development only; owner) */
         post: operations["add_test_number_api_v1_numbers_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/numbers/{number_id}/remove": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove a WhatsApp number from the assistant (owner; typed confirmation)
+         * @description Customers who message this number stop getting the assistant's replies. Deliberate on purpose: the owner types the last four
+         *     digits and gives a reason. The row stays (history, audit) and the number can be connected again later.
+         */
+        post: operations["remove_number_api_v1_numbers__number_id__remove_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1719,6 +1827,42 @@ export interface paths {
         patch: operations["patch_product_api_v1_products__product_id__patch"];
         trace?: never;
     };
+    "/api/v1/products/{product_id}/pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A product's pictures (up to 2) */
+        get: operations["product_pictures_api_v1_products__product_id__pictures_get"];
+        put?: never;
+        /** Add a product picture (up to 2) */
+        post: operations["add_product_picture_api_v1_products__product_id__pictures_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/{product_id}/pictures/{picture_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove a product picture */
+        delete: operations["remove_product_picture_api_v1_products__product_id__pictures__picture_id__delete"];
+        options?: never;
+        head?: never;
+        /** Change a product picture's description */
+        patch: operations["edit_product_picture_api_v1_products__product_id__pictures__picture_id__patch"];
+        trace?: never;
+    };
     "/api/v1/products/{product_id}/variants": {
         parameters: {
             query?: never;
@@ -2239,9 +2383,32 @@ export interface components {
             trial_ends_at: string | null;
             usage: components["schemas"]["Usage"];
         };
+        /** Body_add_business_picture_api_v1_business_pictures_post */
+        Body_add_business_picture_api_v1_business_pictures_post: {
+            /** Description */
+            description?: string | null;
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
         /** Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post */
         Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
+            file: string;
+        };
+        /** Body_add_product_picture_api_v1_products__product_id__pictures_post */
+        Body_add_product_picture_api_v1_products__product_id__pictures_post: {
+            /** Description */
+            description?: string | null;
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** BusinessBrief */
@@ -2274,21 +2441,28 @@ export interface components {
         };
         /** BusinessCreate */
         BusinessCreate: {
+            /**
+             * Address
+             * @description The full address, with a landmark if it helps
+             */
+            address?: string | null;
             /** Category */
             category?: string | null;
-            /** City */
-            city?: string | null;
             /**
-             * Language
-             * @default hinglish
-             * @enum {string}
+             * City
+             * @description Older clients; new ones send the full address
              */
-            language: "en" | "hi" | "hinglish";
+            city?: string | null;
             /**
              * Name
              * @description The shop or business name customers know
              */
             name: string;
+            /**
+             * Offering
+             * @description Sells things, does work for people, or both
+             */
+            offering?: ("products" | "services" | "both") | null;
             /** Owner Name */
             owner_name: string;
             /**
@@ -2505,21 +2679,11 @@ export interface components {
         ConversationSettingsIn: {
             /** Business Hours Behavior */
             business_hours_behavior?: ("reply_normally" | "slower" | "wait_for_open") | null;
-            /** Default Gap Ms */
-            default_gap_ms?: number | null;
-            /** First Check Ms */
-            first_check_ms?: number | null;
             /**
              * History Tokens
-             * @description how much of the conversation every model call is given, in estimated tokens
+             * @description how much of the chat every model call is given, by length (estimated tokens); never older than 48 hours
              */
             history_tokens?: number | null;
-            /** Max Wait Ms */
-            max_wait_ms?: number | null;
-            /** Min Quiet Complete Ms */
-            min_quiet_complete_ms?: number | null;
-            /** Min Quiet Incomplete Ms */
-            min_quiet_incomplete_ms?: number | null;
             /** Nudge After Minutes */
             nudge_after_minutes?: number | null;
             /** Owner Pause Minutes */
@@ -3580,6 +3744,44 @@ export interface components {
             /** Phone */
             phone: string;
         };
+        /** PictureEdit */
+        PictureEdit: {
+            /** Description */
+            description?: string | null;
+            /** Is Welcome */
+            is_welcome?: boolean | null;
+        };
+        /** PictureOut */
+        PictureOut: {
+            /** Ai Description */
+            ai_description?: string | null;
+            /** Ai Fits Note */
+            ai_fits_note?: boolean | null;
+            /**
+             * Ai Status
+             * @default pending
+             */
+            ai_status: string;
+            /** Ai Unsuitable */
+            ai_unsuitable?: boolean | null;
+            /** Content Type */
+            content_type: string;
+            /** Description */
+            description: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Is Welcome */
+            is_welcome: boolean;
+            /** Product Id */
+            product_id: string | null;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Url */
+            url: string;
+        };
         /** PlatformAccessOut */
         PlatformAccessOut: {
             /** Action */
@@ -3705,6 +3907,12 @@ export interface components {
             category?: string | null;
             /** Description */
             description?: string | null;
+            /**
+             * Kind
+             * @default product
+             * @enum {string}
+             */
+            kind: "product" | "service";
             /** Name */
             name: string;
             /** Variants */
@@ -3739,6 +3947,12 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /**
+             * Kind
+             * @default product
+             * @enum {string}
+             */
+            kind: "product" | "service";
             /** Name */
             name: string;
             /** Variants */
@@ -3756,8 +3970,15 @@ export interface components {
             category?: string | null;
             /** Description */
             description?: string | null;
+            /** Kind */
+            kind?: ("product" | "service") | null;
             /** Name */
             name?: string | null;
+        };
+        /** ProductPictureEdit */
+        ProductPictureEdit: {
+            /** Description */
+            description?: string | null;
         };
         /** ProfileIn */
         ProfileIn: {
@@ -3773,12 +3994,22 @@ export interface components {
             delivery?: string | null;
             /** Delivery Areas */
             delivery_areas?: string[] | null;
+            /**
+             * Details
+             * @description Everything else customers should know, in the business's own words; given to the assistant as written
+             */
+            details?: string | null;
             /** Facts */
             facts?: string[] | null;
             /** Hours */
             hours?: string | {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Offering
+             * @description Sells things, does work for people, or both
+             */
+            offering?: ("products" | "services" | "both") | null;
             /** Payment Modes */
             payment_modes?: string[] | null;
             /** Phone */
@@ -3813,6 +4044,21 @@ export interface components {
         RefreshIn: {
             /** Refresh Token */
             refresh_token: string;
+        };
+        /** RemoveNumberIn */
+        RemoveNumberIn: {
+            /**
+             * Last Digits
+             * @description The last four digits of the number, typed by the person removing it
+             */
+            last_digits: string;
+            /** Note */
+            note?: string | null;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "changed_number" | "stopped_using" | "not_working_well" | "too_expensive" | "other";
         };
         /** ReplyIn */
         ReplyIn: {
@@ -4127,7 +4373,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "business" | "details" | "products" | "whatsapp" | "assistant" | "live";
+            key: "business" | "details" | "products" | "whatsapp" | "live";
             /** Required */
             required: boolean;
             /** Skipped */
@@ -4146,7 +4392,7 @@ export interface components {
              * Step
              * @enum {string}
              */
-            step: "details" | "whatsapp" | "assistant";
+            step: "details" | "whatsapp";
         };
         /** StepUpSend */
         StepUpSend: {
@@ -4535,6 +4781,11 @@ export interface components {
              */
             availability: "in_stock" | "limited" | "made_to_order" | "out_of_stock";
             /**
+             * Duration Min
+             * @description Services only: how long it takes, in minutes
+             */
+            duration_min?: number | null;
+            /**
              * Is Default
              * @default false
              */
@@ -4561,6 +4812,8 @@ export interface components {
              * @enum {string}
              */
             availability: "in_stock" | "limited" | "made_to_order" | "out_of_stock";
+            /** Duration Min */
+            duration_min?: number | null;
             /**
              * Id
              * Format: uuid
@@ -4584,6 +4837,11 @@ export interface components {
             } | null;
             /** Availability */
             availability?: string | null;
+            /**
+             * Duration Min
+             * @description Services only: how long it takes, in minutes
+             */
+            duration_min?: number | null;
             /** Is Default */
             is_default?: boolean | null;
             /** Name */
@@ -5735,6 +5993,140 @@ export interface operations {
             };
         };
     };
+    business_pictures_api_v1_business_pictures_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_business_picture_api_v1_business_pictures_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_add_business_picture_api_v1_business_pictures_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_business_picture_api_v1_business_pictures__picture_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                picture_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_business_picture_api_v1_business_pictures__picture_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                picture_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PictureEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     platform_access_api_v1_business_platform_access_get: {
         parameters: {
             query?: never;
@@ -6425,6 +6817,105 @@ export interface operations {
             };
         };
     };
+    mock_page_api_v1_mock_pay__ref__get: {
+        parameters: {
+            query?: {
+                return?: string | null;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mock_cancel_api_v1_mock_pay__ref__cancel_post: {
+        parameters: {
+            query?: {
+                return?: string | null;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mock_paid_api_v1_mock_pay__ref__paid_post: {
+        parameters: {
+            query?: {
+                return?: string | null;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     numbers_api_v1_numbers_get: {
         parameters: {
             query?: never;
@@ -6510,6 +7001,41 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NumberOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_number_api_v1_numbers__number_id__remove_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveNumberIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -8381,6 +8907,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    product_pictures_api_v1_products__product_id__pictures_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_product_picture_api_v1_products__product_id__pictures_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_add_product_picture_api_v1_products__product_id__pictures_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_product_picture_api_v1_products__product_id__pictures__picture_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                product_id: string;
+                picture_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    edit_product_picture_api_v1_products__product_id__pictures__picture_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                product_id: string;
+                picture_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductPictureEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureOut"];
                 };
             };
             /** @description Validation Error */

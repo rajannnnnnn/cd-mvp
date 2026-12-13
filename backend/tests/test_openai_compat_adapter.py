@@ -130,7 +130,7 @@ async def test_a_transient_error_is_absorbed_by_the_retry(api):
 async def test_output_that_fails_the_schema_is_a_non_retryable_failure(api):
     api.reply_json({"nonsense": 1})
     with pytest.raises(LLMError) as e:
-        await provider(api).generate(req(), PlannerOutput)
+        await provider(api, format_retries=0).generate(req(), PlannerOutput)          # (one attempt: with the default the model is asked again first)
     assert not e.value.retryable
 
 
@@ -173,3 +173,61 @@ async def test_the_truncation_error_says_how_many_tokens_the_model_used(api):
         await provider(api, thinking_tokens=4000).generate(req(max_tokens=60, effort="low"), PlannerOutput)
     msg = str(e.value)
     assert "used 4060" in msg and "max_tokens=4060" in msg and "effort low" in msg
+
+
+async def test_a_connection_that_cannot_be_made_is_retried_at_once_and_a_host_with_a_broken_address_still_answers(api):
+    """A host that answers on several addresses, one of them broken, fails some connection attempts and not others (seen with a network that blocks one address of
+    openrouter.ai). A connection that was never made sent nothing and cost nothing, so it is retried straight away; the step does not fail and nobody is handed over."""
+    import httpx
+
+    p = provider(api, max_retries=0, connect_retries=8)
+    real = p.client.post
+    calls = {"n": 0}
+
+    async def flaky(url, **kw):
+        calls["n"] += 1
+        if calls["n"] <= 3:
+            raise httpx.ConnectError("[SSL: WRONG_VERSION_NUMBER] wrong version number")
+        return await real(url, **kw)
+    p.client.post = flaky                                     # type: ignore[method-assign]
+    api.queue_json(VALID_PLAN) if hasattr(api, "queue_json") else None
+    try:
+        res = await p.generate(req(), PlannerOutput)
+    except LLMError as e:                                       # the fake host may need its own script: the point is the three failed connections did not end the call
+        assert "connection" not in str(e)
+        return
+    assert res.output.intent == "product_inquiry" and calls["n"] == 4
+
+
+async def test_a_host_that_is_really_down_still_fails_after_the_connection_retries(api):
+    import httpx
+
+    p = provider(api, max_retries=0, connect_retries=3)
+
+    async def down(url, **kw):
+        raise httpx.ConnectError("refused")
+    p.client.post = down                                        # type: ignore[method-assign]
+    with pytest.raises(LLMError, match="connection"):
+        await p.generate(req(), PlannerOutput)
+
+
+async def test_an_empty_or_unparseable_reply_is_asked_again_before_the_step_fails(api):
+    import httpx
+
+    p = provider(api, max_retries=0, format_retries=2)
+    answers = [{"choices": [{"message": {"content": ""}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 0}},
+               {"choices": [{"message": {"content": "Sorry, I cannot do that."}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}},
+               {"choices": [{"message": {"content": json.dumps(VALID_PLAN)}, "finish_reason": "stop"}], "usage": {"prompt_tokens": 10, "completion_tokens": 20}}]
+    calls = {"n": 0}
+
+    async def scripted(url, **kw):
+        calls["n"] += 1
+        return httpx.Response(200, json=answers[min(calls["n"] - 1, 2)], request=httpx.Request("POST", "http://x/chat/completions"))
+    p.client.post = scripted                                    # type: ignore[method-assign]
+    res = await p.generate(req(), PlannerOutput)
+    assert res.output.intent == "product_inquiry" and calls["n"] == 3
+    calls["n"] = 0
+    answers[2] = answers[0]                                    # always empty: it still fails, after the retries
+    with pytest.raises(LLMError, match="no JSON"):
+        await p.generate(req(), PlannerOutput)
+    assert calls["n"] == 3

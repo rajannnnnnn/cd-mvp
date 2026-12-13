@@ -273,6 +273,20 @@ def test_production_refuses_a_placeholder_admin_secret_and_a_wildcard_origin():
         _settings(**{**prod, "admin_allowed_origins": "*"}, admin_jwt_secret="z" * 40)
     with pytest.raises(ValueError, match="ADMIN_ALLOWED_ORIGINS"):
         _settings(**{**prod, "admin_allowed_origins": ""}, admin_jwt_secret="z" * 40)
+    with pytest.raises(ValueError, match="https"):
+        _settings(**{**prod, "admin_allowed_origins": "http://admin.chatdeal.example"}, admin_jwt_secret="z" * 40)
+
+
+def test_production_refuses_a_wildcard_origin_for_the_shop_api_and_warns_on_a_plain_http_one():
+    from salesai.envcheck import advisories
+    prod = dict(env="production", simulator_enabled=False, otp_channel="whatsapp_cloud", payment_provider="manual", platform_wa_access_token="EAAx",
+                jwt_secret="j" * 40, otp_secret="o" * 40, master_key="", admin_jwt_secret="")
+    ok = _settings(role="api", **prod, allowed_origins="https://app.chatdeal.example")
+    assert not any("ALLOWED_ORIGINS" in a for a in advisories(ok))
+    with pytest.raises(ValueError, match="ALLOWED_ORIGINS"):
+        _settings(role="api", **prod, allowed_origins="https://app.chatdeal.example,*")
+    local = _settings(role="api", **prod, allowed_origins="http://localhost:8080")
+    assert any("ALLOWED_ORIGINS" in a for a in advisories(local))
 
 
 async def test_the_other_parts_database_login_cannot_read_admin_secrets_or_sessions(pg_urls):
