@@ -243,6 +243,14 @@ foreach ($p in @('migrate') + $parts) {
   & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p
   if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
 }
+# a file the database says is in S3 but is not there: the bucket, prefix or account changed (the part warns and starts; here it is an error, founder 13 Dec 2026)
+if ($done -contains 'web') {
+  $miss = docker @(Compose 'web') logs --no-color api 2>$null | Select-String 'WARNING: the stored file' | Select-Object -Last 1
+  if ($miss) {
+    Say "[ERROR] S3: a file the database says is stored is missing. The bucket, prefix or account may have changed, so old pictures and invoices would be missing. $($miss.Line.Trim())" 'Red'
+    if (-not (Ask 'Continue anyway?')) { Say 'Stopped here. The parts keep running as they are. Fix S3_BUCKET, S3_PREFIX or the S3 keys in deploy\.env and run this again.' 'Yellow'; exit 1 }
+  }
+}
 if (-not $founder) { Section 'admin' "not started: admin 1's settings are empty (ADMIN_1_USERNAME, ADMIN_1_PHONE, ADMIN_1_EMAIL, ADMIN_EMAIL_FROM)" 'Yellow' }
 
 # ---------------------------------------------------------------- 5. a message from a pretend phone reaches the product

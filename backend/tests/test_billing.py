@@ -188,7 +188,7 @@ async def test_plan_limits_are_enforced_and_pilot_shops_have_none(world, client)
     shop = await world.make_shop("Pilot Shop")                                                # operator-created: a pilot, no limits
     tok = await login(client, shop.owner_phone)
     b = (await client.get(f"{V1}/billing", headers=hdr(tok))).json()
-    assert b["status"] == "pilot" and b["limits"] == {"numbers": None, "products": None, "team": None}
+    assert b["status"] == "pilot" and b["limits"] == {"numbers": 3, "products": None, "team": None}      # pilot numbers are capped like Scale (plans.py): no shop has unlimited numbers
 
 
 async def test_the_mock_gateway_sends_the_owner_to_a_page_that_only_marks_the_invoice_paid(world, client):

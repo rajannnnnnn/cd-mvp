@@ -14,6 +14,7 @@ TENANT_TABLES = [
     "config_proposals", "audit_log", "learning_observations", "number_connect_requests", "channel_events",
     "support_tickets", "support_messages", "support_attachments", "agent_runs", "agent_timers",          # shops read and write their own tickets
     "subscriptions", "invoices", "payments", "usage_notices",                               # written by us, readable by the shop
+    "ai_steps", "media_images",                                                              # the assistant's step records; pictures
 ]
 
 
@@ -55,6 +56,8 @@ async def make_tenant(db, name: str) -> dict:
         await c.execute("INSERT INTO negotiations (business_id, conversation_id, variant_id) VALUES (%s,%s,%s)", (bid, conv["id"], var["id"]))
         await c.execute("INSERT INTO deals (business_id, conversation_id, kind) VALUES (%s,%s,'order')", (bid, conv["id"]))
         await c.execute("INSERT INTO agent_runs (business_id, conversation_id, trigger) VALUES (%s,%s,'turn_detection')", (bid, conv["id"]))
+        await c.execute("INSERT INTO ai_steps (business_id, conversation_id, seq, kind, stage, ok) VALUES (%s,%s,1,'rules','sales_rules',true)", (bid, conv["id"]))
+        await c.execute("INSERT INTO media_images (business_id, storage, content_type, size_bytes, data) VALUES (%s,'db','image/png',1,'\\x01')", (bid,))
         await c.execute("INSERT INTO agent_timers (business_id, conversation_id, kind, due_at, reason, why) VALUES (%s,%s,'follow_back', now(), 'ai_replied', 'test')", (bid, conv["id"]))
         h = await (await c.execute(
             "INSERT INTO handoffs (business_id, conversation_id, reason) VALUES (%s,%s,'unknown_answer') RETURNING id", (bid, conv["id"]))).fetchone()
