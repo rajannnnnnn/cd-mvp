@@ -23,6 +23,7 @@ x-gateway: &gateway
     timeout: 5s
     retries: 4
     start_period: 20s
+    start_interval: 2s       # checked every 2 s while starting, so a ready part is healthy at once (deploy speed)
   environment: &gateway-env
     # a part receives ONLY the settings named in this file, never the whole settings file (INV-11, ADR 0079). The main login and the
     # schema owner never reach a running part (INV-5): blanked here so a value in the shell cannot slip in either

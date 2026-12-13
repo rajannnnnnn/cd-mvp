@@ -225,10 +225,11 @@ if ($rebuild) {
   docker @(Sim) down --remove-orphans *> $null                                                                         # the pretend phones' chats stay in its volume
   foreach ($i in $images) { docker image rm -f $i *> $null }
   $brand = @('--build-arg', "VITE_BRAND=$(if (Get-S 'BRAND') { Get-S 'BRAND' } else { 'ChatDeal' })", '--build-arg', "VITE_CONTACT_EMAIL=$(if (Get-S 'CONTACT_EMAIL') { Get-S 'CONTACT_EMAIL' } else { 'hello@chatdeal.example' })")
-  $ok = (Build-Retry @('build', '--no-cache', '-t', 'chatdeal-backend:local', 'backend') 'the backend') -and
-        (Build-Retry (@('build', '--no-cache', '-t', 'chatdeal-site:local') + $brand + @('frontend')) 'the website') -and
-        (-not $founder -or (Build-Retry @('build', '--no-cache', '-t', 'chatdeal-admin-site:local', '-f', 'frontend\Dockerfile.admin', 'frontend') 'the founder console')) -and
-        (Build-Retry ((Sim) + @('build', '--no-cache')) 'the simulator')
+  $clean = @(); if ($env:CHATDEAL_CLEAN_BUILD -eq '1') { $clean = @('--no-cache') }      # cached by default: only changed layers rebuild
+  $ok = (Build-Retry (@('build') + $clean + @('-t', 'chatdeal-backend:local', 'backend')) 'the backend') -and
+        (Build-Retry (@('build') + $clean + @('-t', 'chatdeal-site:local') + $brand + @('frontend')) 'the website') -and
+        (-not $founder -or (Build-Retry (@('build') + $clean + @('-t', 'chatdeal-admin-site:local', '-f', 'frontend\Dockerfile.admin', 'frontend')) 'the founder console')) -and
+        (Build-Retry ((Sim) + @('build') + $clean) 'the simulator')
   if (-not $ok) { exit 1 }
   Set-Content -Path $marker -Value $head -Encoding ASCII     # built once for this code: later runs only recreate
 } else { Section 'No build' 'no new code since the last build: the containers are recreated with the current settings' }
@@ -238,11 +239,27 @@ $notDone = @(); $done = @()
 Section 'Simulator' 'pretend WhatsApp phones (stands in for Meta)'
 docker @(Sim) up -d --force-recreate --no-build
 if ($LASTEXITCODE -ne 0) { $notDone += 'simulator' }
-foreach ($p in @('migrate') + $parts) {
-  Section $p $PartNote[$p]
-  & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p
-  if ($LASTEXITCODE -eq 0) { $done += $p } else { $notDone += $p }
-}
+# migrate first (the others need its tables); then every other part starts at the same time, each running its own start-up checks
+Section 'migrate' $PartNote['migrate']
+& powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 migrate
+if ($LASTEXITCODE -eq 0) { $done += 'migrate' } else { $notDone += 'migrate' }
+if ($done -contains 'migrate') {
+  $here = (Get-Location).Path
+  $jobs = foreach ($p in $parts) {
+    Start-Job -Name $p -ArgumentList $p, $here -ScriptBlock {
+      param($p, $d) Set-Location $d
+      $out = & powershell -NoProfile -ExecutionPolicy Bypass -File scripts\stack.ps1 $p 2>&1 | Out-String
+      [pscustomobject]@{ part = $p; out = $out; code = $LASTEXITCODE }
+    }
+  }
+  $results = $jobs | Wait-Job | Receive-Job; $jobs | Remove-Job
+  foreach ($p in $parts) {                                   # reported in the usual order, each with its own lines
+    $r = $results | Where-Object { $_.part -eq $p } | Select-Object -First 1
+    Section $p $PartNote[$p]
+    if ($r) { Write-Host $r.out.TrimEnd() }
+    if ($r -and $r.code -eq 0) { $done += $p } else { $notDone += $p }
+  }
+} else { $notDone += $parts }
 # a file the database says is in S3 but is not there: the bucket, prefix or account changed (the part warns and starts; here it is an error, founder 13 Dec 2026)
 if ($done -contains 'web') {
   $miss = docker @(Compose 'web') logs --no-color api 2>$null | Select-String 'WARNING: the stored file' | Select-Object -Last 1
