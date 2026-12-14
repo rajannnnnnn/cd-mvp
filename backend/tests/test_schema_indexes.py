@@ -23,3 +23,25 @@ def test_every_foreign_key_is_indexed(pg_urls):
                  SELECT 1 FROM pg_index i WHERE i.indrelid = c.conrelid AND (i.indkey::int2[])[0:array_length(c.conkey, 1) - 1] = c.conkey)""").fetchall()
     missing = sorted((t, n) for t, n in rows if (t, n) not in EXEMPT)
     assert not missing, f"foreign keys without a supporting index: {missing}"
+
+
+def test_no_index_repeats_another(pg_urls):
+    """An index with the same columns, operator classes and condition as another one (or the same columns all in reverse order, which a
+    B-tree reads backwards for free) only slows every write down. 0060 dropped the two that existed; this keeps it that way."""
+    with psycopg.connect(pg_urls["super"]) as c:
+        rows = c.execute(
+            """SELECT i.indrelid::regclass::text, i.indexrelid::regclass::text, i.indkey::text, i.indclass::text, i.indoption::int2[],
+                      COALESCE(pg_get_expr(i.indexprs, i.indrelid), ''), COALESCE(pg_get_expr(i.indpred, i.indrelid), ''), am.amname
+                 FROM pg_index i JOIN pg_class ic ON ic.oid = i.indexrelid JOIN pg_am am ON am.oid = ic.relam
+                 JOIN pg_namespace n ON n.oid = ic.relnamespace
+                WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname NOT LIKE 'pg_toast%'""").fetchall()
+    seen: dict[tuple, str] = {}
+    repeats = []
+    for table, index, keys, classes, options, exprs, pred, am in rows:
+        flipped = [o ^ 3 if am == "btree" else o for o in options]      # DESC and NULLS FIRST both flipped = the same order backwards
+        for opts in {tuple(options), tuple(flipped)}:
+            k = (table, keys, classes, opts, exprs, pred, am)
+            if k in seen:
+                repeats.append((table, seen[k], index))
+        seen[(table, keys, classes, tuple(options), exprs, pred, am)] = index
+    assert not repeats, f"indexes that repeat another one (table, kept, repeat): {sorted(set(repeats))}"
