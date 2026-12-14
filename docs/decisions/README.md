@@ -91,7 +91,8 @@ superseded by a new ADR, never rewritten. Status is `accepted` unless stated.
 | [0084](0084-business-email-invoice-pdfs-and-stored-file-check.md) | The business email is proven by a code from authenticator@ and gets every business mail but no chat mail; invoices are PDFs kept in S3 and attached to the receipt; the app shows pictures from its own address; the S3 check also finds a stored file |
 | [0085](0085-two-console-admins.md) | One or two console admins (ADMIN_1_*, ADMIN_2_*), never more, enforced in settings and the database; sign-in by username and authenticator; every console action recorded as admin:<username> |
 | [0086](0086-deleting-a-paying-business.md) | Deleting a business that makes money needs the other admin, or one admin and 24 hours; every delete needs the name, a reason and a fresh code |
+| [0087](0087-tables-grouped-into-schemas.md) | The tables grouped into 11 schemas by area (core, auth, catalog, sales, chat, ai, billing, support, console, audit, infra) by rename only; one search path for every login; two duplicate indexes dropped |
 
 **Numbering note.** Two ADRs share the number **0020** (`0020-support-tickets.md` and
 `0020-channel-gateway.md`). Published files are not renumbered; both are listed above. **0024** is
-reserved as noted. New ADRs continue from **0087**.
+reserved as noted. New ADRs continue from **0088**.

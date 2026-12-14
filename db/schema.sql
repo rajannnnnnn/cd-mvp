@@ -4,10 +4,86 @@
 -- PostgreSQL database dump
 --
 
-\restrict 3fbcedPaci0DK5I7tW2sE6Y5kejphUoX8jEr2yBByCNwIqaA8gcX6jbK61gNYDf
 
--- Dumped from database version 16.10
--- Dumped by pg_dump version 16.10
+-- Dumped from database version 16.16 (Debian 16.16-1.pgdg13+1)
+-- Dumped by pg_dump version 16.16 (Debian 16.16-1.pgdg13+1)
+
+
+--
+-- Name: ai; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA ai;
+
+
+--
+-- Name: audit; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA audit;
+
+
+--
+-- Name: auth; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA auth;
+
+
+--
+-- Name: billing; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA billing;
+
+
+--
+-- Name: catalog; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA catalog;
+
+
+--
+-- Name: chat; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA chat;
+
+
+--
+-- Name: console; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA console;
+
+
+--
+-- Name: core; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA core;
+
+
+--
+-- Name: infra; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA infra;
+
+
+--
+-- Name: sales; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA sales;
+
+
+--
+-- Name: support; Type: SCHEMA; Schema: -; Owner: -
+--
+
+CREATE SCHEMA support;
 
 
 --
@@ -18,12 +94,70 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm WITH SCHEMA public;
 
 
 --
+-- Name: accounts_two_operators_at_most(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.accounts_two_operators_at_most() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $$   -- invoker: the platform login that makes operators sees every account; as the owner, row security hid them all and the count was always 0
+BEGIN
+  PERFORM pg_advisory_xact_lock(hashtext('chatdeal-console-admins'));
+  IF (SELECT count(*) FROM accounts WHERE platform_role = 'operator' AND id <> NEW.id) >= 2 THEN
+    RAISE EXCEPTION 'at most two console admins (operator accounts) may exist (ADR 0085)' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+
+--
+-- Name: chatdeal_wake_conversation(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.chatdeal_wake_conversation() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  PERFORM pg_notify('chatdeal_conversation', NEW.id::text);
+  RETURN NULL;
+END $$;
+
+
+--
+-- Name: chatdeal_wake_jobs(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.chatdeal_wake_jobs() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  IF NEW.status = 'pending' OR (TG_OP = 'UPDATE' AND OLD.status = 'running' AND NEW.status <> 'running') THEN
+    PERFORM pg_notify('chatdeal_jobs', NEW.queue);
+  END IF;
+  RETURN NULL;
+END $$;
+
+
+--
+-- Name: chatdeal_wake_outbox(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.chatdeal_wake_outbox() RETURNS trigger
+    LANGUAGE plpgsql
+    AS $$
+BEGIN
+  PERFORM pg_notify('chatdeal_outbox', '');
+  RETURN NULL;
+END $$;
+
+
+--
 -- Name: clear_price_floor(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
 CREATE FUNCTION public.clear_price_floor(p_variant uuid) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
     AS $$
 BEGIN
   IF current_business_id() IS NULL THEN RAISE EXCEPTION 'no tenant context'; END IF;
@@ -57,6 +191,26 @@ END $$;
 
 
 --
+-- Name: media_images_limits(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.media_images_limits() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $$
+BEGIN
+  IF NEW.product_id IS NOT NULL THEN
+    IF (SELECT count(*) FROM media_images WHERE business_id = NEW.business_id AND product_id = NEW.product_id AND id <> NEW.id) >= 2 THEN
+      RAISE EXCEPTION 'a product can have at most 2 pictures' USING ERRCODE = 'check_violation';
+    END IF;
+  ELSIF (SELECT count(*) FROM media_images WHERE business_id = NEW.business_id AND product_id IS NULL AND id <> NEW.id) >= 3 THEN
+    RAISE EXCEPTION 'a business can have at most 3 pictures of its own' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+
+--
 -- Name: notify_change(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -79,11 +233,51 @@ END $$;
 
 CREATE FUNCTION public.price_floor_is_set(p_variant uuid) RETURNS boolean
     LANGUAGE plpgsql STABLE SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
     AS $$
 BEGIN
   IF current_business_id() IS NULL THEN RAISE EXCEPTION 'no tenant context'; END IF;
   RETURN EXISTS (SELECT 1 FROM price_floors WHERE variant_id = p_variant AND business_id = current_business_id());
+END $$;
+
+
+--
+-- Name: product_variants_kind_rules(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.product_variants_kind_rules() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $$
+DECLARE k text;
+BEGIN
+  SELECT kind INTO k FROM products WHERE id = NEW.product_id;
+  IF k = 'service' THEN
+    IF NEW.stock_qty IS NOT NULL OR NEW.availability <> 'in_stock' THEN
+      RAISE EXCEPTION 'a service has no stock or availability' USING ERRCODE = 'check_violation';
+    END IF;
+  ELSIF NEW.duration_min IS NOT NULL THEN
+    RAISE EXCEPTION 'only a service has a duration' USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+
+--
+-- Name: products_kind_switch(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.products_kind_switch() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $$
+BEGIN
+  IF NEW.kind = 'service' THEN
+    UPDATE product_variants SET stock_qty = NULL, availability = 'in_stock' WHERE product_id = NEW.id;
+  ELSE
+    UPDATE product_variants SET duration_min = NULL WHERE product_id = NEW.id;
+  END IF;
+  RETURN NEW;
 END $$;
 
 
@@ -93,7 +287,7 @@ END $$;
 
 CREATE FUNCTION public.set_price_floor(p_variant uuid, p_floor numeric) RETURNS void
     LANGUAGE plpgsql SECURITY DEFINER
-    SET search_path TO 'public'
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
     AS $$
 BEGIN
   IF current_business_id() IS NULL THEN RAISE EXCEPTION 'no tenant context'; END IF;
@@ -116,36 +310,162 @@ BEGIN
 END $$;
 
 
+--
+-- Name: whatsapp_numbers_plan_limit(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.whatsapp_numbers_plan_limit() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $$
+DECLARE cap int;
+BEGIN
+  IF NEW.status = 'disconnected' THEN RETURN NEW; END IF;
+  SELECT pl.max_numbers INTO cap FROM subscriptions s JOIN plan_limits pl ON pl.plan = s.plan WHERE s.business_id = NEW.business_id;
+  IF cap IS NOT NULL AND (SELECT count(*) FROM whatsapp_numbers
+                           WHERE business_id = NEW.business_id AND status <> 'disconnected' AND id <> NEW.id) >= cap THEN
+    RAISE EXCEPTION 'this plan allows at most % connected WhatsApp number(s)', cap USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END $$;
+
+
 
 
 --
--- Name: accounts; Type: TABLE; Schema: public; Owner: -
+-- Name: agent_runs; Type: TABLE; Schema: ai; Owner: -
 --
 
-CREATE TABLE public.accounts (
+CREATE TABLE ai.agent_runs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    phone text NOT NULL,
-    name text,
-    platform_role text,
-    status text DEFAULT 'active'::text NOT NULL,
-    language text DEFAULT 'en'::text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    last_login_at timestamp with time zone,
-    signup_source text,
-    CONSTRAINT accounts_language_check CHECK ((language = ANY (ARRAY['en'::text, 'hi'::text]))),
-    CONSTRAINT accounts_phone_check CHECK ((phone ~ '^\+[1-9][0-9]{7,14}$'::text)),
-    CONSTRAINT accounts_platform_role_check CHECK ((platform_role = 'operator'::text)),
-    CONSTRAINT accounts_status_check CHECK ((status = ANY (ARRAY['active'::text, 'blocked'::text])))
+    business_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    trigger text NOT NULL,
+    trigger_detail jsonb DEFAULT '{}'::jsonb NOT NULL,
+    status text DEFAULT 'running'::text NOT NULL,
+    outcome text,
+    reason text,
+    turn_id uuid,
+    route jsonb DEFAULT '{}'::jsonb NOT NULL,
+    llm jsonb DEFAULT '{}'::jsonb NOT NULL,
+    first_inbound_at timestamp with time zone,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT agent_runs_outcome_check CHECK ((outcome = ANY (ARRAY['replied'::text, 'reaction_only'::text, 'no_reply'::text, 'blocked'::text, 'superseded'::text, 'failed'::text]))),
+    CONSTRAINT agent_runs_status_check CHECK ((status = ANY (ARRAY['running'::text, 'finished'::text, 'interrupted'::text]))),
+    CONSTRAINT agent_runs_trigger_check CHECK ((trigger = ANY (ARRAY['turn_detection'::text, 'follow_back'::text, 'takeover'::text])))
 );
 
-ALTER TABLE ONLY public.accounts FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY ai.agent_runs FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: audit_log; Type: TABLE; Schema: public; Owner: -
+-- Name: agent_timers; Type: TABLE; Schema: ai; Owner: -
 --
 
-CREATE TABLE public.audit_log (
+CREATE TABLE ai.agent_timers (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    kind text NOT NULL,
+    due_at timestamp with time zone NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    reason text NOT NULL,
+    why text NOT NULL,
+    detail jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    fired_at timestamp with time zone,
+    cancelled_at timestamp with time zone,
+    cancel_reason text,
+    CONSTRAINT agent_timers_kind_check CHECK ((kind = ANY (ARRAY['follow_back'::text, 'takeover_check'::text]))),
+    CONSTRAINT agent_timers_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'fired'::text, 'cancelled'::text])))
+);
+
+ALTER TABLE ONLY ai.agent_timers FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: ai_steps; Type: TABLE; Schema: ai; Owner: -
+--
+
+CREATE TABLE ai.ai_steps (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    turn_id uuid,
+    run_outcome text,
+    seq integer NOT NULL,
+    kind text NOT NULL,
+    stage text NOT NULL,
+    ok boolean NOT NULL,
+    model text,
+    prompt text,
+    input jsonb,
+    output jsonb,
+    reasoning text,
+    error text,
+    input_tokens integer,
+    output_tokens integer,
+    latency_ms integer,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT ai_steps_kind_check CHECK ((kind = ANY (ARRAY['model'::text, 'rules'::text, 'checks'::text, 'route'::text])))
+);
+
+ALTER TABLE ONLY ai.ai_steps FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: style_examples; Type: TABLE; Schema: ai; Owner: -
+--
+
+CREATE TABLE ai.style_examples (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    situation text NOT NULL,
+    customer_text text,
+    owner_reply text NOT NULL,
+    source text DEFAULT 'manual'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT style_examples_source_check CHECK ((source = ANY (ARRAY['manual'::text, 'learned'::text])))
+);
+
+ALTER TABLE ONLY ai.style_examples FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: turns; Type: TABLE; Schema: ai; Owner: -
+--
+
+CREATE TABLE ai.turns (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    conversation_version bigint NOT NULL,
+    inbound_message_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
+    status text DEFAULT 'planned'::text NOT NULL,
+    decision jsonb DEFAULT '{}'::jsonb NOT NULL,
+    signals jsonb DEFAULT '{}'::jsonb NOT NULL,
+    model text,
+    prompt_versions jsonb DEFAULT '{}'::jsonb NOT NULL,
+    input_tokens integer,
+    output_tokens integer,
+    cost_micros bigint,
+    latency_ms integer,
+    error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    completed_at timestamp with time zone,
+    CONSTRAINT turns_status_check CHECK ((status = ANY (ARRAY['planned'::text, 'sent'::text, 'cancelled'::text, 'failed'::text])))
+);
+
+ALTER TABLE ONLY ai.turns FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: audit_log; Type: TABLE; Schema: audit; Owner: -
+--
+
+CREATE TABLE audit.audit_log (
     id bigint NOT NULL,
     business_id uuid NOT NULL,
     actor_account_id uuid,
@@ -157,14 +477,14 @@ CREATE TABLE public.audit_log (
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
-ALTER TABLE ONLY public.audit_log FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY audit.audit_log FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: audit_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: audit_log_id_seq; Type: SEQUENCE; Schema: audit; Owner: -
 --
 
-CREATE SEQUENCE public.audit_log_id_seq
+CREATE SEQUENCE audit.audit_log_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -173,17 +493,51 @@ CREATE SEQUENCE public.audit_log_id_seq
 
 
 --
--- Name: audit_log_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+-- Name: audit_log_id_seq; Type: SEQUENCE OWNED BY; Schema: audit; Owner: -
 --
 
-ALTER SEQUENCE public.audit_log_id_seq OWNED BY public.audit_log.id;
+ALTER SEQUENCE audit.audit_log_id_seq OWNED BY audit.audit_log.id;
 
 
 --
--- Name: auth_sessions; Type: TABLE; Schema: public; Owner: -
+-- Name: platform_audit_log; Type: TABLE; Schema: audit; Owner: -
 --
 
-CREATE TABLE public.auth_sessions (
+CREATE TABLE audit.platform_audit_log (
+    id bigint NOT NULL,
+    actor_account_id uuid,
+    actor_label text NOT NULL,
+    action text NOT NULL,
+    business_id uuid,
+    detail jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: platform_audit_log_id_seq; Type: SEQUENCE; Schema: audit; Owner: -
+--
+
+CREATE SEQUENCE audit.platform_audit_log_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: platform_audit_log_id_seq; Type: SEQUENCE OWNED BY; Schema: audit; Owner: -
+--
+
+ALTER SEQUENCE audit.platform_audit_log_id_seq OWNED BY audit.platform_audit_log.id;
+
+
+--
+-- Name: auth_sessions; Type: TABLE; Schema: auth; Owner: -
+--
+
+CREATE TABLE auth.auth_sessions (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     account_id uuid NOT NULL,
     business_id uuid,
@@ -200,68 +554,226 @@ CREATE TABLE public.auth_sessions (
 
 
 --
--- Name: business_keys; Type: TABLE; Schema: public; Owner: -
+-- Name: email_verifications; Type: TABLE; Schema: auth; Owner: -
 --
 
-CREATE TABLE public.business_keys (
+CREATE TABLE auth.email_verifications (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
-    dek_wrapped bytea NOT NULL,
+    email text NOT NULL,
+    code_hash text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT email_verifications_email_check CHECK ((email ~ '^[^@[:space:],;<>]+@[^@[:space:],;<>]+\.[^@[:space:],;<>]+$'::text))
+);
+
+
+--
+-- Name: otp_challenges; Type: TABLE; Schema: auth; Owner: -
+--
+
+CREATE TABLE auth.otp_challenges (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    phone text NOT NULL,
+    code_hash text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    consumed_at timestamp with time zone,
+    ip text,
     created_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
 
 --
--- Name: business_users; Type: TABLE; Schema: public; Owner: -
+-- Name: otp_deliveries; Type: TABLE; Schema: auth; Owner: -
 --
 
-CREATE TABLE public.business_users (
+CREATE TABLE auth.otp_deliveries (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    phone text NOT NULL,
+    language text DEFAULT 'en'::text NOT NULL,
+    code text,
+    status text DEFAULT 'pending'::text NOT NULL,
+    error text,
+    expires_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    sent_at timestamp with time zone,
+    CONSTRAINT otp_deliveries_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'failed'::text])))
+);
+
+
+--
+-- Name: invoice_number_seq; Type: SEQUENCE; Schema: billing; Owner: -
+--
+
+CREATE SEQUENCE billing.invoice_number_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: invoices; Type: TABLE; Schema: billing; Owner: -
+--
+
+CREATE TABLE billing.invoices (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
-    account_id uuid NOT NULL,
-    name text NOT NULL,
-    role text DEFAULT 'owner'::text NOT NULL,
-    notify boolean DEFAULT true NOT NULL,
-    last_inbound_at timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT business_users_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'staff'::text])))
+    number text NOT NULL,
+    status text DEFAULT 'open'::text NOT NULL,
+    plan text NOT NULL,
+    billing_interval text DEFAULT 'month'::text NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    period_end timestamp with time zone NOT NULL,
+    lines jsonb NOT NULL,
+    subtotal_paise bigint NOT NULL,
+    gst_paise bigint NOT NULL,
+    total_paise bigint NOT NULL,
+    currency text DEFAULT 'INR'::text NOT NULL,
+    issued_at timestamp with time zone DEFAULT now() NOT NULL,
+    due_at timestamp with time zone NOT NULL,
+    paid_at timestamp with time zone,
+    pdf_key text,
+    pdf_status text,
+    pdf_stored_at timestamp with time zone,
+    CONSTRAINT invoices_billing_interval_check CHECK ((billing_interval = ANY (ARRAY['month'::text, 'year'::text]))),
+    CONSTRAINT invoices_gst_paise_check CHECK ((gst_paise >= 0)),
+    CONSTRAINT invoices_status_check CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text, 'void'::text]))),
+    CONSTRAINT invoices_subtotal_paise_check CHECK ((subtotal_paise >= 0)),
+    CONSTRAINT invoices_total_paise_check CHECK ((total_paise >= 0))
 );
 
-ALTER TABLE ONLY public.business_users FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY billing.invoices FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: businesses; Type: TABLE; Schema: public; Owner: -
+-- Name: payments; Type: TABLE; Schema: billing; Owner: -
 --
 
-CREATE TABLE public.businesses (
+CREATE TABLE billing.payments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
-    name text NOT NULL,
-    timezone text DEFAULT 'Asia/Kolkata'::text NOT NULL,
-    status text DEFAULT 'onboarding'::text NOT NULL,
-    ai_enabled boolean DEFAULT false NOT NULL,
-    plan text DEFAULT 'pilot'::text NOT NULL,
-    profile jsonb DEFAULT '{}'::jsonb NOT NULL,
-    sales_settings jsonb DEFAULT '{}'::jsonb NOT NULL,
-    conversation_settings jsonb DEFAULT '{}'::jsonb NOT NULL,
-    timing_params jsonb DEFAULT '{}'::jsonb NOT NULL,
-    limits jsonb DEFAULT '{}'::jsonb NOT NULL,
+    business_id uuid NOT NULL,
+    invoice_id uuid NOT NULL,
+    provider text NOT NULL,
+    provider_ref text NOT NULL,
+    amount_paise bigint NOT NULL,
+    status text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT payments_amount_paise_check CHECK ((amount_paise >= 0)),
+    CONSTRAINT payments_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text])))
+);
+
+ALTER TABLE ONLY billing.payments FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: plan_limits; Type: TABLE; Schema: billing; Owner: -
+--
+
+CREATE TABLE billing.plan_limits (
+    plan text NOT NULL,
+    max_numbers integer,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT plan_limits_max_numbers_check CHECK (((max_numbers IS NULL) OR (max_numbers >= 0)))
+);
+
+
+--
+-- Name: subscriptions; Type: TABLE; Schema: billing; Owner: -
+--
+
+CREATE TABLE billing.subscriptions (
+    business_id uuid NOT NULL,
+    plan text NOT NULL,
+    status text NOT NULL,
+    billing_interval text DEFAULT 'month'::text NOT NULL,
+    trial_ends_at timestamp with time zone,
+    current_period_start timestamp with time zone,
+    current_period_end timestamp with time zone,
+    cancel_at_period_end boolean DEFAULT false NOT NULL,
+    pending_plan text,
+    pending_interval text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    slug text DEFAULT ('b-'::text || substr(replace((gen_random_uuid())::text, '-'::text, ''::text), 1, 12)) NOT NULL,
-    onboarding jsonb DEFAULT '{}'::jsonb NOT NULL,
-    signup_source text,
-    CONSTRAINT businesses_slug_format CHECK ((slug ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'::text)),
-    CONSTRAINT businesses_status_check CHECK ((status = ANY (ARRAY['onboarding'::text, 'active'::text, 'paused'::text, 'churned'::text])))
+    CONSTRAINT subscriptions_billing_interval_check CHECK ((billing_interval = ANY (ARRAY['month'::text, 'year'::text]))),
+    CONSTRAINT subscriptions_pending_interval_check CHECK ((pending_interval = ANY (ARRAY['month'::text, 'year'::text]))),
+    CONSTRAINT subscriptions_status_check CHECK ((status = ANY (ARRAY['trialing'::text, 'active'::text, 'past_due'::text, 'canceled'::text, 'pilot'::text])))
 );
 
-ALTER TABLE ONLY public.businesses FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY billing.subscriptions FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: pricing_policies; Type: TABLE; Schema: public; Owner: -
+-- Name: usage_notices; Type: TABLE; Schema: billing; Owner: -
 --
 
-CREATE TABLE public.pricing_policies (
+CREATE TABLE billing.usage_notices (
+    business_id uuid NOT NULL,
+    period_start timestamp with time zone NOT NULL,
+    threshold integer NOT NULL,
+    used integer NOT NULL,
+    cap integer NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT usage_notices_threshold_check CHECK ((threshold = ANY (ARRAY[80, 100])))
+);
+
+ALTER TABLE ONLY billing.usage_notices FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: product_variants; Type: TABLE; Schema: catalog; Owner: -
+--
+
+CREATE TABLE catalog.product_variants (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    product_id uuid NOT NULL,
+    name text DEFAULT 'default'::text NOT NULL,
+    attributes jsonb DEFAULT '{}'::jsonb NOT NULL,
+    availability text DEFAULT 'in_stock'::text NOT NULL,
+    stock_qty integer,
+    is_default boolean DEFAULT false NOT NULL,
+    active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    duration_min integer,
+    CONSTRAINT product_variants_availability_check CHECK ((availability = ANY (ARRAY['in_stock'::text, 'limited'::text, 'made_to_order'::text, 'out_of_stock'::text]))),
+    CONSTRAINT product_variants_duration_min_check CHECK (((duration_min IS NULL) OR ((duration_min >= 5) AND (duration_min <= 10080)))),
+    CONSTRAINT product_variants_stock_qty_check CHECK (((stock_qty IS NULL) OR (stock_qty >= 0)))
+);
+
+ALTER TABLE ONLY catalog.product_variants FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: products; Type: TABLE; Schema: catalog; Owner: -
+--
+
+CREATE TABLE catalog.products (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    name text NOT NULL,
+    description text,
+    category text,
+    attributes jsonb DEFAULT '{}'::jsonb NOT NULL,
+    active boolean DEFAULT true NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    kind text DEFAULT 'product'::text NOT NULL,
+    CONSTRAINT products_kind_check CHECK ((kind = ANY (ARRAY['product'::text, 'service'::text])))
+);
+
+ALTER TABLE ONLY catalog.products FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: pricing_policies; Type: TABLE; Schema: sales; Owner: -
+--
+
+CREATE TABLE sales.pricing_policies (
     variant_id uuid NOT NULL,
     business_id uuid NOT NULL,
     disclosure text NOT NULL,
@@ -287,55 +799,14 @@ CREATE TABLE public.pricing_policies (
     CONSTRAINT pricing_policies_round_to_check CHECK ((round_to > (0)::numeric))
 );
 
-ALTER TABLE ONLY public.pricing_policies FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY sales.pricing_policies FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: product_variants; Type: TABLE; Schema: public; Owner: -
+-- Name: catalog_public; Type: VIEW; Schema: catalog; Owner: -
 --
 
-CREATE TABLE public.product_variants (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    product_id uuid NOT NULL,
-    name text DEFAULT 'default'::text NOT NULL,
-    attributes jsonb DEFAULT '{}'::jsonb NOT NULL,
-    availability text DEFAULT 'in_stock'::text NOT NULL,
-    stock_qty integer,
-    is_default boolean DEFAULT false NOT NULL,
-    active boolean DEFAULT true NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT product_variants_availability_check CHECK ((availability = ANY (ARRAY['in_stock'::text, 'limited'::text, 'made_to_order'::text, 'out_of_stock'::text]))),
-    CONSTRAINT product_variants_stock_qty_check CHECK (((stock_qty IS NULL) OR (stock_qty >= 0)))
-);
-
-ALTER TABLE ONLY public.product_variants FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: products; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.products (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    name text NOT NULL,
-    description text,
-    category text,
-    attributes jsonb DEFAULT '{}'::jsonb NOT NULL,
-    active boolean DEFAULT true NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-ALTER TABLE ONLY public.products FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: catalog_public; Type: VIEW; Schema: public; Owner: -
---
-
-CREATE VIEW public.catalog_public WITH (security_invoker='true') AS
+CREATE VIEW catalog.catalog_public WITH (security_invoker='true') AS
  SELECT v.business_id,
     p.id AS product_id,
     p.name AS product_name,
@@ -355,19 +826,60 @@ CREATE VIEW public.catalog_public WITH (security_invoker='true') AS
     pp.negotiable,
     v.is_default,
     (( SELECT count(*) AS count
-           FROM public.product_variants x
-          WHERE ((x.product_id = p.id) AND (x.business_id = p.business_id) AND x.active)))::integer AS variant_count
-   FROM ((public.product_variants v
-     JOIN public.products p ON (((p.business_id = v.business_id) AND (p.id = v.product_id))))
-     JOIN public.pricing_policies pp ON (((pp.business_id = v.business_id) AND (pp.variant_id = v.id))))
+           FROM catalog.product_variants x
+          WHERE ((x.product_id = p.id) AND (x.business_id = p.business_id) AND x.active)))::integer AS variant_count,
+    p.kind,
+    v.duration_min
+   FROM ((catalog.product_variants v
+     JOIN catalog.products p ON (((p.business_id = v.business_id) AND (p.id = v.product_id))))
+     JOIN sales.pricing_policies pp ON (((pp.business_id = v.business_id) AND (pp.variant_id = v.id))))
   WHERE (p.active AND v.active);
 
 
 --
--- Name: config_proposals; Type: TABLE; Schema: public; Owner: -
+-- Name: media_images; Type: TABLE; Schema: catalog; Owner: -
 --
 
-CREATE TABLE public.config_proposals (
+CREATE TABLE catalog.media_images (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    product_id uuid,
+    storage text NOT NULL,
+    object_key text,
+    data bytea,
+    content_type text NOT NULL,
+    size_bytes integer NOT NULL,
+    description text,
+    is_welcome boolean DEFAULT false NOT NULL,
+    "position" smallint DEFAULT 0 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    ai_description text,
+    ai_status text DEFAULT 'pending'::text NOT NULL,
+    ai_model text,
+    ai_error text,
+    ai_attempts integer DEFAULT 0 NOT NULL,
+    ai_fits_note boolean,
+    ai_unsuitable boolean,
+    ai_described_at timestamp with time zone,
+    CONSTRAINT media_images_ai_description_len CHECK (((ai_description IS NULL) OR (length(ai_description) <= 1000))),
+    CONSTRAINT media_images_ai_error_len CHECK (((ai_error IS NULL) OR (length(ai_error) <= 300))),
+    CONSTRAINT media_images_ai_status_ck CHECK ((ai_status = ANY (ARRAY['pending'::text, 'done'::text, 'failed'::text, 'off'::text]))),
+    CONSTRAINT media_images_check CHECK (((NOT is_welcome) OR (product_id IS NULL))),
+    CONSTRAINT media_images_check1 CHECK ((((storage = 'db'::text) AND (data IS NOT NULL) AND (object_key IS NULL)) OR ((storage = 's3'::text) AND (object_key IS NOT NULL) AND (data IS NULL)))),
+    CONSTRAINT media_images_content_type_check CHECK ((content_type = ANY (ARRAY['image/jpeg'::text, 'image/png'::text]))),
+    CONSTRAINT media_images_description_check CHECK (((description IS NULL) OR (length(description) <= 300))),
+    CONSTRAINT media_images_size_bytes_check CHECK (((size_bytes >= 1) AND (size_bytes <= 5242880))),
+    CONSTRAINT media_images_storage_check CHECK ((storage = ANY (ARRAY['s3'::text, 'db'::text])))
+);
+
+ALTER TABLE ONLY catalog.media_images FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: config_proposals; Type: TABLE; Schema: chat; Owner: -
+--
+
+CREATE TABLE chat.config_proposals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     business_user_id uuid NOT NULL,
@@ -379,14 +891,14 @@ CREATE TABLE public.config_proposals (
     CONSTRAINT config_proposals_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'applied'::text, 'cancelled'::text, 'expired'::text])))
 );
 
-ALTER TABLE ONLY public.config_proposals FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY chat.config_proposals FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: conversations; Type: TABLE; Schema: public; Owner: -
+-- Name: conversations; Type: TABLE; Schema: chat; Owner: -
 --
 
-CREATE TABLE public.conversations (
+CREATE TABLE chat.conversations (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     customer_id uuid NOT NULL,
@@ -407,18 +919,20 @@ CREATE TABLE public.conversations (
     last_owner_reply_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    recovery_attempts integer DEFAULT 0 NOT NULL,
+    last_recovery_at timestamp with time zone,
     CONSTRAINT conversations_lead_stage_check CHECK ((lead_stage = ANY (ARRAY['new'::text, 'exploring'::text, 'interested'::text, 'negotiating'::text, 'ready_to_buy'::text, 'won'::text, 'lost'::text]))),
     CONSTRAINT conversations_state_check CHECK ((state = ANY (ARRAY['idle'::text, 'listening'::text, 'deciding'::text, 'composing'::text, 'typing'::text])))
 );
 
-ALTER TABLE ONLY public.conversations FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY chat.conversations FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: customers; Type: TABLE; Schema: public; Owner: -
+-- Name: customers; Type: TABLE; Schema: chat; Owner: -
 --
 
-CREATE TABLE public.customers (
+CREATE TABLE chat.customers (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     wa_id text NOT NULL,
@@ -431,37 +945,14 @@ CREATE TABLE public.customers (
     last_seen_at timestamp with time zone DEFAULT now() NOT NULL
 );
 
-ALTER TABLE ONLY public.customers FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY chat.customers FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: deals; Type: TABLE; Schema: public; Owner: -
+-- Name: handoffs; Type: TABLE; Schema: chat; Owner: -
 --
 
-CREATE TABLE public.deals (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    conversation_id uuid NOT NULL,
-    kind text NOT NULL,
-    items jsonb DEFAULT '[]'::jsonb NOT NULL,
-    details jsonb DEFAULT '{}'::jsonb NOT NULL,
-    value numeric(12,2),
-    status text DEFAULT 'pending'::text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    closed_at timestamp with time zone,
-    closed_by uuid,
-    CONSTRAINT deals_kind_check CHECK ((kind = ANY (ARRAY['order'::text, 'visit'::text]))),
-    CONSTRAINT deals_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'won'::text, 'lost'::text])))
-);
-
-ALTER TABLE ONLY public.deals FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: handoffs; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.handoffs (
+CREATE TABLE chat.handoffs (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     conversation_id uuid NOT NULL,
@@ -475,119 +966,14 @@ CREATE TABLE public.handoffs (
     CONSTRAINT handoffs_status_check CHECK ((status = ANY (ARRAY['open'::text, 'resolved'::text])))
 );
 
-ALTER TABLE ONLY public.handoffs FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY chat.handoffs FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: idempotency_keys; Type: TABLE; Schema: public; Owner: -
+-- Name: knowledge_gaps; Type: TABLE; Schema: chat; Owner: -
 --
 
-CREATE TABLE public.idempotency_keys (
-    business_id uuid NOT NULL,
-    key text NOT NULL,
-    request_hash text NOT NULL,
-    status integer NOT NULL,
-    response jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-ALTER TABLE ONLY public.idempotency_keys FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: invoice_number_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.invoice_number_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: invoices; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.invoices (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    number text NOT NULL,
-    status text DEFAULT 'open'::text NOT NULL,
-    plan text NOT NULL,
-    billing_interval text DEFAULT 'month'::text NOT NULL,
-    period_start timestamp with time zone NOT NULL,
-    period_end timestamp with time zone NOT NULL,
-    lines jsonb NOT NULL,
-    subtotal_paise bigint NOT NULL,
-    gst_paise bigint NOT NULL,
-    total_paise bigint NOT NULL,
-    currency text DEFAULT 'INR'::text NOT NULL,
-    issued_at timestamp with time zone DEFAULT now() NOT NULL,
-    due_at timestamp with time zone NOT NULL,
-    paid_at timestamp with time zone,
-    CONSTRAINT invoices_billing_interval_check CHECK ((billing_interval = ANY (ARRAY['month'::text, 'year'::text]))),
-    CONSTRAINT invoices_gst_paise_check CHECK ((gst_paise >= 0)),
-    CONSTRAINT invoices_status_check CHECK ((status = ANY (ARRAY['open'::text, 'paid'::text, 'void'::text]))),
-    CONSTRAINT invoices_subtotal_paise_check CHECK ((subtotal_paise >= 0)),
-    CONSTRAINT invoices_total_paise_check CHECK ((total_paise >= 0))
-);
-
-ALTER TABLE ONLY public.invoices FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: jobs; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.jobs (
-    id bigint NOT NULL,
-    queue text NOT NULL,
-    kind text NOT NULL,
-    business_id uuid,
-    ordering_key text,
-    entity_key text,
-    entity_version bigint,
-    dedupe_key text,
-    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
-    run_at timestamp with time zone DEFAULT now() NOT NULL,
-    status text DEFAULT 'pending'::text NOT NULL,
-    attempts integer DEFAULT 0 NOT NULL,
-    max_attempts integer DEFAULT 5 NOT NULL,
-    last_error text,
-    locked_by text,
-    lease_until timestamp with time zone,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    finished_at timestamp with time zone,
-    CONSTRAINT jobs_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text, 'cancelled'::text, 'dead'::text])))
-);
-
-
---
--- Name: jobs_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.jobs_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: jobs_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.jobs_id_seq OWNED BY public.jobs.id;
-
-
---
--- Name: knowledge_gaps; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.knowledge_gaps (
+CREATE TABLE chat.knowledge_gaps (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     conversation_id uuid,
@@ -599,14 +985,36 @@ CREATE TABLE public.knowledge_gaps (
     CONSTRAINT knowledge_gaps_status_check CHECK ((status = ANY (ARRAY['open'::text, 'answered'::text, 'dismissed'::text])))
 );
 
-ALTER TABLE ONLY public.knowledge_gaps FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY chat.knowledge_gaps FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: messages; Type: TABLE; Schema: public; Owner: -
+-- Name: learning_observations; Type: TABLE; Schema: chat; Owner: -
 --
 
-CREATE TABLE public.messages (
+CREATE TABLE chat.learning_observations (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    customer_id uuid NOT NULL,
+    handoff_id uuid,
+    reason text,
+    customer_text text NOT NULL,
+    owner_text text NOT NULL,
+    source text NOT NULL,
+    context jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT learning_observations_source_check CHECK ((source = ANY (ARRAY['business_app'::text, 'dashboard'::text])))
+);
+
+ALTER TABLE ONLY chat.learning_observations FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: messages; Type: TABLE; Schema: chat; Owner: -
+--
+
+CREATE TABLE chat.messages (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     conversation_id uuid NOT NULL,
@@ -627,20 +1035,729 @@ CREATE TABLE public.messages (
     delivered_at timestamp with time zone,
     read_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    sent_via text DEFAULT 'api'::text NOT NULL,
     CONSTRAINT messages_direction_check CHECK ((direction = ANY (ARRAY['in'::text, 'out'::text]))),
     CONSTRAINT messages_kind_check CHECK ((kind = ANY (ARRAY['text'::text, 'audio'::text, 'image'::text, 'reaction'::text, 'template'::text, 'other'::text]))),
     CONSTRAINT messages_sender_check CHECK ((sender = ANY (ARRAY['customer'::text, 'ai'::text, 'owner'::text, 'system'::text]))),
+    CONSTRAINT messages_sent_via_check CHECK ((sent_via = ANY (ARRAY['api'::text, 'business_app'::text]))),
     CONSTRAINT messages_status_check CHECK ((status = ANY (ARRAY['received'::text, 'queued'::text, 'sent'::text, 'delivered'::text, 'read'::text, 'failed'::text, 'cancelled'::text])))
 );
 
-ALTER TABLE ONLY public.messages FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY chat.messages FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: negotiations; Type: TABLE; Schema: public; Owner: -
+-- Name: owner_messages; Type: TABLE; Schema: chat; Owner: -
 --
 
-CREATE TABLE public.negotiations (
+CREATE TABLE chat.owner_messages (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    business_user_id uuid NOT NULL,
+    direction text NOT NULL,
+    kind text DEFAULT 'text'::text NOT NULL,
+    purpose text DEFAULT 'chat'::text NOT NULL,
+    template_name text,
+    body text,
+    wa_message_id text,
+    status text DEFAULT 'received'::text NOT NULL,
+    error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    sent_at timestamp with time zone,
+    whatsapp_number_id uuid,
+    params jsonb DEFAULT '[]'::jsonb NOT NULL,
+    language text,
+    CONSTRAINT owner_messages_direction_check CHECK ((direction = ANY (ARRAY['in'::text, 'out'::text]))),
+    CONSTRAINT owner_messages_kind_check CHECK ((kind = ANY (ARRAY['text'::text, 'template'::text, 'audio'::text, 'other'::text]))),
+    CONSTRAINT owner_messages_purpose_check CHECK ((purpose = ANY (ARRAY['chat'::text, 'handoff_alert'::text, 'daily_summary'::text, 'deal_alert'::text, 'disconnect_alert'::text, 'usage_warning'::text, 'setup'::text, 'otp'::text]))),
+    CONSTRAINT owner_messages_status_check CHECK ((status = ANY (ARRAY['received'::text, 'queued'::text, 'sent'::text, 'delivered'::text, 'read'::text, 'failed'::text])))
+);
+
+ALTER TABLE ONLY chat.owner_messages FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: admin_credentials; Type: TABLE; Schema: console; Owner: -
+--
+
+CREATE TABLE console.admin_credentials (
+    account_id uuid NOT NULL,
+    totp_secret_enc bytea,
+    enrolled_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_used_step bigint DEFAULT 0 NOT NULL,
+    failed_attempts integer DEFAULT 0 NOT NULL,
+    locked_until timestamp with time zone,
+    failed_since_login integer DEFAULT 0 NOT NULL,
+    last_failed_at timestamp with time zone,
+    last_login_at timestamp with time zone,
+    last_login_ip text,
+    was_locked boolean DEFAULT false NOT NULL,
+    trusted_devices jsonb DEFAULT '[]'::jsonb NOT NULL,
+    slot smallint NOT NULL,
+    username text,
+    CONSTRAINT admin_credentials_slot_check CHECK ((slot = ANY (ARRAY[1, 2]))),
+    CONSTRAINT admin_credentials_username_check CHECK (((username IS NULL) OR (username ~ '^[a-z0-9._-]{3,32}$'::text)))
+);
+
+
+--
+-- Name: admin_email_codes; Type: TABLE; Schema: console; Owner: -
+--
+
+CREATE TABLE console.admin_email_codes (
+    id bigint NOT NULL,
+    account_id uuid NOT NULL,
+    ticket_id uuid NOT NULL,
+    code_hash text NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    attempts smallint DEFAULT 0 NOT NULL,
+    used_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: admin_email_codes_id_seq; Type: SEQUENCE; Schema: console; Owner: -
+--
+
+CREATE SEQUENCE console.admin_email_codes_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: admin_email_codes_id_seq; Type: SEQUENCE OWNED BY; Schema: console; Owner: -
+--
+
+ALTER SEQUENCE console.admin_email_codes_id_seq OWNED BY console.admin_email_codes.id;
+
+
+--
+-- Name: admin_sessions; Type: TABLE; Schema: console; Owner: -
+--
+
+CREATE TABLE console.admin_sessions (
+    id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    stage text NOT NULL,
+    ip text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    user_agent text,
+    device_label text,
+    device_id text,
+    geo text,
+    network text,
+    method text,
+    step_up_reason text,
+    last_seen_at timestamp with time zone,
+    ended_reason text,
+    usual_network boolean,
+    identity text,
+    risk text,
+    proofs text,
+    reasons text,
+    needs smallint,
+    sent jsonb DEFAULT '{}'::jsonb NOT NULL,
+    city text,
+    region text,
+    language text,
+    CONSTRAINT admin_sessions_ended_reason_check CHECK ((ended_reason = ANY (ARRAY['signed_out'::text, 'revoked'::text, 'revoked_all'::text, 'extended'::text, 'enrolment'::text]))),
+    CONSTRAINT admin_sessions_risk_check CHECK ((risk = ANY (ARRAY['routine'::text, 'elevated'::text, 'high'::text]))),
+    CONSTRAINT admin_sessions_stage_check CHECK ((stage = ANY (ARRAY['ticket'::text, 'session'::text])))
+);
+
+
+--
+-- Name: break_glass_grants; Type: TABLE; Schema: console; Owner: -
+--
+
+CREATE TABLE console.break_glass_grants (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    reason text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    ended_at timestamp with time zone,
+    CONSTRAINT break_glass_grants_reason_check CHECK ((length(btrim(reason)) >= 10))
+);
+
+
+--
+-- Name: business_deletion_approvals; Type: TABLE; Schema: console; Owner: -
+--
+
+CREATE TABLE console.business_deletion_approvals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid,
+    business_name text NOT NULL,
+    reason text NOT NULL,
+    money jsonb DEFAULT '{}'::jsonb NOT NULL,
+    asked_by uuid NOT NULL,
+    asked_by_username text NOT NULL,
+    asked_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    decided_by uuid,
+    decided_by_username text,
+    decided_at timestamp with time zone,
+    note text,
+    executed_at timestamp with time zone,
+    rows_deleted jsonb,
+    CONSTRAINT business_deletion_approvals_check CHECK ((expires_at > asked_at)),
+    CONSTRAINT business_deletion_approvals_check1 CHECK (((status = 'pending'::text) OR (decided_at IS NOT NULL))),
+    CONSTRAINT business_deletion_approvals_check2 CHECK (((status <> 'executed'::text) OR (executed_at IS NOT NULL))),
+    CONSTRAINT business_deletion_approvals_check3 CHECK (((status <> ALL (ARRAY['approved'::text, 'executed'::text])) OR (decided_by IS DISTINCT FROM asked_by) OR (decided_at >= (asked_at + '24:00:00'::interval)))),
+    CONSTRAINT business_deletion_approvals_reason_check CHECK ((char_length(btrim(reason)) >= 10)),
+    CONSTRAINT business_deletion_approvals_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'approved'::text, 'executed'::text, 'refused'::text, 'cancelled'::text, 'expired'::text])))
+);
+
+
+--
+-- Name: accounts; Type: TABLE; Schema: core; Owner: -
+--
+
+CREATE TABLE core.accounts (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    phone text NOT NULL,
+    name text,
+    platform_role text,
+    status text DEFAULT 'active'::text NOT NULL,
+    language text DEFAULT 'en'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_login_at timestamp with time zone,
+    signup_source text,
+    CONSTRAINT accounts_language_check CHECK ((language = ANY (ARRAY['en'::text, 'hi'::text]))),
+    CONSTRAINT accounts_phone_check CHECK ((phone ~ '^\+[1-9][0-9]{7,14}$'::text)),
+    CONSTRAINT accounts_platform_role_check CHECK ((platform_role = 'operator'::text)),
+    CONSTRAINT accounts_status_check CHECK ((status = ANY (ARRAY['active'::text, 'blocked'::text])))
+);
+
+ALTER TABLE ONLY core.accounts FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: business_keys; Type: TABLE; Schema: core; Owner: -
+--
+
+CREATE TABLE core.business_keys (
+    business_id uuid NOT NULL,
+    dek_wrapped bytea NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: business_users; Type: TABLE; Schema: core; Owner: -
+--
+
+CREATE TABLE core.business_users (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    role text DEFAULT 'owner'::text NOT NULL,
+    notify boolean DEFAULT true NOT NULL,
+    last_inbound_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT business_users_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'staff'::text])))
+);
+
+ALTER TABLE ONLY core.business_users FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: businesses; Type: TABLE; Schema: core; Owner: -
+--
+
+CREATE TABLE core.businesses (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    name text NOT NULL,
+    timezone text DEFAULT 'Asia/Kolkata'::text NOT NULL,
+    status text DEFAULT 'onboarding'::text NOT NULL,
+    ai_enabled boolean DEFAULT false NOT NULL,
+    plan text DEFAULT 'pilot'::text NOT NULL,
+    profile jsonb DEFAULT '{}'::jsonb NOT NULL,
+    sales_settings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    conversation_settings jsonb DEFAULT '{}'::jsonb NOT NULL,
+    timing_params jsonb DEFAULT '{}'::jsonb NOT NULL,
+    limits jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    slug text DEFAULT ('b-'::text || substr(replace((gen_random_uuid())::text, '-'::text, ''::text), 1, 12)) NOT NULL,
+    onboarding jsonb DEFAULT '{}'::jsonb NOT NULL,
+    signup_source text,
+    billing_email text,
+    CONSTRAINT businesses_billing_email_check CHECK (((billing_email IS NULL) OR (billing_email ~ '^[^@[:space:],;<>]+@[^@[:space:],;<>]+\.[^@[:space:],;<>]+$'::text))),
+    CONSTRAINT businesses_slug_format CHECK ((slug ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'::text)),
+    CONSTRAINT businesses_status_check CHECK ((status = ANY (ARRAY['onboarding'::text, 'active'::text, 'paused'::text, 'churned'::text])))
+);
+
+ALTER TABLE ONLY core.businesses FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: deletion_requests; Type: TABLE; Schema: core; Owner: -
+--
+
+CREATE TABLE core.deletion_requests (
+    business_id uuid NOT NULL,
+    requested_by uuid,
+    requested_at timestamp with time zone DEFAULT now() NOT NULL,
+    purge_after timestamp with time zone NOT NULL,
+    ai_was_enabled boolean NOT NULL,
+    renews_was boolean NOT NULL
+);
+
+
+--
+-- Name: number_connect_requests; Type: TABLE; Schema: core; Owner: -
+--
+
+CREATE TABLE core.number_connect_requests (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    code text,
+    waba_id text NOT NULL,
+    phone_number_id text NOT NULL,
+    coexistence boolean NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    number_id uuid,
+    error_status integer,
+    error_code text,
+    error_message text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    CONSTRAINT number_connect_requests_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'done'::text, 'failed'::text])))
+);
+
+ALTER TABLE ONLY core.number_connect_requests FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: whatsapp_numbers; Type: TABLE; Schema: core; Owner: -
+--
+
+CREATE TABLE core.whatsapp_numbers (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    channel text DEFAULT 'whatsapp_cloud'::text NOT NULL,
+    phone_number_id text NOT NULL,
+    waba_id text NOT NULL,
+    display_phone text NOT NULL,
+    verified_name text,
+    access_token_enc bytea,
+    coexistence boolean DEFAULT false NOT NULL,
+    status text DEFAULT 'connected'::text NOT NULL,
+    quality_rating text,
+    status_reason text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    removed_at timestamp with time zone,
+    CONSTRAINT whatsapp_numbers_channel_check CHECK ((channel = ANY (ARRAY['whatsapp_cloud'::text, 'simulator'::text]))),
+    CONSTRAINT whatsapp_numbers_quality_rating_check CHECK ((quality_rating = ANY (ARRAY['green'::text, 'yellow'::text, 'red'::text]))),
+    CONSTRAINT whatsapp_numbers_removed_is_disconnected CHECK (((removed_at IS NULL) OR (status = 'disconnected'::text))),
+    CONSTRAINT whatsapp_numbers_status_check CHECK ((status = ANY (ARRAY['connected'::text, 'disconnected'::text, 'restricted'::text])))
+);
+
+ALTER TABLE ONLY core.whatsapp_numbers FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: alert_deliveries; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.alert_deliveries (
+    id bigint NOT NULL,
+    alert_id bigint,
+    kind text NOT NULL,
+    severity text NOT NULL,
+    sink text NOT NULL,
+    ok boolean NOT NULL,
+    provider_ref text,
+    error text,
+    items integer DEFAULT 1 NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT alert_deliveries_kind_check CHECK ((kind = ANY (ARRAY['alert'::text, 'digest'::text, 'recovery'::text])))
+);
+
+
+--
+-- Name: alert_deliveries_id_seq; Type: SEQUENCE; Schema: infra; Owner: -
+--
+
+CREATE SEQUENCE infra.alert_deliveries_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: alert_deliveries_id_seq; Type: SEQUENCE OWNED BY; Schema: infra; Owner: -
+--
+
+ALTER SEQUENCE infra.alert_deliveries_id_seq OWNED BY infra.alert_deliveries.id;
+
+
+--
+-- Name: channel_events; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.channel_events (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    number_id uuid NOT NULL,
+    webhook_event_id bigint,
+    ordinal integer DEFAULT 0 NOT NULL,
+    kind text NOT NULL,
+    event jsonb NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    handled_at timestamp with time zone,
+    CONSTRAINT channel_events_kind_check CHECK ((kind = ANY (ARRAY['inbound'::text, 'echo'::text, 'status'::text, 'account'::text]))),
+    CONSTRAINT channel_events_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'done'::text])))
+);
+
+ALTER TABLE ONLY infra.channel_events FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: heartbeats; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.heartbeats (
+    unit text NOT NULL,
+    role text NOT NULL,
+    instance text NOT NULL,
+    started_at timestamp with time zone DEFAULT now() NOT NULL,
+    last_seen_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: idempotency_keys; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.idempotency_keys (
+    business_id uuid NOT NULL,
+    key text NOT NULL,
+    request_hash text NOT NULL,
+    status integer NOT NULL,
+    response jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+ALTER TABLE ONLY infra.idempotency_keys FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: jobs; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.jobs (
+    id bigint NOT NULL,
+    queue text NOT NULL,
+    kind text NOT NULL,
+    business_id uuid,
+    ordering_key text,
+    entity_key text,
+    entity_version bigint,
+    dedupe_key text,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    run_at timestamp with time zone DEFAULT now() NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    max_attempts integer DEFAULT 5 NOT NULL,
+    last_error text,
+    locked_by text,
+    lease_until timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    finished_at timestamp with time zone,
+    claim_token bigint DEFAULT 0 NOT NULL,
+    CONSTRAINT jobs_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'running'::text, 'done'::text, 'cancelled'::text, 'dead'::text])))
+);
+
+
+--
+-- Name: jobs_id_seq; Type: SEQUENCE; Schema: infra; Owner: -
+--
+
+CREATE SEQUENCE infra.jobs_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: jobs_id_seq; Type: SEQUENCE OWNED BY; Schema: infra; Owner: -
+--
+
+ALTER SEQUENCE infra.jobs_id_seq OWNED BY infra.jobs.id;
+
+
+--
+-- Name: mail_outbox; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.mail_outbox (
+    id bigint NOT NULL,
+    business_id uuid NOT NULL,
+    template text NOT NULL,
+    purpose text NOT NULL,
+    data jsonb DEFAULT '{}'::jsonb NOT NULL,
+    dedupe_key text NOT NULL,
+    status text DEFAULT 'pending'::text NOT NULL,
+    attempts integer DEFAULT 0 NOT NULL,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    provider_ref text,
+    error text,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    sent_at timestamp with time zone,
+    CONSTRAINT mail_outbox_purpose_check CHECK ((purpose = ANY (ARRAY['billing'::text, 'support'::text, 'account'::text, 'updates'::text, 'codes'::text]))),
+    CONSTRAINT mail_outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'sent'::text, 'failed'::text, 'skipped'::text])))
+);
+
+
+--
+-- Name: mail_outbox_id_seq; Type: SEQUENCE; Schema: infra; Owner: -
+--
+
+CREATE SEQUENCE infra.mail_outbox_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: mail_outbox_id_seq; Type: SEQUENCE OWNED BY; Schema: infra; Owner: -
+--
+
+ALTER SEQUENCE infra.mail_outbox_id_seq OWNED BY infra.mail_outbox.id;
+
+
+--
+-- Name: operator_alerts; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.operator_alerts (
+    id bigint NOT NULL,
+    business_id uuid,
+    severity text DEFAULT 'medium'::text NOT NULL,
+    kind text NOT NULL,
+    message text NOT NULL,
+    detail jsonb DEFAULT '{}'::jsonb NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    resolved_at timestamp with time zone,
+    notified_at timestamp with time zone,
+    notify_attempts integer DEFAULT 0 NOT NULL,
+    notify_error text,
+    dedup_key text DEFAULT ''::text NOT NULL,
+    occurrences integer DEFAULT 1 NOT NULL,
+    last_seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    notified_occurrences integer DEFAULT 0 NOT NULL,
+    recovery_notified_at timestamp with time zone,
+    CONSTRAINT operator_alerts_severity_check CHECK ((severity = ANY (ARRAY['low'::text, 'medium'::text, 'high'::text, 'critical'::text])))
+);
+
+
+--
+-- Name: operator_alerts_id_seq; Type: SEQUENCE; Schema: infra; Owner: -
+--
+
+CREATE SEQUENCE infra.operator_alerts_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: operator_alerts_id_seq; Type: SEQUENCE OWNED BY; Schema: infra; Owner: -
+--
+
+ALTER SEQUENCE infra.operator_alerts_id_seq OWNED BY infra.operator_alerts.id;
+
+
+--
+-- Name: outbox; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.outbox (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid,
+    event_type text NOT NULL,
+    schema_version integer DEFAULT 1 NOT NULL,
+    ordering_key text,
+    entity_key text,
+    entity_version bigint,
+    run_at timestamp with time zone DEFAULT now() NOT NULL,
+    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
+    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
+    published_at timestamp with time zone,
+    seq bigint NOT NULL
+);
+
+ALTER TABLE ONLY infra.outbox FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: outbox_seq_seq; Type: SEQUENCE; Schema: infra; Owner: -
+--
+
+CREATE SEQUENCE infra.outbox_seq_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: outbox_seq_seq; Type: SEQUENCE OWNED BY; Schema: infra; Owner: -
+--
+
+ALTER SEQUENCE infra.outbox_seq_seq OWNED BY infra.outbox.seq;
+
+
+--
+-- Name: rate_buckets; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.rate_buckets (
+    key text NOT NULL,
+    tokens double precision NOT NULL,
+    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
+);
+
+
+--
+-- Name: sim_messages; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.sim_messages (
+    id bigint NOT NULL,
+    phone text NOT NULL,
+    business_phone text NOT NULL,
+    direction text NOT NULL,
+    kind text DEFAULT 'text'::text NOT NULL,
+    body text,
+    template_name text,
+    wa_message_id text,
+    reaction_to text,
+    status text DEFAULT 'sent'::text NOT NULL,
+    typing boolean DEFAULT false NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT sim_messages_direction_check CHECK ((direction = ANY (ARRAY['to_user'::text, 'from_user'::text])))
+);
+
+
+--
+-- Name: sim_messages_id_seq; Type: SEQUENCE; Schema: infra; Owner: -
+--
+
+CREATE SEQUENCE infra.sim_messages_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: sim_messages_id_seq; Type: SEQUENCE OWNED BY; Schema: infra; Owner: -
+--
+
+ALTER SEQUENCE infra.sim_messages_id_seq OWNED BY infra.sim_messages.id;
+
+
+--
+-- Name: webhook_events; Type: TABLE; Schema: infra; Owner: -
+--
+
+CREATE TABLE infra.webhook_events (
+    id bigint NOT NULL,
+    received_at timestamp with time zone DEFAULT now() NOT NULL,
+    source text DEFAULT 'whatsapp_cloud'::text NOT NULL,
+    signature_valid boolean NOT NULL,
+    payload jsonb,
+    processed_at timestamp with time zone,
+    error text,
+    raw_body bytea,
+    signature text
+);
+
+
+--
+-- Name: webhook_events_id_seq; Type: SEQUENCE; Schema: infra; Owner: -
+--
+
+CREATE SEQUENCE infra.webhook_events_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
+
+
+--
+-- Name: webhook_events_id_seq; Type: SEQUENCE OWNED BY; Schema: infra; Owner: -
+--
+
+ALTER SEQUENCE infra.webhook_events_id_seq OWNED BY infra.webhook_events.id;
+
+
+--
+-- Name: schema_migrations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.schema_migrations (
+    version text NOT NULL,
+    checksum text NOT NULL,
+    applied_at timestamp with time zone DEFAULT now() NOT NULL
+);
+
+
+--
+-- Name: deals; Type: TABLE; Schema: sales; Owner: -
+--
+
+CREATE TABLE sales.deals (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    business_id uuid NOT NULL,
+    conversation_id uuid NOT NULL,
+    kind text NOT NULL,
+    items jsonb DEFAULT '[]'::jsonb NOT NULL,
+    details jsonb DEFAULT '{}'::jsonb NOT NULL,
+    value numeric(12,2),
+    status text DEFAULT 'pending'::text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    closed_at timestamp with time zone,
+    closed_by uuid,
+    CONSTRAINT deals_kind_check CHECK ((kind = ANY (ARRAY['order'::text, 'visit'::text]))),
+    CONSTRAINT deals_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'won'::text, 'lost'::text])))
+);
+
+ALTER TABLE ONLY sales.deals FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: negotiations; Type: TABLE; Schema: sales; Owner: -
+--
+
+CREATE TABLE sales.negotiations (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     conversation_id uuid NOT NULL,
@@ -658,14 +1775,14 @@ CREATE TABLE public.negotiations (
     CONSTRAINT negotiations_status_check CHECK ((status = ANY (ARRAY['open'::text, 'agreed'::text, 'declined'::text, 'handed_off'::text])))
 );
 
-ALTER TABLE ONLY public.negotiations FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY sales.negotiations FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: offers; Type: TABLE; Schema: public; Owner: -
+-- Name: offers; Type: TABLE; Schema: sales; Owner: -
 --
 
-CREATE TABLE public.offers (
+CREATE TABLE sales.offers (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     variant_id uuid,
@@ -688,157 +1805,14 @@ CREATE TABLE public.offers (
     CONSTRAINT offers_value_check CHECK (((value IS NULL) OR (value >= (0)::numeric)))
 );
 
-ALTER TABLE ONLY public.offers FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY sales.offers FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: operator_alerts; Type: TABLE; Schema: public; Owner: -
+-- Name: price_floors; Type: TABLE; Schema: sales; Owner: -
 --
 
-CREATE TABLE public.operator_alerts (
-    id bigint NOT NULL,
-    business_id uuid,
-    severity text DEFAULT 'warning'::text NOT NULL,
-    kind text NOT NULL,
-    message text NOT NULL,
-    detail jsonb DEFAULT '{}'::jsonb NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    resolved_at timestamp with time zone,
-    notified_at timestamp with time zone,
-    notify_attempts integer DEFAULT 0 NOT NULL,
-    notify_error text,
-    CONSTRAINT operator_alerts_severity_check CHECK ((severity = ANY (ARRAY['info'::text, 'warning'::text, 'critical'::text])))
-);
-
-
---
--- Name: operator_alerts_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.operator_alerts_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: operator_alerts_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.operator_alerts_id_seq OWNED BY public.operator_alerts.id;
-
-
---
--- Name: otp_challenges; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.otp_challenges (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    phone text NOT NULL,
-    code_hash text NOT NULL,
-    expires_at timestamp with time zone NOT NULL,
-    attempts integer DEFAULT 0 NOT NULL,
-    consumed_at timestamp with time zone,
-    ip text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-
---
--- Name: outbox; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.outbox (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid,
-    event_type text NOT NULL,
-    schema_version integer DEFAULT 1 NOT NULL,
-    ordering_key text,
-    entity_key text,
-    entity_version bigint,
-    run_at timestamp with time zone DEFAULT now() NOT NULL,
-    payload jsonb DEFAULT '{}'::jsonb NOT NULL,
-    occurred_at timestamp with time zone DEFAULT now() NOT NULL,
-    published_at timestamp with time zone,
-    seq bigint NOT NULL
-);
-
-ALTER TABLE ONLY public.outbox FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: outbox_seq_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.outbox_seq_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: outbox_seq_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.outbox_seq_seq OWNED BY public.outbox.seq;
-
-
---
--- Name: owner_messages; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.owner_messages (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    business_user_id uuid NOT NULL,
-    direction text NOT NULL,
-    kind text DEFAULT 'text'::text NOT NULL,
-    purpose text DEFAULT 'chat'::text NOT NULL,
-    template_name text,
-    body text,
-    wa_message_id text,
-    status text DEFAULT 'received'::text NOT NULL,
-    error text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    sent_at timestamp with time zone,
-    CONSTRAINT owner_messages_direction_check CHECK ((direction = ANY (ARRAY['in'::text, 'out'::text]))),
-    CONSTRAINT owner_messages_kind_check CHECK ((kind = ANY (ARRAY['text'::text, 'template'::text, 'audio'::text, 'other'::text]))),
-    CONSTRAINT owner_messages_purpose_check CHECK ((purpose = ANY (ARRAY['chat'::text, 'handoff_alert'::text, 'daily_summary'::text, 'deal_alert'::text, 'disconnect_alert'::text, 'setup'::text, 'otp'::text]))),
-    CONSTRAINT owner_messages_status_check CHECK ((status = ANY (ARRAY['received'::text, 'queued'::text, 'sent'::text, 'delivered'::text, 'read'::text, 'failed'::text])))
-);
-
-ALTER TABLE ONLY public.owner_messages FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: payments; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.payments (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    invoice_id uuid NOT NULL,
-    provider text NOT NULL,
-    provider_ref text NOT NULL,
-    amount_paise bigint NOT NULL,
-    status text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT payments_amount_paise_check CHECK ((amount_paise >= 0)),
-    CONSTRAINT payments_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'succeeded'::text, 'failed'::text])))
-);
-
-ALTER TABLE ONLY public.payments FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: price_floors; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.price_floors (
+CREATE TABLE sales.price_floors (
     variant_id uuid NOT NULL,
     business_id uuid NOT NULL,
     floor_price numeric(12,2) NOT NULL,
@@ -846,119 +1820,14 @@ CREATE TABLE public.price_floors (
     CONSTRAINT price_floors_floor_price_check CHECK ((floor_price >= (0)::numeric))
 );
 
-ALTER TABLE ONLY public.price_floors FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY sales.price_floors FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: rate_buckets; Type: TABLE; Schema: public; Owner: -
+-- Name: support_attachments; Type: TABLE; Schema: support; Owner: -
 --
 
-CREATE TABLE public.rate_buckets (
-    key text NOT NULL,
-    tokens double precision NOT NULL,
-    updated_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL
-);
-
-
---
--- Name: schema_migrations; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.schema_migrations (
-    version text NOT NULL,
-    checksum text NOT NULL,
-    applied_at timestamp with time zone DEFAULT now() NOT NULL
-);
-
-
---
--- Name: sim_messages; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.sim_messages (
-    id bigint NOT NULL,
-    phone text NOT NULL,
-    business_phone text NOT NULL,
-    direction text NOT NULL,
-    kind text DEFAULT 'text'::text NOT NULL,
-    body text,
-    template_name text,
-    wa_message_id text,
-    reaction_to text,
-    status text DEFAULT 'sent'::text NOT NULL,
-    typing boolean DEFAULT false NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT sim_messages_direction_check CHECK ((direction = ANY (ARRAY['to_user'::text, 'from_user'::text])))
-);
-
-
---
--- Name: sim_messages_id_seq; Type: SEQUENCE; Schema: public; Owner: -
---
-
-CREATE SEQUENCE public.sim_messages_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
-
-
---
--- Name: sim_messages_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
---
-
-ALTER SEQUENCE public.sim_messages_id_seq OWNED BY public.sim_messages.id;
-
-
---
--- Name: style_examples; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.style_examples (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    situation text NOT NULL,
-    customer_text text,
-    owner_reply text NOT NULL,
-    source text DEFAULT 'manual'::text NOT NULL,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT style_examples_source_check CHECK ((source = ANY (ARRAY['manual'::text, 'learned'::text])))
-);
-
-ALTER TABLE ONLY public.style_examples FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: subscriptions; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.subscriptions (
-    business_id uuid NOT NULL,
-    plan text NOT NULL,
-    status text NOT NULL,
-    billing_interval text DEFAULT 'month'::text NOT NULL,
-    trial_ends_at timestamp with time zone,
-    current_period_start timestamp with time zone,
-    current_period_end timestamp with time zone,
-    cancel_at_period_end boolean DEFAULT false NOT NULL,
-    pending_plan text,
-    pending_interval text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT subscriptions_billing_interval_check CHECK ((billing_interval = ANY (ARRAY['month'::text, 'year'::text]))),
-    CONSTRAINT subscriptions_pending_interval_check CHECK ((pending_interval = ANY (ARRAY['month'::text, 'year'::text]))),
-    CONSTRAINT subscriptions_status_check CHECK ((status = ANY (ARRAY['trialing'::text, 'active'::text, 'past_due'::text, 'canceled'::text, 'pilot'::text])))
-);
-
-ALTER TABLE ONLY public.subscriptions FORCE ROW LEVEL SECURITY;
-
-
---
--- Name: support_attachments; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.support_attachments (
+CREATE TABLE support.support_attachments (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     ticket_id uuid NOT NULL,
@@ -971,14 +1840,14 @@ CREATE TABLE public.support_attachments (
     CONSTRAINT support_attachments_size_bytes_check CHECK (((size_bytes >= 1) AND (size_bytes <= 3145728)))
 );
 
-ALTER TABLE ONLY public.support_attachments FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY support.support_attachments FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: support_messages; Type: TABLE; Schema: public; Owner: -
+-- Name: support_messages; Type: TABLE; Schema: support; Owner: -
 --
 
-CREATE TABLE public.support_messages (
+CREATE TABLE support.support_messages (
     id bigint NOT NULL,
     business_id uuid NOT NULL,
     ticket_id uuid NOT NULL,
@@ -990,14 +1859,14 @@ CREATE TABLE public.support_messages (
     CONSTRAINT support_messages_body_check CHECK (((length(body) >= 1) AND (length(body) <= 4000)))
 );
 
-ALTER TABLE ONLY public.support_messages FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY support.support_messages FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: support_messages_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: support_messages_id_seq; Type: SEQUENCE; Schema: support; Owner: -
 --
 
-CREATE SEQUENCE public.support_messages_id_seq
+CREATE SEQUENCE support.support_messages_id_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -1006,17 +1875,17 @@ CREATE SEQUENCE public.support_messages_id_seq
 
 
 --
--- Name: support_messages_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+-- Name: support_messages_id_seq; Type: SEQUENCE OWNED BY; Schema: support; Owner: -
 --
 
-ALTER SEQUENCE public.support_messages_id_seq OWNED BY public.support_messages.id;
+ALTER SEQUENCE support.support_messages_id_seq OWNED BY support.support_messages.id;
 
 
 --
--- Name: support_tickets; Type: TABLE; Schema: public; Owner: -
+-- Name: support_tickets; Type: TABLE; Schema: support; Owner: -
 --
 
-CREATE TABLE public.support_tickets (
+CREATE TABLE support.support_tickets (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
     number bigint NOT NULL,
@@ -1031,15 +1900,15 @@ CREATE TABLE public.support_tickets (
     CONSTRAINT support_tickets_subject_check CHECK (((length(subject) >= 1) AND (length(subject) <= 160)))
 );
 
-ALTER TABLE ONLY public.support_tickets FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY support.support_tickets FORCE ROW LEVEL SECURITY;
 
 
 --
--- Name: support_tickets_number_seq; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: support_tickets_number_seq; Type: SEQUENCE; Schema: support; Owner: -
 --
 
-ALTER TABLE public.support_tickets ALTER COLUMN number ADD GENERATED ALWAYS AS IDENTITY (
-    SEQUENCE NAME public.support_tickets_number_seq
+ALTER TABLE support.support_tickets ALTER COLUMN number ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME support.support_tickets_number_seq
     START WITH 1
     INCREMENT BY 1
     NO MINVALUE
@@ -1049,527 +1918,680 @@ ALTER TABLE public.support_tickets ALTER COLUMN number ADD GENERATED ALWAYS AS I
 
 
 --
--- Name: turns; Type: TABLE; Schema: public; Owner: -
+-- Name: audit_log id; Type: DEFAULT; Schema: audit; Owner: -
 --
 
-CREATE TABLE public.turns (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    conversation_id uuid NOT NULL,
-    conversation_version bigint NOT NULL,
-    inbound_message_ids uuid[] DEFAULT '{}'::uuid[] NOT NULL,
-    status text DEFAULT 'planned'::text NOT NULL,
-    decision jsonb DEFAULT '{}'::jsonb NOT NULL,
-    signals jsonb DEFAULT '{}'::jsonb NOT NULL,
-    model text,
-    prompt_versions jsonb DEFAULT '{}'::jsonb NOT NULL,
-    input_tokens integer,
-    output_tokens integer,
-    cost_micros bigint,
-    latency_ms integer,
-    error text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    completed_at timestamp with time zone,
-    CONSTRAINT turns_status_check CHECK ((status = ANY (ARRAY['planned'::text, 'sent'::text, 'cancelled'::text, 'failed'::text])))
-);
-
-ALTER TABLE ONLY public.turns FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY audit.audit_log ALTER COLUMN id SET DEFAULT nextval('audit.audit_log_id_seq'::regclass);
 
 
 --
--- Name: webhook_events; Type: TABLE; Schema: public; Owner: -
+-- Name: platform_audit_log id; Type: DEFAULT; Schema: audit; Owner: -
 --
 
-CREATE TABLE public.webhook_events (
-    id bigint NOT NULL,
-    received_at timestamp with time zone DEFAULT now() NOT NULL,
-    source text DEFAULT 'whatsapp_cloud'::text NOT NULL,
-    signature_valid boolean NOT NULL,
-    payload jsonb,
-    processed_at timestamp with time zone,
-    error text,
-    raw_body bytea,
-    signature text
-);
+ALTER TABLE ONLY audit.platform_audit_log ALTER COLUMN id SET DEFAULT nextval('audit.platform_audit_log_id_seq'::regclass);
 
 
 --
--- Name: webhook_events_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+-- Name: admin_email_codes id; Type: DEFAULT; Schema: console; Owner: -
 --
 
-CREATE SEQUENCE public.webhook_events_id_seq
-    START WITH 1
-    INCREMENT BY 1
-    NO MINVALUE
-    NO MAXVALUE
-    CACHE 1;
+ALTER TABLE ONLY console.admin_email_codes ALTER COLUMN id SET DEFAULT nextval('console.admin_email_codes_id_seq'::regclass);
 
 
 --
--- Name: webhook_events_id_seq; Type: SEQUENCE OWNED BY; Schema: public; Owner: -
+-- Name: alert_deliveries id; Type: DEFAULT; Schema: infra; Owner: -
 --
 
-ALTER SEQUENCE public.webhook_events_id_seq OWNED BY public.webhook_events.id;
-
-
---
--- Name: whatsapp_numbers; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE public.whatsapp_numbers (
-    id uuid DEFAULT gen_random_uuid() NOT NULL,
-    business_id uuid NOT NULL,
-    channel text DEFAULT 'whatsapp_cloud'::text NOT NULL,
-    phone_number_id text NOT NULL,
-    waba_id text NOT NULL,
-    display_phone text NOT NULL,
-    verified_name text,
-    access_token_enc bytea,
-    coexistence boolean DEFAULT false NOT NULL,
-    status text DEFAULT 'connected'::text NOT NULL,
-    quality_rating text,
-    status_reason text,
-    created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL,
-    CONSTRAINT whatsapp_numbers_channel_check CHECK ((channel = ANY (ARRAY['whatsapp_cloud'::text, 'simulator'::text]))),
-    CONSTRAINT whatsapp_numbers_quality_rating_check CHECK ((quality_rating = ANY (ARRAY['green'::text, 'yellow'::text, 'red'::text]))),
-    CONSTRAINT whatsapp_numbers_status_check CHECK ((status = ANY (ARRAY['connected'::text, 'disconnected'::text, 'restricted'::text])))
-);
-
-ALTER TABLE ONLY public.whatsapp_numbers FORCE ROW LEVEL SECURITY;
+ALTER TABLE ONLY infra.alert_deliveries ALTER COLUMN id SET DEFAULT nextval('infra.alert_deliveries_id_seq'::regclass);
 
 
 --
--- Name: audit_log id; Type: DEFAULT; Schema: public; Owner: -
+-- Name: jobs id; Type: DEFAULT; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.audit_log ALTER COLUMN id SET DEFAULT nextval('public.audit_log_id_seq'::regclass);
-
-
---
--- Name: jobs id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.jobs ALTER COLUMN id SET DEFAULT nextval('public.jobs_id_seq'::regclass);
+ALTER TABLE ONLY infra.jobs ALTER COLUMN id SET DEFAULT nextval('infra.jobs_id_seq'::regclass);
 
 
 --
--- Name: operator_alerts id; Type: DEFAULT; Schema: public; Owner: -
+-- Name: mail_outbox id; Type: DEFAULT; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.operator_alerts ALTER COLUMN id SET DEFAULT nextval('public.operator_alerts_id_seq'::regclass);
-
-
---
--- Name: outbox seq; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.outbox ALTER COLUMN seq SET DEFAULT nextval('public.outbox_seq_seq'::regclass);
+ALTER TABLE ONLY infra.mail_outbox ALTER COLUMN id SET DEFAULT nextval('infra.mail_outbox_id_seq'::regclass);
 
 
 --
--- Name: sim_messages id; Type: DEFAULT; Schema: public; Owner: -
+-- Name: operator_alerts id; Type: DEFAULT; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.sim_messages ALTER COLUMN id SET DEFAULT nextval('public.sim_messages_id_seq'::regclass);
-
-
---
--- Name: support_messages id; Type: DEFAULT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.support_messages ALTER COLUMN id SET DEFAULT nextval('public.support_messages_id_seq'::regclass);
+ALTER TABLE ONLY infra.operator_alerts ALTER COLUMN id SET DEFAULT nextval('infra.operator_alerts_id_seq'::regclass);
 
 
 --
--- Name: webhook_events id; Type: DEFAULT; Schema: public; Owner: -
+-- Name: outbox seq; Type: DEFAULT; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.webhook_events ALTER COLUMN id SET DEFAULT nextval('public.webhook_events_id_seq'::regclass);
-
-
---
--- Name: accounts accounts_phone_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.accounts
-    ADD CONSTRAINT accounts_phone_key UNIQUE (phone);
+ALTER TABLE ONLY infra.outbox ALTER COLUMN seq SET DEFAULT nextval('infra.outbox_seq_seq'::regclass);
 
 
 --
--- Name: accounts accounts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: sim_messages id; Type: DEFAULT; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.accounts
-    ADD CONSTRAINT accounts_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY infra.sim_messages ALTER COLUMN id SET DEFAULT nextval('infra.sim_messages_id_seq'::regclass);
 
 
 --
--- Name: audit_log audit_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: webhook_events id; Type: DEFAULT; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.audit_log
+ALTER TABLE ONLY infra.webhook_events ALTER COLUMN id SET DEFAULT nextval('infra.webhook_events_id_seq'::regclass);
+
+
+--
+-- Name: support_messages id; Type: DEFAULT; Schema: support; Owner: -
+--
+
+ALTER TABLE ONLY support.support_messages ALTER COLUMN id SET DEFAULT nextval('support.support_messages_id_seq'::regclass);
+
+
+--
+-- Name: agent_runs agent_runs_pkey; Type: CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.agent_runs
+    ADD CONSTRAINT agent_runs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: agent_timers agent_timers_pkey; Type: CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.agent_timers
+    ADD CONSTRAINT agent_timers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: ai_steps ai_steps_pkey; Type: CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.ai_steps
+    ADD CONSTRAINT ai_steps_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: style_examples style_examples_pkey; Type: CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.style_examples
+    ADD CONSTRAINT style_examples_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: turns turns_business_id_id_key; Type: CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.turns
+    ADD CONSTRAINT turns_business_id_id_key UNIQUE (business_id, id);
+
+
+--
+-- Name: turns turns_pkey; Type: CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.turns
+    ADD CONSTRAINT turns_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: audit_log audit_log_pkey; Type: CONSTRAINT; Schema: audit; Owner: -
+--
+
+ALTER TABLE ONLY audit.audit_log
     ADD CONSTRAINT audit_log_pkey PRIMARY KEY (id);
 
 
 --
--- Name: auth_sessions auth_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: platform_audit_log platform_audit_log_pkey; Type: CONSTRAINT; Schema: audit; Owner: -
 --
 
-ALTER TABLE ONLY public.auth_sessions
+ALTER TABLE ONLY audit.platform_audit_log
+    ADD CONSTRAINT platform_audit_log_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: auth_sessions auth_sessions_pkey; Type: CONSTRAINT; Schema: auth; Owner: -
+--
+
+ALTER TABLE ONLY auth.auth_sessions
     ADD CONSTRAINT auth_sessions_pkey PRIMARY KEY (id);
 
 
 --
--- Name: auth_sessions auth_sessions_refresh_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: auth_sessions auth_sessions_refresh_hash_key; Type: CONSTRAINT; Schema: auth; Owner: -
 --
 
-ALTER TABLE ONLY public.auth_sessions
+ALTER TABLE ONLY auth.auth_sessions
     ADD CONSTRAINT auth_sessions_refresh_hash_key UNIQUE (refresh_hash);
 
 
 --
--- Name: business_keys business_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: email_verifications email_verifications_pkey; Type: CONSTRAINT; Schema: auth; Owner: -
 --
 
-ALTER TABLE ONLY public.business_keys
-    ADD CONSTRAINT business_keys_pkey PRIMARY KEY (business_id);
-
-
---
--- Name: business_users business_users_business_id_account_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.business_users
-    ADD CONSTRAINT business_users_business_id_account_id_key UNIQUE (business_id, account_id);
+ALTER TABLE ONLY auth.email_verifications
+    ADD CONSTRAINT email_verifications_pkey PRIMARY KEY (id);
 
 
 --
--- Name: business_users business_users_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: otp_challenges otp_challenges_pkey; Type: CONSTRAINT; Schema: auth; Owner: -
 --
 
-ALTER TABLE ONLY public.business_users
-    ADD CONSTRAINT business_users_business_id_id_key UNIQUE (business_id, id);
-
-
---
--- Name: business_users business_users_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.business_users
-    ADD CONSTRAINT business_users_pkey PRIMARY KEY (id);
-
-
---
--- Name: businesses businesses_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.businesses
-    ADD CONSTRAINT businesses_pkey PRIMARY KEY (id);
-
-
---
--- Name: config_proposals config_proposals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.config_proposals
-    ADD CONSTRAINT config_proposals_pkey PRIMARY KEY (id);
-
-
---
--- Name: conversations conversations_business_id_customer_id_whatsapp_number_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.conversations
-    ADD CONSTRAINT conversations_business_id_customer_id_whatsapp_number_id_key UNIQUE (business_id, customer_id, whatsapp_number_id);
-
-
---
--- Name: conversations conversations_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.conversations
-    ADD CONSTRAINT conversations_business_id_id_key UNIQUE (business_id, id);
-
-
---
--- Name: conversations conversations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.conversations
-    ADD CONSTRAINT conversations_pkey PRIMARY KEY (id);
-
-
---
--- Name: customers customers_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customers
-    ADD CONSTRAINT customers_business_id_id_key UNIQUE (business_id, id);
-
-
---
--- Name: customers customers_business_id_wa_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customers
-    ADD CONSTRAINT customers_business_id_wa_id_key UNIQUE (business_id, wa_id);
-
-
---
--- Name: customers customers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.customers
-    ADD CONSTRAINT customers_pkey PRIMARY KEY (id);
-
-
---
--- Name: deals deals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.deals
-    ADD CONSTRAINT deals_pkey PRIMARY KEY (id);
-
-
---
--- Name: handoffs handoffs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.handoffs
-    ADD CONSTRAINT handoffs_pkey PRIMARY KEY (id);
-
-
---
--- Name: idempotency_keys idempotency_keys_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.idempotency_keys
-    ADD CONSTRAINT idempotency_keys_pkey PRIMARY KEY (business_id, key);
-
-
---
--- Name: invoices invoices_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.invoices
-    ADD CONSTRAINT invoices_business_id_id_key UNIQUE (business_id, id);
-
-
---
--- Name: invoices invoices_number_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.invoices
-    ADD CONSTRAINT invoices_number_key UNIQUE (number);
-
-
---
--- Name: invoices invoices_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.invoices
-    ADD CONSTRAINT invoices_pkey PRIMARY KEY (id);
-
-
---
--- Name: jobs jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.jobs
-    ADD CONSTRAINT jobs_pkey PRIMARY KEY (id);
-
-
---
--- Name: knowledge_gaps knowledge_gaps_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.knowledge_gaps
-    ADD CONSTRAINT knowledge_gaps_pkey PRIMARY KEY (id);
-
-
---
--- Name: messages messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.messages
-    ADD CONSTRAINT messages_pkey PRIMARY KEY (id);
-
-
---
--- Name: messages messages_wa_message_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.messages
-    ADD CONSTRAINT messages_wa_message_id_key UNIQUE (wa_message_id);
-
-
---
--- Name: negotiations negotiations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.negotiations
-    ADD CONSTRAINT negotiations_pkey PRIMARY KEY (id);
-
-
---
--- Name: offers offers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.offers
-    ADD CONSTRAINT offers_pkey PRIMARY KEY (id);
-
-
---
--- Name: offers offers_value_positive; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.offers
-    ADD CONSTRAINT offers_value_positive CHECK (((value IS NULL) OR (value > (0)::numeric))) NOT VALID;
-
-
---
--- Name: operator_alerts operator_alerts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.operator_alerts
-    ADD CONSTRAINT operator_alerts_pkey PRIMARY KEY (id);
-
-
---
--- Name: otp_challenges otp_challenges_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.otp_challenges
+ALTER TABLE ONLY auth.otp_challenges
     ADD CONSTRAINT otp_challenges_pkey PRIMARY KEY (id);
 
 
 --
--- Name: outbox outbox_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: otp_deliveries otp_deliveries_pkey; Type: CONSTRAINT; Schema: auth; Owner: -
 --
 
-ALTER TABLE ONLY public.outbox
-    ADD CONSTRAINT outbox_pkey PRIMARY KEY (id);
-
-
---
--- Name: owner_messages owner_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.owner_messages
-    ADD CONSTRAINT owner_messages_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY auth.otp_deliveries
+    ADD CONSTRAINT otp_deliveries_pkey PRIMARY KEY (id);
 
 
 --
--- Name: owner_messages owner_messages_wa_message_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: invoices invoices_business_id_id_key; Type: CONSTRAINT; Schema: billing; Owner: -
 --
 
-ALTER TABLE ONLY public.owner_messages
-    ADD CONSTRAINT owner_messages_wa_message_id_key UNIQUE (wa_message_id);
+ALTER TABLE ONLY billing.invoices
+    ADD CONSTRAINT invoices_business_id_id_key UNIQUE (business_id, id);
 
 
 --
--- Name: payments payments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: invoices invoices_number_key; Type: CONSTRAINT; Schema: billing; Owner: -
 --
 
-ALTER TABLE ONLY public.payments
+ALTER TABLE ONLY billing.invoices
+    ADD CONSTRAINT invoices_number_key UNIQUE (number);
+
+
+--
+-- Name: invoices invoices_pkey; Type: CONSTRAINT; Schema: billing; Owner: -
+--
+
+ALTER TABLE ONLY billing.invoices
+    ADD CONSTRAINT invoices_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: payments payments_pkey; Type: CONSTRAINT; Schema: billing; Owner: -
+--
+
+ALTER TABLE ONLY billing.payments
     ADD CONSTRAINT payments_pkey PRIMARY KEY (id);
 
 
 --
--- Name: payments payments_provider_provider_ref_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: payments payments_provider_provider_ref_key; Type: CONSTRAINT; Schema: billing; Owner: -
 --
 
-ALTER TABLE ONLY public.payments
+ALTER TABLE ONLY billing.payments
     ADD CONSTRAINT payments_provider_provider_ref_key UNIQUE (provider, provider_ref);
 
 
 --
--- Name: price_floors price_floors_floor_positive; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+-- Name: plan_limits plan_limits_pkey; Type: CONSTRAINT; Schema: billing; Owner: -
 --
 
-ALTER TABLE public.price_floors
-    ADD CONSTRAINT price_floors_floor_positive CHECK ((floor_price > (0)::numeric)) NOT VALID;
-
-
---
--- Name: price_floors price_floors_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.price_floors
-    ADD CONSTRAINT price_floors_pkey PRIMARY KEY (variant_id);
+ALTER TABLE ONLY billing.plan_limits
+    ADD CONSTRAINT plan_limits_pkey PRIMARY KEY (plan);
 
 
 --
--- Name: pricing_policies pricing_policies_list_price_positive; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+-- Name: subscriptions subscriptions_pkey; Type: CONSTRAINT; Schema: billing; Owner: -
 --
 
-ALTER TABLE public.pricing_policies
-    ADD CONSTRAINT pricing_policies_list_price_positive CHECK (((list_price IS NULL) OR (list_price > (0)::numeric))) NOT VALID;
-
-
---
--- Name: pricing_policies pricing_policies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.pricing_policies
-    ADD CONSTRAINT pricing_policies_pkey PRIMARY KEY (variant_id);
+ALTER TABLE ONLY billing.subscriptions
+    ADD CONSTRAINT subscriptions_pkey PRIMARY KEY (business_id);
 
 
 --
--- Name: pricing_policies pricing_policies_range_max_positive; Type: CHECK CONSTRAINT; Schema: public; Owner: -
+-- Name: usage_notices usage_notices_pkey; Type: CONSTRAINT; Schema: billing; Owner: -
 --
 
-ALTER TABLE public.pricing_policies
-    ADD CONSTRAINT pricing_policies_range_max_positive CHECK (((range_max IS NULL) OR (range_max > (0)::numeric))) NOT VALID;
-
-
---
--- Name: pricing_policies pricing_policies_range_min_positive; Type: CHECK CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE public.pricing_policies
-    ADD CONSTRAINT pricing_policies_range_min_positive CHECK (((range_min IS NULL) OR (range_min > (0)::numeric))) NOT VALID;
+ALTER TABLE ONLY billing.usage_notices
+    ADD CONSTRAINT usage_notices_pkey PRIMARY KEY (business_id, period_start, threshold);
 
 
 --
--- Name: product_variants product_variants_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: media_images media_images_business_id_id_key; Type: CONSTRAINT; Schema: catalog; Owner: -
 --
 
-ALTER TABLE ONLY public.product_variants
+ALTER TABLE ONLY catalog.media_images
+    ADD CONSTRAINT media_images_business_id_id_key UNIQUE (business_id, id);
+
+
+--
+-- Name: media_images media_images_pkey; Type: CONSTRAINT; Schema: catalog; Owner: -
+--
+
+ALTER TABLE ONLY catalog.media_images
+    ADD CONSTRAINT media_images_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: product_variants product_variants_business_id_id_key; Type: CONSTRAINT; Schema: catalog; Owner: -
+--
+
+ALTER TABLE ONLY catalog.product_variants
     ADD CONSTRAINT product_variants_business_id_id_key UNIQUE (business_id, id);
 
 
 --
--- Name: product_variants product_variants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: product_variants product_variants_pkey; Type: CONSTRAINT; Schema: catalog; Owner: -
 --
 
-ALTER TABLE ONLY public.product_variants
+ALTER TABLE ONLY catalog.product_variants
     ADD CONSTRAINT product_variants_pkey PRIMARY KEY (id);
 
 
 --
--- Name: products products_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: products products_business_id_id_key; Type: CONSTRAINT; Schema: catalog; Owner: -
 --
 
-ALTER TABLE ONLY public.products
+ALTER TABLE ONLY catalog.products
     ADD CONSTRAINT products_business_id_id_key UNIQUE (business_id, id);
 
 
 --
--- Name: products products_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: products products_pkey; Type: CONSTRAINT; Schema: catalog; Owner: -
 --
 
-ALTER TABLE ONLY public.products
+ALTER TABLE ONLY catalog.products
     ADD CONSTRAINT products_pkey PRIMARY KEY (id);
 
 
 --
--- Name: rate_buckets rate_buckets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: config_proposals config_proposals_pkey; Type: CONSTRAINT; Schema: chat; Owner: -
 --
 
-ALTER TABLE ONLY public.rate_buckets
+ALTER TABLE ONLY chat.config_proposals
+    ADD CONSTRAINT config_proposals_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: conversations conversations_business_id_customer_id_whatsapp_number_id_key; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.conversations
+    ADD CONSTRAINT conversations_business_id_customer_id_whatsapp_number_id_key UNIQUE (business_id, customer_id, whatsapp_number_id);
+
+
+--
+-- Name: conversations conversations_business_id_id_key; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.conversations
+    ADD CONSTRAINT conversations_business_id_id_key UNIQUE (business_id, id);
+
+
+--
+-- Name: conversations conversations_pkey; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.conversations
+    ADD CONSTRAINT conversations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: customers customers_business_id_id_key; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.customers
+    ADD CONSTRAINT customers_business_id_id_key UNIQUE (business_id, id);
+
+
+--
+-- Name: customers customers_business_id_wa_id_key; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.customers
+    ADD CONSTRAINT customers_business_id_wa_id_key UNIQUE (business_id, wa_id);
+
+
+--
+-- Name: customers customers_pkey; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.customers
+    ADD CONSTRAINT customers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: handoffs handoffs_business_id_id_key; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.handoffs
+    ADD CONSTRAINT handoffs_business_id_id_key UNIQUE (business_id, id);
+
+
+--
+-- Name: handoffs handoffs_pkey; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.handoffs
+    ADD CONSTRAINT handoffs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: knowledge_gaps knowledge_gaps_pkey; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.knowledge_gaps
+    ADD CONSTRAINT knowledge_gaps_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: learning_observations learning_observations_pkey; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.learning_observations
+    ADD CONSTRAINT learning_observations_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: messages messages_pkey; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.messages
+    ADD CONSTRAINT messages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: messages messages_wa_message_id_key; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.messages
+    ADD CONSTRAINT messages_wa_message_id_key UNIQUE (wa_message_id);
+
+
+--
+-- Name: owner_messages owner_messages_pkey; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.owner_messages
+    ADD CONSTRAINT owner_messages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: owner_messages owner_messages_wa_message_id_key; Type: CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.owner_messages
+    ADD CONSTRAINT owner_messages_wa_message_id_key UNIQUE (wa_message_id);
+
+
+--
+-- Name: admin_credentials admin_credentials_pkey; Type: CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_credentials
+    ADD CONSTRAINT admin_credentials_pkey PRIMARY KEY (account_id);
+
+
+--
+-- Name: admin_credentials admin_credentials_slot_key; Type: CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_credentials
+    ADD CONSTRAINT admin_credentials_slot_key UNIQUE (slot) DEFERRABLE INITIALLY DEFERRED;
+
+
+--
+-- Name: admin_credentials admin_credentials_username_key; Type: CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_credentials
+    ADD CONSTRAINT admin_credentials_username_key UNIQUE (username) DEFERRABLE INITIALLY DEFERRED;
+
+
+--
+-- Name: admin_email_codes admin_email_codes_pkey; Type: CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_email_codes
+    ADD CONSTRAINT admin_email_codes_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: admin_sessions admin_sessions_pkey; Type: CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_sessions
+    ADD CONSTRAINT admin_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: break_glass_grants break_glass_grants_pkey; Type: CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.break_glass_grants
+    ADD CONSTRAINT break_glass_grants_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: business_deletion_approvals business_deletion_approvals_pkey; Type: CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.business_deletion_approvals
+    ADD CONSTRAINT business_deletion_approvals_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: accounts accounts_phone_key; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.accounts
+    ADD CONSTRAINT accounts_phone_key UNIQUE (phone);
+
+
+--
+-- Name: accounts accounts_pkey; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.accounts
+    ADD CONSTRAINT accounts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: business_keys business_keys_pkey; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.business_keys
+    ADD CONSTRAINT business_keys_pkey PRIMARY KEY (business_id);
+
+
+--
+-- Name: business_users business_users_business_id_account_id_key; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.business_users
+    ADD CONSTRAINT business_users_business_id_account_id_key UNIQUE (business_id, account_id);
+
+
+--
+-- Name: business_users business_users_business_id_id_key; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.business_users
+    ADD CONSTRAINT business_users_business_id_id_key UNIQUE (business_id, id);
+
+
+--
+-- Name: business_users business_users_pkey; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.business_users
+    ADD CONSTRAINT business_users_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: businesses businesses_pkey; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.businesses
+    ADD CONSTRAINT businesses_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deletion_requests deletion_requests_pkey; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.deletion_requests
+    ADD CONSTRAINT deletion_requests_pkey PRIMARY KEY (business_id);
+
+
+--
+-- Name: number_connect_requests number_connect_requests_pkey; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.number_connect_requests
+    ADD CONSTRAINT number_connect_requests_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: whatsapp_numbers whatsapp_numbers_business_id_id_key; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.whatsapp_numbers
+    ADD CONSTRAINT whatsapp_numbers_business_id_id_key UNIQUE (business_id, id);
+
+
+--
+-- Name: whatsapp_numbers whatsapp_numbers_phone_number_id_key; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.whatsapp_numbers
+    ADD CONSTRAINT whatsapp_numbers_phone_number_id_key UNIQUE (phone_number_id);
+
+
+--
+-- Name: whatsapp_numbers whatsapp_numbers_pkey; Type: CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.whatsapp_numbers
+    ADD CONSTRAINT whatsapp_numbers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: alert_deliveries alert_deliveries_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.alert_deliveries
+    ADD CONSTRAINT alert_deliveries_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: channel_events channel_events_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.channel_events
+    ADD CONSTRAINT channel_events_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: channel_events channel_events_webhook_event_id_ordinal_number_id_key; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.channel_events
+    ADD CONSTRAINT channel_events_webhook_event_id_ordinal_number_id_key UNIQUE (webhook_event_id, ordinal, number_id);
+
+
+--
+-- Name: heartbeats heartbeats_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.heartbeats
+    ADD CONSTRAINT heartbeats_pkey PRIMARY KEY (unit);
+
+
+--
+-- Name: idempotency_keys idempotency_keys_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.idempotency_keys
+    ADD CONSTRAINT idempotency_keys_pkey PRIMARY KEY (business_id, key);
+
+
+--
+-- Name: jobs jobs_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.jobs
+    ADD CONSTRAINT jobs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: mail_outbox mail_outbox_dedupe_key_key; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.mail_outbox
+    ADD CONSTRAINT mail_outbox_dedupe_key_key UNIQUE (dedupe_key);
+
+
+--
+-- Name: mail_outbox mail_outbox_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.mail_outbox
+    ADD CONSTRAINT mail_outbox_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: operator_alerts operator_alerts_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.operator_alerts
+    ADD CONSTRAINT operator_alerts_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: outbox outbox_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.outbox
+    ADD CONSTRAINT outbox_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: rate_buckets rate_buckets_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.rate_buckets
     ADD CONSTRAINT rate_buckets_pkey PRIMARY KEY (key);
+
+
+--
+-- Name: sim_messages sim_messages_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.sim_messages
+    ADD CONSTRAINT sim_messages_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: sim_messages sim_messages_wa_message_id_key; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.sim_messages
+    ADD CONSTRAINT sim_messages_wa_message_id_key UNIQUE (wa_message_id);
+
+
+--
+-- Name: webhook_events webhook_events_pkey; Type: CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.webhook_events
+    ADD CONSTRAINT webhook_events_pkey PRIMARY KEY (id);
 
 
 --
@@ -1581,1259 +2603,1965 @@ ALTER TABLE ONLY public.schema_migrations
 
 
 --
--- Name: sim_messages sim_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: deals deals_pkey; Type: CONSTRAINT; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.sim_messages
-    ADD CONSTRAINT sim_messages_pkey PRIMARY KEY (id);
-
-
---
--- Name: sim_messages sim_messages_wa_message_id_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.sim_messages
-    ADD CONSTRAINT sim_messages_wa_message_id_key UNIQUE (wa_message_id);
+ALTER TABLE ONLY sales.deals
+    ADD CONSTRAINT deals_pkey PRIMARY KEY (id);
 
 
 --
--- Name: style_examples style_examples_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: negotiations negotiations_pkey; Type: CONSTRAINT; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.style_examples
-    ADD CONSTRAINT style_examples_pkey PRIMARY KEY (id);
-
-
---
--- Name: subscriptions subscriptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY public.subscriptions
-    ADD CONSTRAINT subscriptions_pkey PRIMARY KEY (business_id);
+ALTER TABLE ONLY sales.negotiations
+    ADD CONSTRAINT negotiations_pkey PRIMARY KEY (id);
 
 
 --
--- Name: support_attachments support_attachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: offers offers_pkey; Type: CONSTRAINT; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.support_attachments
+ALTER TABLE ONLY sales.offers
+    ADD CONSTRAINT offers_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: offers offers_value_positive; Type: CHECK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE sales.offers
+    ADD CONSTRAINT offers_value_positive CHECK (((value IS NULL) OR (value > (0)::numeric))) NOT VALID;
+
+
+--
+-- Name: price_floors price_floors_floor_positive; Type: CHECK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE sales.price_floors
+    ADD CONSTRAINT price_floors_floor_positive CHECK ((floor_price > (0)::numeric)) NOT VALID;
+
+
+--
+-- Name: price_floors price_floors_pkey; Type: CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.price_floors
+    ADD CONSTRAINT price_floors_pkey PRIMARY KEY (variant_id);
+
+
+--
+-- Name: pricing_policies pricing_policies_list_price_positive; Type: CHECK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE sales.pricing_policies
+    ADD CONSTRAINT pricing_policies_list_price_positive CHECK (((list_price IS NULL) OR (list_price > (0)::numeric))) NOT VALID;
+
+
+--
+-- Name: pricing_policies pricing_policies_pkey; Type: CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.pricing_policies
+    ADD CONSTRAINT pricing_policies_pkey PRIMARY KEY (variant_id);
+
+
+--
+-- Name: pricing_policies pricing_policies_range_max_positive; Type: CHECK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE sales.pricing_policies
+    ADD CONSTRAINT pricing_policies_range_max_positive CHECK (((range_max IS NULL) OR (range_max > (0)::numeric))) NOT VALID;
+
+
+--
+-- Name: pricing_policies pricing_policies_range_min_positive; Type: CHECK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE sales.pricing_policies
+    ADD CONSTRAINT pricing_policies_range_min_positive CHECK (((range_min IS NULL) OR (range_min > (0)::numeric))) NOT VALID;
+
+
+--
+-- Name: support_attachments support_attachments_pkey; Type: CONSTRAINT; Schema: support; Owner: -
+--
+
+ALTER TABLE ONLY support.support_attachments
     ADD CONSTRAINT support_attachments_pkey PRIMARY KEY (id);
 
 
 --
--- Name: support_messages support_messages_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: support_messages support_messages_pkey; Type: CONSTRAINT; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.support_messages
+ALTER TABLE ONLY support.support_messages
     ADD CONSTRAINT support_messages_pkey PRIMARY KEY (id);
 
 
 --
--- Name: support_tickets support_tickets_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: support_tickets support_tickets_business_id_id_key; Type: CONSTRAINT; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.support_tickets
+ALTER TABLE ONLY support.support_tickets
     ADD CONSTRAINT support_tickets_business_id_id_key UNIQUE (business_id, id);
 
 
 --
--- Name: support_tickets support_tickets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: support_tickets support_tickets_pkey; Type: CONSTRAINT; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.support_tickets
+ALTER TABLE ONLY support.support_tickets
     ADD CONSTRAINT support_tickets_pkey PRIMARY KEY (id);
 
 
 --
--- Name: turns turns_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: agent_runs_business_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-ALTER TABLE ONLY public.turns
-    ADD CONSTRAINT turns_business_id_id_key UNIQUE (business_id, id);
+CREATE INDEX agent_runs_business_idx ON ai.agent_runs USING btree (business_id, started_at DESC);
 
 
 --
--- Name: turns turns_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: agent_runs_conversation_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-ALTER TABLE ONLY public.turns
-    ADD CONSTRAINT turns_pkey PRIMARY KEY (id);
+CREATE INDEX agent_runs_conversation_idx ON ai.agent_runs USING btree (business_id, conversation_id, started_at);
 
 
 --
--- Name: webhook_events webhook_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: agent_runs_open_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-ALTER TABLE ONLY public.webhook_events
-    ADD CONSTRAINT webhook_events_pkey PRIMARY KEY (id);
+CREATE INDEX agent_runs_open_idx ON ai.agent_runs USING btree (started_at) WHERE (status = 'running'::text);
 
 
 --
--- Name: whatsapp_numbers whatsapp_numbers_business_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: agent_runs_started_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-ALTER TABLE ONLY public.whatsapp_numbers
-    ADD CONSTRAINT whatsapp_numbers_business_id_id_key UNIQUE (business_id, id);
+CREATE INDEX agent_runs_started_idx ON ai.agent_runs USING btree (started_at DESC);
 
 
 --
--- Name: whatsapp_numbers whatsapp_numbers_phone_number_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: agent_timers_conversation_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-ALTER TABLE ONLY public.whatsapp_numbers
-    ADD CONSTRAINT whatsapp_numbers_phone_number_id_key UNIQUE (phone_number_id);
+CREATE INDEX agent_timers_conversation_idx ON ai.agent_timers USING btree (business_id, conversation_id);
 
 
 --
--- Name: whatsapp_numbers whatsapp_numbers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+-- Name: agent_timers_due_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-ALTER TABLE ONLY public.whatsapp_numbers
-    ADD CONSTRAINT whatsapp_numbers_pkey PRIMARY KEY (id);
+CREATE INDEX agent_timers_due_idx ON ai.agent_timers USING btree (due_at) WHERE (status = 'pending'::text);
 
 
 --
--- Name: audit_biz_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: agent_timers_one_pending_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-CREATE INDEX audit_biz_idx ON public.audit_log USING btree (business_id, created_at DESC);
+CREATE UNIQUE INDEX agent_timers_one_pending_idx ON ai.agent_timers USING btree (conversation_id, kind) WHERE (status = 'pending'::text);
 
 
 --
--- Name: auth_sessions_account_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: ai_steps_conversation_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-CREATE INDEX auth_sessions_account_idx ON public.auth_sessions USING btree (account_id, revoked_at);
+CREATE INDEX ai_steps_conversation_idx ON ai.ai_steps USING btree (business_id, conversation_id, created_at);
 
 
 --
--- Name: auth_sessions_business_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: ai_steps_turn_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-CREATE INDEX auth_sessions_business_idx ON public.auth_sessions USING btree (business_id) WHERE (business_id IS NOT NULL);
+CREATE INDEX ai_steps_turn_idx ON ai.ai_steps USING btree (business_id, turn_id);
 
 
 --
--- Name: auth_sessions_family_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: style_examples_business_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-CREATE INDEX auth_sessions_family_idx ON public.auth_sessions USING btree (family_id);
+CREATE INDEX style_examples_business_idx ON ai.style_examples USING btree (business_id);
 
 
 --
--- Name: business_users_account_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: turns_biz_time_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-CREATE INDEX business_users_account_idx ON public.business_users USING btree (account_id);
+CREATE INDEX turns_biz_time_idx ON ai.turns USING btree (business_id, created_at);
 
 
 --
--- Name: businesses_slug_uq; Type: INDEX; Schema: public; Owner: -
+-- Name: turns_conv_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
-CREATE UNIQUE INDEX businesses_slug_uq ON public.businesses USING btree (slug);
+CREATE INDEX turns_conv_idx ON ai.turns USING btree (business_id, conversation_id, created_at DESC);
 
 
 --
--- Name: config_proposals_one_pending; Type: INDEX; Schema: public; Owner: -
+-- Name: audit_biz_idx; Type: INDEX; Schema: audit; Owner: -
 --
 
-CREATE UNIQUE INDEX config_proposals_one_pending ON public.config_proposals USING btree (business_id, business_user_id) WHERE (status = 'pending'::text);
+CREATE INDEX audit_biz_idx ON audit.audit_log USING btree (business_id, created_at DESC);
 
 
 --
--- Name: conversations_list_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: platform_audit_log_business_idx; Type: INDEX; Schema: audit; Owner: -
 --
 
-CREATE INDEX conversations_list_idx ON public.conversations USING btree (business_id, whatsapp_number_id, updated_at DESC);
+CREATE INDEX platform_audit_log_business_idx ON audit.platform_audit_log USING btree (business_id, created_at);
 
 
 --
--- Name: deals_biz_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: platform_audit_log_created_idx; Type: INDEX; Schema: audit; Owner: -
 --
 
-CREATE INDEX deals_biz_idx ON public.deals USING btree (business_id, status, created_at DESC);
+CREATE INDEX platform_audit_log_created_idx ON audit.platform_audit_log USING btree (created_at);
 
 
 --
--- Name: deals_conversation_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: auth_sessions_account_idx; Type: INDEX; Schema: auth; Owner: -
 --
 
-CREATE INDEX deals_conversation_idx ON public.deals USING btree (business_id, conversation_id);
+CREATE INDEX auth_sessions_account_idx ON auth.auth_sessions USING btree (account_id, revoked_at);
 
 
 --
--- Name: handoffs_conversation_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: auth_sessions_business_idx; Type: INDEX; Schema: auth; Owner: -
 --
 
-CREATE INDEX handoffs_conversation_idx ON public.handoffs USING btree (business_id, conversation_id);
+CREATE INDEX auth_sessions_business_idx ON auth.auth_sessions USING btree (business_id) WHERE (business_id IS NOT NULL);
 
 
 --
--- Name: handoffs_open_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: auth_sessions_family_idx; Type: INDEX; Schema: auth; Owner: -
 --
 
-CREATE INDEX handoffs_open_idx ON public.handoffs USING btree (business_id, status, created_at DESC);
+CREATE INDEX auth_sessions_family_idx ON auth.auth_sessions USING btree (family_id);
 
 
 --
--- Name: invoices_business_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: email_verifications_business_idx; Type: INDEX; Schema: auth; Owner: -
 --
 
-CREATE INDEX invoices_business_idx ON public.invoices USING btree (business_id, issued_at DESC);
+CREATE INDEX email_verifications_business_idx ON auth.email_verifications USING btree (business_id, created_at DESC);
 
 
 --
--- Name: jobs_dead_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: otp_deliveries_created_idx; Type: INDEX; Schema: auth; Owner: -
 --
 
-CREATE INDEX jobs_dead_idx ON public.jobs USING btree (queue, finished_at) WHERE (status = 'dead'::text);
+CREATE INDEX otp_deliveries_created_idx ON auth.otp_deliveries USING btree (created_at);
 
 
 --
--- Name: jobs_dedupe_uq; Type: INDEX; Schema: public; Owner: -
+-- Name: otp_deliveries_pending_idx; Type: INDEX; Schema: auth; Owner: -
 --
 
-CREATE UNIQUE INDEX jobs_dedupe_uq ON public.jobs USING btree (queue, dedupe_key) WHERE (dedupe_key IS NOT NULL);
+CREATE INDEX otp_deliveries_pending_idx ON auth.otp_deliveries USING btree (expires_at) WHERE (status = 'pending'::text);
 
 
 --
--- Name: jobs_due_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: otp_ip_idx; Type: INDEX; Schema: auth; Owner: -
 --
 
-CREATE INDEX jobs_due_idx ON public.jobs USING btree (queue, run_at) WHERE (status = 'pending'::text);
+CREATE INDEX otp_ip_idx ON auth.otp_challenges USING btree (ip, created_at DESC);
 
 
 --
--- Name: jobs_entity_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: otp_phone_idx; Type: INDEX; Schema: auth; Owner: -
 --
 
-CREATE INDEX jobs_entity_idx ON public.jobs USING btree (entity_key) WHERE (status = 'pending'::text);
+CREATE INDEX otp_phone_idx ON auth.otp_challenges USING btree (phone, created_at DESC);
 
 
 --
--- Name: jobs_lease_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: invoices_business_idx; Type: INDEX; Schema: billing; Owner: -
 --
 
-CREATE INDEX jobs_lease_idx ON public.jobs USING btree (lease_until) WHERE (status = 'running'::text);
+CREATE INDEX invoices_business_idx ON billing.invoices USING btree (business_id, issued_at DESC);
 
 
 --
--- Name: jobs_orderkey_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: invoices_pdf_pending_idx; Type: INDEX; Schema: billing; Owner: -
 --
 
-CREATE INDEX jobs_orderkey_idx ON public.jobs USING btree (queue, ordering_key, run_at, id) WHERE ((status = 'pending'::text) AND (ordering_key IS NOT NULL));
+CREATE INDEX invoices_pdf_pending_idx ON billing.invoices USING btree (issued_at) WHERE (pdf_status IS DISTINCT FROM status);
 
 
 --
--- Name: jobs_running_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: media_images_ai_todo; Type: INDEX; Schema: catalog; Owner: -
 --
 
-CREATE INDEX jobs_running_idx ON public.jobs USING btree (queue, ordering_key) WHERE (status = 'running'::text);
+CREATE INDEX media_images_ai_todo ON catalog.media_images USING btree (created_at) WHERE (ai_status = ANY (ARRAY['pending'::text, 'off'::text]));
 
 
 --
--- Name: knowledge_gaps_biz_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: media_images_one_welcome; Type: INDEX; Schema: catalog; Owner: -
 --
 
-CREATE INDEX knowledge_gaps_biz_idx ON public.knowledge_gaps USING btree (business_id, status, created_at DESC);
+CREATE UNIQUE INDEX media_images_one_welcome ON catalog.media_images USING btree (business_id) WHERE is_welcome;
 
 
 --
--- Name: knowledge_gaps_conversation_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: media_images_product_idx; Type: INDEX; Schema: catalog; Owner: -
 --
 
-CREATE INDEX knowledge_gaps_conversation_idx ON public.knowledge_gaps USING btree (business_id, conversation_id) WHERE (conversation_id IS NOT NULL);
+CREATE INDEX media_images_product_idx ON catalog.media_images USING btree (business_id, product_id, "position");
 
 
 --
--- Name: messages_biz_time_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: products_biz_idx; Type: INDEX; Schema: catalog; Owner: -
 --
 
-CREATE INDEX messages_biz_time_idx ON public.messages USING btree (business_id, created_at);
+CREATE INDEX products_biz_idx ON catalog.products USING btree (business_id, active);
 
 
 --
--- Name: messages_conv_time_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: products_name_trgm; Type: INDEX; Schema: catalog; Owner: -
 --
 
-CREATE INDEX messages_conv_time_idx ON public.messages USING btree (business_id, conversation_id, created_at);
+CREATE INDEX products_name_trgm ON catalog.products USING gin ((((((name || ' '::text) || COALESCE(description, ''::text)) || ' '::text) || COALESCE(category, ''::text))) public.gin_trgm_ops);
 
 
 --
--- Name: messages_out_time_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: variants_product_idx; Type: INDEX; Schema: catalog; Owner: -
 --
 
-CREATE INDEX messages_out_time_idx ON public.messages USING btree (business_id, created_at) WHERE (direction = 'out'::text);
+CREATE INDEX variants_product_idx ON catalog.product_variants USING btree (business_id, product_id);
 
 
 --
--- Name: messages_turn_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: config_proposals_one_pending; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX messages_turn_idx ON public.messages USING btree (business_id, turn_id) WHERE (turn_id IS NOT NULL);
+CREATE UNIQUE INDEX config_proposals_one_pending ON chat.config_proposals USING btree (business_id, business_user_id) WHERE (status = 'pending'::text);
 
 
 --
--- Name: messages_unanswered_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: conversations_list_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX messages_unanswered_idx ON public.messages USING btree (business_id, conversation_id) WHERE ((direction = 'in'::text) AND (NOT answered));
+CREATE INDEX conversations_list_idx ON chat.conversations USING btree (business_id, whatsapp_number_id, updated_at DESC);
 
 
 --
--- Name: negotiations_one_open_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: handoffs_conversation_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE UNIQUE INDEX negotiations_one_open_idx ON public.negotiations USING btree (business_id, conversation_id, variant_id) WHERE (status = 'open'::text);
+CREATE INDEX handoffs_conversation_idx ON chat.handoffs USING btree (business_id, conversation_id);
 
 
 --
--- Name: negotiations_variant_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: handoffs_open_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX negotiations_variant_idx ON public.negotiations USING btree (business_id, variant_id);
+CREATE INDEX handoffs_open_idx ON chat.handoffs USING btree (business_id, status, created_at DESC);
 
 
 --
--- Name: offers_biz_id_uq; Type: INDEX; Schema: public; Owner: -
+-- Name: knowledge_gaps_biz_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE UNIQUE INDEX offers_biz_id_uq ON public.offers USING btree (business_id, id);
+CREATE INDEX knowledge_gaps_biz_idx ON chat.knowledge_gaps USING btree (business_id, status, created_at DESC);
 
 
 --
--- Name: offers_variant_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: knowledge_gaps_conversation_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX offers_variant_idx ON public.offers USING btree (business_id, variant_id) WHERE (variant_id IS NOT NULL);
+CREATE INDEX knowledge_gaps_conversation_idx ON chat.knowledge_gaps USING btree (business_id, conversation_id) WHERE (conversation_id IS NOT NULL);
 
 
 --
--- Name: operator_alerts_business_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: learning_observations_conversation_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX operator_alerts_business_idx ON public.operator_alerts USING btree (business_id) WHERE (business_id IS NOT NULL);
+CREATE INDEX learning_observations_conversation_idx ON chat.learning_observations USING btree (business_id, conversation_id);
 
 
 --
--- Name: operator_alerts_due_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: learning_observations_created_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX operator_alerts_due_idx ON public.operator_alerts USING btree (id) WHERE (resolved_at IS NULL);
+CREATE INDEX learning_observations_created_idx ON chat.learning_observations USING btree (business_id, created_at);
 
 
 --
--- Name: otp_ip_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: learning_observations_customer_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX otp_ip_idx ON public.otp_challenges USING btree (ip, created_at DESC);
+CREATE INDEX learning_observations_customer_idx ON chat.learning_observations USING btree (business_id, customer_id);
 
 
 --
--- Name: otp_phone_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: learning_observations_handoff_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX otp_phone_idx ON public.otp_challenges USING btree (phone, created_at DESC);
+CREATE INDEX learning_observations_handoff_idx ON chat.learning_observations USING btree (business_id, handoff_id);
 
 
 --
--- Name: outbox_unpublished_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: messages_api_delivered_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX outbox_unpublished_idx ON public.outbox USING btree (seq) WHERE (published_at IS NULL);
+CREATE INDEX messages_api_delivered_idx ON chat.messages USING btree (business_id, delivered_at) WHERE ((direction = 'out'::text) AND (sent_via = 'api'::text));
 
 
 --
--- Name: owner_messages_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: messages_biz_time_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX owner_messages_idx ON public.owner_messages USING btree (business_id, business_user_id, created_at DESC);
+CREATE INDEX messages_biz_time_idx ON chat.messages USING btree (business_id, created_at);
 
 
 --
--- Name: products_biz_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: messages_conv_time_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX products_biz_idx ON public.products USING btree (business_id, active);
+CREATE INDEX messages_conv_time_idx ON chat.messages USING btree (business_id, conversation_id, created_at);
 
 
 --
--- Name: products_name_trgm; Type: INDEX; Schema: public; Owner: -
+-- Name: messages_out_time_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX products_name_trgm ON public.products USING gin ((((((name || ' '::text) || COALESCE(description, ''::text)) || ' '::text) || COALESCE(category, ''::text))) public.gin_trgm_ops);
+CREATE INDEX messages_out_time_idx ON chat.messages USING btree (business_id, created_at) WHERE (direction = 'out'::text);
 
 
 --
--- Name: sim_messages_phone_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: messages_turn_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX sim_messages_phone_idx ON public.sim_messages USING btree (phone, business_phone, id);
+CREATE INDEX messages_turn_idx ON chat.messages USING btree (business_id, turn_id) WHERE (turn_id IS NOT NULL);
 
 
 --
--- Name: style_examples_business_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: messages_unanswered_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX style_examples_business_idx ON public.style_examples USING btree (business_id);
+CREATE INDEX messages_unanswered_idx ON chat.messages USING btree (business_id, conversation_id) WHERE ((direction = 'in'::text) AND (NOT answered));
 
 
 --
--- Name: support_attachments_message_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: owner_messages_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX support_attachments_message_idx ON public.support_attachments USING btree (message_id);
+CREATE INDEX owner_messages_idx ON chat.owner_messages USING btree (business_id, business_user_id, created_at DESC);
 
 
 --
--- Name: support_attachments_ticket_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: owner_messages_number_idx; Type: INDEX; Schema: chat; Owner: -
 --
 
-CREATE INDEX support_attachments_ticket_idx ON public.support_attachments USING btree (business_id, ticket_id);
+CREATE INDEX owner_messages_number_idx ON chat.owner_messages USING btree (business_id, whatsapp_number_id);
 
 
 --
--- Name: support_messages_ticket_biz_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: admin_email_codes_account_idx; Type: INDEX; Schema: console; Owner: -
 --
 
-CREATE INDEX support_messages_ticket_biz_idx ON public.support_messages USING btree (business_id, ticket_id, id);
+CREATE INDEX admin_email_codes_account_idx ON console.admin_email_codes USING btree (account_id);
 
 
 --
--- Name: support_messages_ticket_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: admin_email_codes_ticket_idx; Type: INDEX; Schema: console; Owner: -
 --
 
-CREATE INDEX support_messages_ticket_idx ON public.support_messages USING btree (ticket_id, id);
+CREATE INDEX admin_email_codes_ticket_idx ON console.admin_email_codes USING btree (ticket_id);
 
 
 --
--- Name: support_tickets_business_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: admin_sessions_account_idx; Type: INDEX; Schema: console; Owner: -
 --
 
-CREATE INDEX support_tickets_business_idx ON public.support_tickets USING btree (business_id, updated_at DESC);
+CREATE INDEX admin_sessions_account_idx ON console.admin_sessions USING btree (account_id, created_at DESC);
 
 
 --
--- Name: support_tickets_open_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: break_glass_grants_business_idx; Type: INDEX; Schema: console; Owner: -
 --
 
-CREATE INDEX support_tickets_open_idx ON public.support_tickets USING btree (status, updated_at DESC);
+CREATE INDEX break_glass_grants_business_idx ON console.break_glass_grants USING btree (business_id);
 
 
 --
--- Name: turns_biz_time_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: break_glass_grants_lookup_idx; Type: INDEX; Schema: console; Owner: -
 --
 
-CREATE INDEX turns_biz_time_idx ON public.turns USING btree (business_id, created_at);
+CREATE INDEX break_glass_grants_lookup_idx ON console.break_glass_grants USING btree (account_id, business_id, expires_at DESC);
 
 
 --
--- Name: turns_conv_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: business_deletion_approvals_open_idx; Type: INDEX; Schema: console; Owner: -
 --
 
-CREATE INDEX turns_conv_idx ON public.turns USING btree (business_id, conversation_id, created_at DESC);
+CREATE UNIQUE INDEX business_deletion_approvals_open_idx ON console.business_deletion_approvals USING btree (business_id) WHERE (status = ANY (ARRAY['pending'::text, 'approved'::text]));
 
 
 --
--- Name: variants_product_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: business_deletion_approvals_recent_idx; Type: INDEX; Schema: console; Owner: -
 --
 
-CREATE INDEX variants_product_idx ON public.product_variants USING btree (business_id, product_id);
+CREATE INDEX business_deletion_approvals_recent_idx ON console.business_deletion_approvals USING btree (asked_at DESC);
 
 
 --
--- Name: webhook_events_recv_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: business_users_account_idx; Type: INDEX; Schema: core; Owner: -
 --
 
-CREATE INDEX webhook_events_recv_idx ON public.webhook_events USING btree (received_at);
+CREATE INDEX business_users_account_idx ON core.business_users USING btree (account_id);
 
 
 --
--- Name: businesses businesses_updated; Type: TRIGGER; Schema: public; Owner: -
+-- Name: businesses_slug_uq; Type: INDEX; Schema: core; Owner: -
 --
 
-CREATE TRIGGER businesses_updated BEFORE UPDATE ON public.businesses FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE UNIQUE INDEX businesses_slug_uq ON core.businesses USING btree (slug);
 
 
 --
--- Name: conversations conversations_notify; Type: TRIGGER; Schema: public; Owner: -
+-- Name: deletion_requests_due_idx; Type: INDEX; Schema: core; Owner: -
 --
 
-CREATE TRIGGER conversations_notify AFTER INSERT OR UPDATE ON public.conversations FOR EACH ROW EXECUTE FUNCTION public.notify_change();
+CREATE INDEX deletion_requests_due_idx ON core.deletion_requests USING btree (purge_after);
 
 
 --
--- Name: conversations conversations_updated; Type: TRIGGER; Schema: public; Owner: -
+-- Name: number_connect_requests_business_idx; Type: INDEX; Schema: core; Owner: -
 --
 
-CREATE TRIGGER conversations_updated BEFORE UPDATE ON public.conversations FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE INDEX number_connect_requests_business_idx ON core.number_connect_requests USING btree (business_id, created_at);
 
 
 --
--- Name: deals deals_notify; Type: TRIGGER; Schema: public; Owner: -
+-- Name: number_connect_requests_number_idx; Type: INDEX; Schema: core; Owner: -
 --
 
-CREATE TRIGGER deals_notify AFTER INSERT OR UPDATE ON public.deals FOR EACH ROW EXECUTE FUNCTION public.notify_change();
+CREATE INDEX number_connect_requests_number_idx ON core.number_connect_requests USING btree (business_id, number_id);
 
 
 --
--- Name: price_floors floors_updated; Type: TRIGGER; Schema: public; Owner: -
+-- Name: number_connect_requests_pending_idx; Type: INDEX; Schema: core; Owner: -
 --
 
-CREATE TRIGGER floors_updated BEFORE UPDATE ON public.price_floors FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE INDEX number_connect_requests_pending_idx ON core.number_connect_requests USING btree (created_at) WHERE (status = 'pending'::text);
 
 
 --
--- Name: knowledge_gaps gaps_notify; Type: TRIGGER; Schema: public; Owner: -
+-- Name: whatsapp_numbers_one_live_per_phone; Type: INDEX; Schema: core; Owner: -
 --
 
-CREATE TRIGGER gaps_notify AFTER INSERT OR UPDATE ON public.knowledge_gaps FOR EACH ROW EXECUTE FUNCTION public.notify_change();
+CREATE UNIQUE INDEX whatsapp_numbers_one_live_per_phone ON core.whatsapp_numbers USING btree (display_phone) WHERE (status <> 'disconnected'::text);
 
 
 --
--- Name: handoffs handoffs_notify; Type: TRIGGER; Schema: public; Owner: -
+-- Name: whatsapp_numbers_one_test_number; Type: INDEX; Schema: core; Owner: -
 --
 
-CREATE TRIGGER handoffs_notify AFTER INSERT OR UPDATE ON public.handoffs FOR EACH ROW EXECUTE FUNCTION public.notify_change();
+CREATE UNIQUE INDEX whatsapp_numbers_one_test_number ON core.whatsapp_numbers USING btree (business_id) WHERE ((channel = 'simulator'::text) AND (status <> 'disconnected'::text));
 
 
 --
--- Name: messages messages_notify; Type: TRIGGER; Schema: public; Owner: -
+-- Name: alert_deliveries_alert_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-CREATE TRIGGER messages_notify AFTER INSERT OR UPDATE ON public.messages FOR EACH ROW EXECUTE FUNCTION public.notify_change();
+CREATE INDEX alert_deliveries_alert_idx ON infra.alert_deliveries USING btree (alert_id);
 
 
 --
--- Name: negotiations negotiations_updated; Type: TRIGGER; Schema: public; Owner: -
+-- Name: alert_deliveries_created_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-CREATE TRIGGER negotiations_updated BEFORE UPDATE ON public.negotiations FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE INDEX alert_deliveries_created_idx ON infra.alert_deliveries USING btree (created_at DESC);
 
 
 --
--- Name: pricing_policies pricing_updated; Type: TRIGGER; Schema: public; Owner: -
+-- Name: channel_events_done_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-CREATE TRIGGER pricing_updated BEFORE UPDATE ON public.pricing_policies FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE INDEX channel_events_done_idx ON infra.channel_events USING btree (created_at) WHERE (status = 'done'::text);
 
 
 --
--- Name: products products_updated; Type: TRIGGER; Schema: public; Owner: -
+-- Name: channel_events_number_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-CREATE TRIGGER products_updated BEFORE UPDATE ON public.products FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE INDEX channel_events_number_idx ON infra.channel_events USING btree (business_id, number_id);
 
 
 --
--- Name: subscriptions subscriptions_touch; Type: TRIGGER; Schema: public; Owner: -
+-- Name: jobs_dead_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-CREATE TRIGGER subscriptions_touch BEFORE UPDATE ON public.subscriptions FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE INDEX jobs_dead_idx ON infra.jobs USING btree (queue, finished_at) WHERE (status = 'dead'::text);
 
 
 --
--- Name: whatsapp_numbers wa_numbers_updated; Type: TRIGGER; Schema: public; Owner: -
+-- Name: jobs_dedupe_uq; Type: INDEX; Schema: infra; Owner: -
 --
 
-CREATE TRIGGER wa_numbers_updated BEFORE UPDATE ON public.whatsapp_numbers FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+CREATE UNIQUE INDEX jobs_dedupe_uq ON infra.jobs USING btree (queue, dedupe_key) WHERE (dedupe_key IS NOT NULL);
 
 
 --
--- Name: audit_log audit_log_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: jobs_due_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.audit_log
-    ADD CONSTRAINT audit_log_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE INDEX jobs_due_idx ON infra.jobs USING btree (queue, run_at) WHERE (status = 'pending'::text);
 
 
 --
--- Name: auth_sessions auth_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: jobs_entity_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.auth_sessions
-    ADD CONSTRAINT auth_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+CREATE INDEX jobs_entity_idx ON infra.jobs USING btree (entity_key) WHERE (status = 'pending'::text);
 
 
 --
--- Name: auth_sessions auth_sessions_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: jobs_lease_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.auth_sessions
-    ADD CONSTRAINT auth_sessions_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE INDEX jobs_lease_idx ON infra.jobs USING btree (lease_until) WHERE (status = 'running'::text);
 
 
 --
--- Name: business_keys business_keys_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: jobs_orderkey_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.business_keys
-    ADD CONSTRAINT business_keys_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE INDEX jobs_orderkey_idx ON infra.jobs USING btree (queue, ordering_key, run_at, id) WHERE ((status = 'pending'::text) AND (ordering_key IS NOT NULL));
 
 
 --
--- Name: business_users business_users_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: jobs_running_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.business_users
-    ADD CONSTRAINT business_users_account_id_fkey FOREIGN KEY (account_id) REFERENCES public.accounts(id) ON DELETE CASCADE;
+CREATE INDEX jobs_running_idx ON infra.jobs USING btree (queue, ordering_key) WHERE (status = 'running'::text);
 
 
 --
--- Name: business_users business_users_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: mail_outbox_business_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.business_users
-    ADD CONSTRAINT business_users_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE INDEX mail_outbox_business_idx ON infra.mail_outbox USING btree (business_id);
 
 
 --
--- Name: config_proposals config_proposals_business_id_business_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: mail_outbox_due_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.config_proposals
-    ADD CONSTRAINT config_proposals_business_id_business_user_id_fkey FOREIGN KEY (business_id, business_user_id) REFERENCES public.business_users(business_id, id) ON DELETE CASCADE;
+CREATE INDEX mail_outbox_due_idx ON infra.mail_outbox USING btree (next_attempt_at) WHERE (status = 'pending'::text);
 
 
 --
--- Name: conversations conversations_business_id_customer_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: operator_alerts_business_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.conversations
-    ADD CONSTRAINT conversations_business_id_customer_id_fkey FOREIGN KEY (business_id, customer_id) REFERENCES public.customers(business_id, id) ON DELETE CASCADE;
+CREATE INDEX operator_alerts_business_idx ON infra.operator_alerts USING btree (business_id) WHERE (business_id IS NOT NULL);
 
 
 --
--- Name: conversations conversations_business_id_whatsapp_number_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: operator_alerts_due_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.conversations
-    ADD CONSTRAINT conversations_business_id_whatsapp_number_id_fkey FOREIGN KEY (business_id, whatsapp_number_id) REFERENCES public.whatsapp_numbers(business_id, id) ON DELETE CASCADE;
+CREATE INDEX operator_alerts_due_idx ON infra.operator_alerts USING btree (id) WHERE (resolved_at IS NULL);
 
 
 --
--- Name: customers customers_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: operator_alerts_open_cause_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.customers
-    ADD CONSTRAINT customers_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX operator_alerts_open_cause_idx ON infra.operator_alerts USING btree (kind, COALESCE((business_id)::text, ''::text), dedup_key) WHERE (resolved_at IS NULL);
 
 
 --
--- Name: deals deals_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: outbox_unpublished_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.deals
-    ADD CONSTRAINT deals_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES public.conversations(business_id, id) ON DELETE CASCADE;
+CREATE INDEX outbox_unpublished_idx ON infra.outbox USING btree (seq) WHERE (published_at IS NULL);
 
 
 --
--- Name: handoffs handoffs_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: sim_messages_phone_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.handoffs
-    ADD CONSTRAINT handoffs_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES public.conversations(business_id, id) ON DELETE CASCADE;
+CREATE INDEX sim_messages_phone_idx ON infra.sim_messages USING btree (phone, business_phone, id);
 
 
 --
--- Name: idempotency_keys idempotency_keys_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: webhook_events_recv_idx; Type: INDEX; Schema: infra; Owner: -
 --
 
-ALTER TABLE ONLY public.idempotency_keys
-    ADD CONSTRAINT idempotency_keys_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE INDEX webhook_events_recv_idx ON infra.webhook_events USING btree (received_at);
 
 
 --
--- Name: invoices invoices_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: deals_biz_idx; Type: INDEX; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.invoices
-    ADD CONSTRAINT invoices_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE INDEX deals_biz_idx ON sales.deals USING btree (business_id, status, created_at DESC);
 
 
 --
--- Name: knowledge_gaps knowledge_gaps_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: deals_conversation_idx; Type: INDEX; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.knowledge_gaps
-    ADD CONSTRAINT knowledge_gaps_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES public.conversations(business_id, id) ON DELETE SET NULL (conversation_id);
+CREATE INDEX deals_conversation_idx ON sales.deals USING btree (business_id, conversation_id);
 
 
 --
--- Name: knowledge_gaps knowledge_gaps_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: negotiations_one_open_idx; Type: INDEX; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.knowledge_gaps
-    ADD CONSTRAINT knowledge_gaps_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE UNIQUE INDEX negotiations_one_open_idx ON sales.negotiations USING btree (business_id, conversation_id, variant_id) WHERE (status = 'open'::text);
 
 
 --
--- Name: messages messages_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: negotiations_variant_idx; Type: INDEX; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.messages
-    ADD CONSTRAINT messages_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES public.conversations(business_id, id) ON DELETE CASCADE;
+CREATE INDEX negotiations_variant_idx ON sales.negotiations USING btree (business_id, variant_id);
 
 
 --
--- Name: messages messages_business_id_turn_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: offers_biz_id_uq; Type: INDEX; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.messages
-    ADD CONSTRAINT messages_business_id_turn_id_fkey FOREIGN KEY (business_id, turn_id) REFERENCES public.turns(business_id, id) ON DELETE SET NULL (turn_id);
+CREATE UNIQUE INDEX offers_biz_id_uq ON sales.offers USING btree (business_id, id);
 
 
 --
--- Name: negotiations negotiations_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: offers_variant_idx; Type: INDEX; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.negotiations
-    ADD CONSTRAINT negotiations_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES public.conversations(business_id, id) ON DELETE CASCADE;
+CREATE INDEX offers_variant_idx ON sales.offers USING btree (business_id, variant_id) WHERE (variant_id IS NOT NULL);
 
 
 --
--- Name: negotiations negotiations_business_id_variant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: pricing_policies_business_idx; Type: INDEX; Schema: sales; Owner: -
 --
 
-ALTER TABLE ONLY public.negotiations
-    ADD CONSTRAINT negotiations_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES public.product_variants(business_id, id) ON DELETE CASCADE;
+CREATE INDEX pricing_policies_business_idx ON sales.pricing_policies USING btree (business_id, variant_id);
 
 
 --
--- Name: offers offers_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: support_attachments_message_idx; Type: INDEX; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.offers
-    ADD CONSTRAINT offers_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE INDEX support_attachments_message_idx ON support.support_attachments USING btree (message_id);
 
 
 --
--- Name: offers offers_business_id_variant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: support_attachments_ticket_idx; Type: INDEX; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.offers
-    ADD CONSTRAINT offers_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES public.product_variants(business_id, id) ON DELETE CASCADE;
+CREATE INDEX support_attachments_ticket_idx ON support.support_attachments USING btree (business_id, ticket_id);
 
 
 --
--- Name: operator_alerts operator_alerts_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: support_messages_ticket_biz_idx; Type: INDEX; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.operator_alerts
-    ADD CONSTRAINT operator_alerts_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE INDEX support_messages_ticket_biz_idx ON support.support_messages USING btree (business_id, ticket_id, id);
 
 
 --
--- Name: owner_messages owner_messages_business_id_business_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: support_messages_ticket_idx; Type: INDEX; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.owner_messages
-    ADD CONSTRAINT owner_messages_business_id_business_user_id_fkey FOREIGN KEY (business_id, business_user_id) REFERENCES public.business_users(business_id, id) ON DELETE CASCADE;
+CREATE INDEX support_messages_ticket_idx ON support.support_messages USING btree (ticket_id, id);
 
 
 --
--- Name: payments payments_business_id_invoice_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: support_tickets_business_idx; Type: INDEX; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.payments
-    ADD CONSTRAINT payments_business_id_invoice_id_fkey FOREIGN KEY (business_id, invoice_id) REFERENCES public.invoices(business_id, id) ON DELETE CASCADE;
+CREATE INDEX support_tickets_business_idx ON support.support_tickets USING btree (business_id, updated_at DESC);
 
 
 --
--- Name: price_floors price_floors_business_id_variant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: support_tickets_open_idx; Type: INDEX; Schema: support; Owner: -
 --
 
-ALTER TABLE ONLY public.price_floors
-    ADD CONSTRAINT price_floors_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES public.product_variants(business_id, id) ON DELETE CASCADE;
+CREATE INDEX support_tickets_open_idx ON support.support_tickets USING btree (status, updated_at DESC);
 
 
 --
--- Name: pricing_policies pricing_policies_business_id_variant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: subscriptions subscriptions_touch; Type: TRIGGER; Schema: billing; Owner: -
 --
 
-ALTER TABLE ONLY public.pricing_policies
-    ADD CONSTRAINT pricing_policies_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES public.product_variants(business_id, id) ON DELETE CASCADE;
+CREATE TRIGGER subscriptions_touch BEFORE UPDATE ON billing.subscriptions FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
--- Name: product_variants product_variants_business_id_product_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: media_images media_images_limits; Type: TRIGGER; Schema: catalog; Owner: -
 --
 
-ALTER TABLE ONLY public.product_variants
-    ADD CONSTRAINT product_variants_business_id_product_id_fkey FOREIGN KEY (business_id, product_id) REFERENCES public.products(business_id, id) ON DELETE CASCADE;
+CREATE TRIGGER media_images_limits BEFORE INSERT OR UPDATE OF product_id, business_id ON catalog.media_images FOR EACH ROW EXECUTE FUNCTION public.media_images_limits();
 
 
 --
--- Name: products products_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: product_variants product_variants_kind_rules; Type: TRIGGER; Schema: catalog; Owner: -
 --
 
-ALTER TABLE ONLY public.products
-    ADD CONSTRAINT products_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE TRIGGER product_variants_kind_rules BEFORE INSERT OR UPDATE ON catalog.product_variants FOR EACH ROW EXECUTE FUNCTION public.product_variants_kind_rules();
 
 
 --
--- Name: style_examples style_examples_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: products products_kind_switch; Type: TRIGGER; Schema: catalog; Owner: -
 --
 
-ALTER TABLE ONLY public.style_examples
-    ADD CONSTRAINT style_examples_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE TRIGGER products_kind_switch AFTER UPDATE OF kind ON catalog.products FOR EACH ROW WHEN ((old.kind IS DISTINCT FROM new.kind)) EXECUTE FUNCTION public.products_kind_switch();
 
 
 --
--- Name: subscriptions subscriptions_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: products products_updated; Type: TRIGGER; Schema: catalog; Owner: -
 --
 
-ALTER TABLE ONLY public.subscriptions
-    ADD CONSTRAINT subscriptions_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE TRIGGER products_updated BEFORE UPDATE ON catalog.products FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
--- Name: support_attachments support_attachments_business_id_ticket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: conversations conversation_wake; Type: TRIGGER; Schema: chat; Owner: -
 --
 
-ALTER TABLE ONLY public.support_attachments
-    ADD CONSTRAINT support_attachments_business_id_ticket_id_fkey FOREIGN KEY (business_id, ticket_id) REFERENCES public.support_tickets(business_id, id) ON DELETE CASCADE;
+CREATE TRIGGER conversation_wake AFTER UPDATE OF version ON chat.conversations FOR EACH ROW WHEN ((old.version IS DISTINCT FROM new.version)) EXECUTE FUNCTION public.chatdeal_wake_conversation();
 
 
 --
--- Name: support_attachments support_attachments_message_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: conversations conversations_notify; Type: TRIGGER; Schema: chat; Owner: -
 --
 
-ALTER TABLE ONLY public.support_attachments
-    ADD CONSTRAINT support_attachments_message_id_fkey FOREIGN KEY (message_id) REFERENCES public.support_messages(id) ON DELETE CASCADE;
+CREATE TRIGGER conversations_notify AFTER INSERT OR UPDATE ON chat.conversations FOR EACH ROW EXECUTE FUNCTION public.notify_change();
 
 
 --
--- Name: support_messages support_messages_author_account_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: conversations conversations_updated; Type: TRIGGER; Schema: chat; Owner: -
 --
 
-ALTER TABLE ONLY public.support_messages
-    ADD CONSTRAINT support_messages_author_account_fkey FOREIGN KEY (author_account) REFERENCES public.accounts(id) ON DELETE SET NULL;
+CREATE TRIGGER conversations_updated BEFORE UPDATE ON chat.conversations FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
--- Name: support_messages support_messages_business_id_ticket_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: knowledge_gaps gaps_notify; Type: TRIGGER; Schema: chat; Owner: -
 --
 
-ALTER TABLE ONLY public.support_messages
-    ADD CONSTRAINT support_messages_business_id_ticket_id_fkey FOREIGN KEY (business_id, ticket_id) REFERENCES public.support_tickets(business_id, id) ON DELETE CASCADE;
+CREATE TRIGGER gaps_notify AFTER INSERT OR UPDATE ON chat.knowledge_gaps FOR EACH ROW EXECUTE FUNCTION public.notify_change();
 
 
 --
--- Name: support_tickets support_tickets_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: handoffs handoffs_notify; Type: TRIGGER; Schema: chat; Owner: -
 --
 
-ALTER TABLE ONLY public.support_tickets
-    ADD CONSTRAINT support_tickets_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE TRIGGER handoffs_notify AFTER INSERT OR UPDATE ON chat.handoffs FOR EACH ROW EXECUTE FUNCTION public.notify_change();
 
 
 --
--- Name: support_tickets support_tickets_opened_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: messages messages_notify; Type: TRIGGER; Schema: chat; Owner: -
 --
 
-ALTER TABLE ONLY public.support_tickets
-    ADD CONSTRAINT support_tickets_opened_by_fkey FOREIGN KEY (opened_by) REFERENCES public.accounts(id) ON DELETE SET NULL;
+CREATE TRIGGER messages_notify AFTER INSERT OR UPDATE ON chat.messages FOR EACH ROW EXECUTE FUNCTION public.notify_change();
 
 
 --
--- Name: turns turns_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: accounts accounts_two_operators_at_most; Type: TRIGGER; Schema: core; Owner: -
 --
 
-ALTER TABLE ONLY public.turns
-    ADD CONSTRAINT turns_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES public.conversations(business_id, id) ON DELETE CASCADE;
+CREATE TRIGGER accounts_two_operators_at_most BEFORE INSERT OR UPDATE OF platform_role ON core.accounts FOR EACH ROW WHEN ((new.platform_role = 'operator'::text)) EXECUTE FUNCTION public.accounts_two_operators_at_most();
 
 
 --
--- Name: whatsapp_numbers whatsapp_numbers_business_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+-- Name: businesses businesses_updated; Type: TRIGGER; Schema: core; Owner: -
 --
 
-ALTER TABLE ONLY public.whatsapp_numbers
-    ADD CONSTRAINT whatsapp_numbers_business_id_fkey FOREIGN KEY (business_id) REFERENCES public.businesses(id) ON DELETE CASCADE;
+CREATE TRIGGER businesses_updated BEFORE UPDATE ON core.businesses FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 
 --
--- Name: accounts; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: whatsapp_numbers wa_numbers_updated; Type: TRIGGER; Schema: core; Owner: -
 --
 
-ALTER TABLE public.accounts ENABLE ROW LEVEL SECURITY;
+CREATE TRIGGER wa_numbers_updated BEFORE UPDATE ON core.whatsapp_numbers FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
+
+--
+-- Name: whatsapp_numbers whatsapp_numbers_plan_limit; Type: TRIGGER; Schema: core; Owner: -
+--
+
+CREATE TRIGGER whatsapp_numbers_plan_limit BEFORE INSERT OR UPDATE OF status, business_id ON core.whatsapp_numbers FOR EACH ROW EXECUTE FUNCTION public.whatsapp_numbers_plan_limit();
+
+
+--
+-- Name: jobs jobs_wake; Type: TRIGGER; Schema: infra; Owner: -
+--
+
+CREATE TRIGGER jobs_wake AFTER INSERT OR UPDATE OF status ON infra.jobs FOR EACH ROW EXECUTE FUNCTION public.chatdeal_wake_jobs();
+
+
+--
+-- Name: outbox outbox_wake; Type: TRIGGER; Schema: infra; Owner: -
+--
+
+CREATE TRIGGER outbox_wake AFTER INSERT ON infra.outbox FOR EACH STATEMENT EXECUTE FUNCTION public.chatdeal_wake_outbox();
+
+
+--
+-- Name: deals deals_notify; Type: TRIGGER; Schema: sales; Owner: -
+--
+
+CREATE TRIGGER deals_notify AFTER INSERT OR UPDATE ON sales.deals FOR EACH ROW EXECUTE FUNCTION public.notify_change();
+
+
+--
+-- Name: price_floors floors_updated; Type: TRIGGER; Schema: sales; Owner: -
+--
+
+CREATE TRIGGER floors_updated BEFORE UPDATE ON sales.price_floors FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: negotiations negotiations_updated; Type: TRIGGER; Schema: sales; Owner: -
+--
+
+CREATE TRIGGER negotiations_updated BEFORE UPDATE ON sales.negotiations FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: pricing_policies pricing_updated; Type: TRIGGER; Schema: sales; Owner: -
+--
+
+CREATE TRIGGER pricing_updated BEFORE UPDATE ON sales.pricing_policies FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+
+--
+-- Name: agent_runs agent_runs_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.agent_runs
+    ADD CONSTRAINT agent_runs_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_runs agent_runs_business_id_fkey; Type: FK CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.agent_runs
+    ADD CONSTRAINT agent_runs_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_timers agent_timers_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.agent_timers
+    ADD CONSTRAINT agent_timers_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: agent_timers agent_timers_business_id_fkey; Type: FK CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.agent_timers
+    ADD CONSTRAINT agent_timers_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: ai_steps ai_steps_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.ai_steps
+    ADD CONSTRAINT ai_steps_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: ai_steps ai_steps_business_id_fkey; Type: FK CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.ai_steps
+    ADD CONSTRAINT ai_steps_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: style_examples style_examples_business_id_fkey; Type: FK CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.style_examples
+    ADD CONSTRAINT style_examples_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: turns turns_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: ai; Owner: -
+--
+
+ALTER TABLE ONLY ai.turns
+    ADD CONSTRAINT turns_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: audit_log audit_log_business_id_fkey; Type: FK CONSTRAINT; Schema: audit; Owner: -
+--
+
+ALTER TABLE ONLY audit.audit_log
+    ADD CONSTRAINT audit_log_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_sessions auth_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: auth; Owner: -
+--
+
+ALTER TABLE ONLY auth.auth_sessions
+    ADD CONSTRAINT auth_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES core.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: auth_sessions auth_sessions_business_id_fkey; Type: FK CONSTRAINT; Schema: auth; Owner: -
+--
+
+ALTER TABLE ONLY auth.auth_sessions
+    ADD CONSTRAINT auth_sessions_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: email_verifications email_verifications_business_id_fkey; Type: FK CONSTRAINT; Schema: auth; Owner: -
+--
+
+ALTER TABLE ONLY auth.email_verifications
+    ADD CONSTRAINT email_verifications_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: invoices invoices_business_id_fkey; Type: FK CONSTRAINT; Schema: billing; Owner: -
+--
+
+ALTER TABLE ONLY billing.invoices
+    ADD CONSTRAINT invoices_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: payments payments_business_id_invoice_id_fkey; Type: FK CONSTRAINT; Schema: billing; Owner: -
+--
+
+ALTER TABLE ONLY billing.payments
+    ADD CONSTRAINT payments_business_id_invoice_id_fkey FOREIGN KEY (business_id, invoice_id) REFERENCES billing.invoices(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: subscriptions subscriptions_business_id_fkey; Type: FK CONSTRAINT; Schema: billing; Owner: -
+--
+
+ALTER TABLE ONLY billing.subscriptions
+    ADD CONSTRAINT subscriptions_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: usage_notices usage_notices_business_id_fkey; Type: FK CONSTRAINT; Schema: billing; Owner: -
+--
+
+ALTER TABLE ONLY billing.usage_notices
+    ADD CONSTRAINT usage_notices_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: media_images media_images_business_id_fkey; Type: FK CONSTRAINT; Schema: catalog; Owner: -
+--
+
+ALTER TABLE ONLY catalog.media_images
+    ADD CONSTRAINT media_images_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: media_images media_images_business_id_product_id_fkey; Type: FK CONSTRAINT; Schema: catalog; Owner: -
+--
+
+ALTER TABLE ONLY catalog.media_images
+    ADD CONSTRAINT media_images_business_id_product_id_fkey FOREIGN KEY (business_id, product_id) REFERENCES catalog.products(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: product_variants product_variants_business_id_product_id_fkey; Type: FK CONSTRAINT; Schema: catalog; Owner: -
+--
+
+ALTER TABLE ONLY catalog.product_variants
+    ADD CONSTRAINT product_variants_business_id_product_id_fkey FOREIGN KEY (business_id, product_id) REFERENCES catalog.products(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: products products_business_id_fkey; Type: FK CONSTRAINT; Schema: catalog; Owner: -
+--
+
+ALTER TABLE ONLY catalog.products
+    ADD CONSTRAINT products_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: config_proposals config_proposals_business_id_business_user_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.config_proposals
+    ADD CONSTRAINT config_proposals_business_id_business_user_id_fkey FOREIGN KEY (business_id, business_user_id) REFERENCES core.business_users(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: conversations conversations_business_id_customer_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.conversations
+    ADD CONSTRAINT conversations_business_id_customer_id_fkey FOREIGN KEY (business_id, customer_id) REFERENCES chat.customers(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: conversations conversations_business_id_whatsapp_number_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.conversations
+    ADD CONSTRAINT conversations_business_id_whatsapp_number_id_fkey FOREIGN KEY (business_id, whatsapp_number_id) REFERENCES core.whatsapp_numbers(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: customers customers_business_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.customers
+    ADD CONSTRAINT customers_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: handoffs handoffs_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.handoffs
+    ADD CONSTRAINT handoffs_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: knowledge_gaps knowledge_gaps_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.knowledge_gaps
+    ADD CONSTRAINT knowledge_gaps_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE SET NULL (conversation_id);
+
+
+--
+-- Name: knowledge_gaps knowledge_gaps_business_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.knowledge_gaps
+    ADD CONSTRAINT knowledge_gaps_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: learning_observations learning_observations_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.learning_observations
+    ADD CONSTRAINT learning_observations_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: learning_observations learning_observations_business_id_customer_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.learning_observations
+    ADD CONSTRAINT learning_observations_business_id_customer_id_fkey FOREIGN KEY (business_id, customer_id) REFERENCES chat.customers(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: learning_observations learning_observations_business_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.learning_observations
+    ADD CONSTRAINT learning_observations_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: learning_observations learning_observations_business_id_handoff_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.learning_observations
+    ADD CONSTRAINT learning_observations_business_id_handoff_id_fkey FOREIGN KEY (business_id, handoff_id) REFERENCES chat.handoffs(business_id, id) ON DELETE SET NULL (handoff_id);
+
+
+--
+-- Name: messages messages_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.messages
+    ADD CONSTRAINT messages_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: messages messages_business_id_turn_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.messages
+    ADD CONSTRAINT messages_business_id_turn_id_fkey FOREIGN KEY (business_id, turn_id) REFERENCES ai.turns(business_id, id) ON DELETE SET NULL (turn_id);
+
+
+--
+-- Name: owner_messages owner_messages_business_id_business_user_id_fkey; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.owner_messages
+    ADD CONSTRAINT owner_messages_business_id_business_user_id_fkey FOREIGN KEY (business_id, business_user_id) REFERENCES core.business_users(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: owner_messages owner_messages_number_fk; Type: FK CONSTRAINT; Schema: chat; Owner: -
+--
+
+ALTER TABLE ONLY chat.owner_messages
+    ADD CONSTRAINT owner_messages_number_fk FOREIGN KEY (business_id, whatsapp_number_id) REFERENCES core.whatsapp_numbers(business_id, id) ON DELETE SET NULL (whatsapp_number_id);
+
+
+--
+-- Name: admin_credentials admin_credentials_account_id_fkey; Type: FK CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_credentials
+    ADD CONSTRAINT admin_credentials_account_id_fkey FOREIGN KEY (account_id) REFERENCES core.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: admin_email_codes admin_email_codes_account_id_fkey; Type: FK CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_email_codes
+    ADD CONSTRAINT admin_email_codes_account_id_fkey FOREIGN KEY (account_id) REFERENCES core.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: admin_email_codes admin_email_codes_ticket_id_fkey; Type: FK CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_email_codes
+    ADD CONSTRAINT admin_email_codes_ticket_id_fkey FOREIGN KEY (ticket_id) REFERENCES console.admin_sessions(id) ON DELETE CASCADE;
+
+
+--
+-- Name: admin_sessions admin_sessions_account_id_fkey; Type: FK CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.admin_sessions
+    ADD CONSTRAINT admin_sessions_account_id_fkey FOREIGN KEY (account_id) REFERENCES core.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: break_glass_grants break_glass_grants_account_id_fkey; Type: FK CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.break_glass_grants
+    ADD CONSTRAINT break_glass_grants_account_id_fkey FOREIGN KEY (account_id) REFERENCES core.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: break_glass_grants break_glass_grants_business_id_fkey; Type: FK CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.break_glass_grants
+    ADD CONSTRAINT break_glass_grants_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: business_deletion_approvals business_deletion_approvals_business_id_fkey; Type: FK CONSTRAINT; Schema: console; Owner: -
+--
+
+ALTER TABLE ONLY console.business_deletion_approvals
+    ADD CONSTRAINT business_deletion_approvals_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE SET NULL;
+
+
+--
+-- Name: business_keys business_keys_business_id_fkey; Type: FK CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.business_keys
+    ADD CONSTRAINT business_keys_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: business_users business_users_account_id_fkey; Type: FK CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.business_users
+    ADD CONSTRAINT business_users_account_id_fkey FOREIGN KEY (account_id) REFERENCES core.accounts(id) ON DELETE CASCADE;
+
+
+--
+-- Name: business_users business_users_business_id_fkey; Type: FK CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.business_users
+    ADD CONSTRAINT business_users_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deletion_requests deletion_requests_business_id_fkey; Type: FK CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.deletion_requests
+    ADD CONSTRAINT deletion_requests_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: number_connect_requests number_connect_requests_business_id_fkey; Type: FK CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.number_connect_requests
+    ADD CONSTRAINT number_connect_requests_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: number_connect_requests number_connect_requests_business_id_number_id_fkey; Type: FK CONSTRAINT; Schema: core; Owner: -
+--
+
+ALTER TABLE ONLY core.number_connect_requests
+    ADD CONSTRAINT number_connect_requests_business_id_number_id_fkey FOREIGN KEY (business_id, number_id) REFERENCES core.whatsapp_numbers(business_id, id) ON DELETE SET NULL (number_id);
+
+
 --
--- Name: audit_log; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: whatsapp_numbers whatsapp_numbers_business_id_fkey; Type: FK CONSTRAINT; Schema: core; Owner: -
 --
 
-ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY;
+ALTER TABLE ONLY core.whatsapp_numbers
+    ADD CONSTRAINT whatsapp_numbers_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
 
+
+--
+-- Name: alert_deliveries alert_deliveries_alert_id_fkey; Type: FK CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.alert_deliveries
+    ADD CONSTRAINT alert_deliveries_alert_id_fkey FOREIGN KEY (alert_id) REFERENCES infra.operator_alerts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: channel_events channel_events_business_id_fkey; Type: FK CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.channel_events
+    ADD CONSTRAINT channel_events_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: channel_events channel_events_business_id_number_id_fkey; Type: FK CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.channel_events
+    ADD CONSTRAINT channel_events_business_id_number_id_fkey FOREIGN KEY (business_id, number_id) REFERENCES core.whatsapp_numbers(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: idempotency_keys idempotency_keys_business_id_fkey; Type: FK CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.idempotency_keys
+    ADD CONSTRAINT idempotency_keys_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: mail_outbox mail_outbox_business_id_fkey; Type: FK CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.mail_outbox
+    ADD CONSTRAINT mail_outbox_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: operator_alerts operator_alerts_business_id_fkey; Type: FK CONSTRAINT; Schema: infra; Owner: -
+--
+
+ALTER TABLE ONLY infra.operator_alerts
+    ADD CONSTRAINT operator_alerts_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: deals deals_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.deals
+    ADD CONSTRAINT deals_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: negotiations negotiations_business_id_conversation_id_fkey; Type: FK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.negotiations
+    ADD CONSTRAINT negotiations_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: negotiations negotiations_business_id_variant_id_fkey; Type: FK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.negotiations
+    ADD CONSTRAINT negotiations_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES catalog.product_variants(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: offers offers_business_id_fkey; Type: FK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.offers
+    ADD CONSTRAINT offers_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: offers offers_business_id_variant_id_fkey; Type: FK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.offers
+    ADD CONSTRAINT offers_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES catalog.product_variants(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: price_floors price_floors_business_id_variant_id_fkey; Type: FK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.price_floors
+    ADD CONSTRAINT price_floors_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES catalog.product_variants(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: pricing_policies pricing_policies_business_id_variant_id_fkey; Type: FK CONSTRAINT; Schema: sales; Owner: -
+--
+
+ALTER TABLE ONLY sales.pricing_policies
+    ADD CONSTRAINT pricing_policies_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES catalog.product_variants(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: support_attachments support_attachments_business_id_ticket_id_fkey; Type: FK CONSTRAINT; Schema: support; Owner: -
+--
+
+ALTER TABLE ONLY support.support_attachments
+    ADD CONSTRAINT support_attachments_business_id_ticket_id_fkey FOREIGN KEY (business_id, ticket_id) REFERENCES support.support_tickets(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: support_attachments support_attachments_message_id_fkey; Type: FK CONSTRAINT; Schema: support; Owner: -
+--
+
+ALTER TABLE ONLY support.support_attachments
+    ADD CONSTRAINT support_attachments_message_id_fkey FOREIGN KEY (message_id) REFERENCES support.support_messages(id) ON DELETE CASCADE;
+
+
+--
+-- Name: support_messages support_messages_author_account_fkey; Type: FK CONSTRAINT; Schema: support; Owner: -
+--
+
+ALTER TABLE ONLY support.support_messages
+    ADD CONSTRAINT support_messages_author_account_fkey FOREIGN KEY (author_account) REFERENCES core.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: support_messages support_messages_business_id_ticket_id_fkey; Type: FK CONSTRAINT; Schema: support; Owner: -
+--
+
+ALTER TABLE ONLY support.support_messages
+    ADD CONSTRAINT support_messages_business_id_ticket_id_fkey FOREIGN KEY (business_id, ticket_id) REFERENCES support.support_tickets(business_id, id) ON DELETE CASCADE;
+
+
+--
+-- Name: support_tickets support_tickets_business_id_fkey; Type: FK CONSTRAINT; Schema: support; Owner: -
+--
+
+ALTER TABLE ONLY support.support_tickets
+    ADD CONSTRAINT support_tickets_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+
+
+--
+-- Name: support_tickets support_tickets_opened_by_fkey; Type: FK CONSTRAINT; Schema: support; Owner: -
+--
+
+ALTER TABLE ONLY support.support_tickets
+    ADD CONSTRAINT support_tickets_opened_by_fkey FOREIGN KEY (opened_by) REFERENCES core.accounts(id) ON DELETE SET NULL;
+
+
+--
+-- Name: agent_runs; Type: ROW SECURITY; Schema: ai; Owner: -
+--
+
+ALTER TABLE ai.agent_runs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: agent_timers; Type: ROW SECURITY; Schema: ai; Owner: -
+--
+
+ALTER TABLE ai.agent_timers ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: ai_steps; Type: ROW SECURITY; Schema: ai; Owner: -
+--
+
+ALTER TABLE ai.ai_steps ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: style_examples; Type: ROW SECURITY; Schema: ai; Owner: -
+--
+
+ALTER TABLE ai.style_examples ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: agent_runs tenant_isolation; Type: POLICY; Schema: ai; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON ai.agent_runs USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: agent_timers tenant_isolation; Type: POLICY; Schema: ai; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON ai.agent_timers USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: ai_steps tenant_isolation; Type: POLICY; Schema: ai; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON ai.ai_steps USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: style_examples tenant_isolation; Type: POLICY; Schema: ai; Owner: -
 --
--- Name: business_users; Type: ROW SECURITY; Schema: public; Owner: -
+
+CREATE POLICY tenant_isolation ON ai.style_examples USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: turns tenant_isolation; Type: POLICY; Schema: ai; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON ai.turns USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: turns; Type: ROW SECURITY; Schema: ai; Owner: -
+--
+
+ALTER TABLE ai.turns ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: audit_log; Type: ROW SECURITY; Schema: audit; Owner: -
+--
+
+ALTER TABLE audit.audit_log ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: audit_log tenant_isolation; Type: POLICY; Schema: audit; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON audit.audit_log USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: invoices; Type: ROW SECURITY; Schema: billing; Owner: -
+--
+
+ALTER TABLE billing.invoices ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: payments; Type: ROW SECURITY; Schema: billing; Owner: -
+--
+
+ALTER TABLE billing.payments ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: subscriptions; Type: ROW SECURITY; Schema: billing; Owner: -
+--
+
+ALTER TABLE billing.subscriptions ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: invoices tenant_isolation; Type: POLICY; Schema: billing; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON billing.invoices USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: payments tenant_isolation; Type: POLICY; Schema: billing; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON billing.payments USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: subscriptions tenant_isolation; Type: POLICY; Schema: billing; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON billing.subscriptions USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: usage_notices tenant_isolation; Type: POLICY; Schema: billing; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON billing.usage_notices USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: usage_notices; Type: ROW SECURITY; Schema: billing; Owner: -
+--
+
+ALTER TABLE billing.usage_notices ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: media_images; Type: ROW SECURITY; Schema: catalog; Owner: -
+--
+
+ALTER TABLE catalog.media_images ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: product_variants; Type: ROW SECURITY; Schema: catalog; Owner: -
+--
+
+ALTER TABLE catalog.product_variants ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: products; Type: ROW SECURITY; Schema: catalog; Owner: -
+--
+
+ALTER TABLE catalog.products ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: media_images tenant_isolation; Type: POLICY; Schema: catalog; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON catalog.media_images USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: product_variants tenant_isolation; Type: POLICY; Schema: catalog; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON catalog.product_variants USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: products tenant_isolation; Type: POLICY; Schema: catalog; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON catalog.products USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: config_proposals; Type: ROW SECURITY; Schema: chat; Owner: -
+--
+
+ALTER TABLE chat.config_proposals ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: conversations; Type: ROW SECURITY; Schema: chat; Owner: -
+--
+
+ALTER TABLE chat.conversations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: customers; Type: ROW SECURITY; Schema: chat; Owner: -
+--
+
+ALTER TABLE chat.customers ENABLE ROW LEVEL SECURITY;
+
 --
+-- Name: handoffs; Type: ROW SECURITY; Schema: chat; Owner: -
+--
+
+ALTER TABLE chat.handoffs ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: knowledge_gaps; Type: ROW SECURITY; Schema: chat; Owner: -
+--
+
+ALTER TABLE chat.knowledge_gaps ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: learning_observations; Type: ROW SECURITY; Schema: chat; Owner: -
+--
+
+ALTER TABLE chat.learning_observations ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: messages; Type: ROW SECURITY; Schema: chat; Owner: -
+--
+
+ALTER TABLE chat.messages ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: owner_messages; Type: ROW SECURITY; Schema: chat; Owner: -
+--
+
+ALTER TABLE chat.owner_messages ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: config_proposals tenant_isolation; Type: POLICY; Schema: chat; Owner: -
+--
+
+CREATE POLICY tenant_isolation ON chat.config_proposals USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+
+
+--
+-- Name: conversations tenant_isolation; Type: POLICY; Schema: chat; Owner: -
+--
 
-ALTER TABLE public.business_users ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON chat.conversations USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+
 --
--- Name: businesses; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: customers tenant_isolation; Type: POLICY; Schema: chat; Owner: -
 --
+
+CREATE POLICY tenant_isolation ON chat.customers USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
-ALTER TABLE public.businesses ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: config_proposals; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: handoffs tenant_isolation; Type: POLICY; Schema: chat; Owner: -
 --
 
-ALTER TABLE public.config_proposals ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON chat.handoffs USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+
 --
--- Name: conversations; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: knowledge_gaps tenant_isolation; Type: POLICY; Schema: chat; Owner: -
 --
+
+CREATE POLICY tenant_isolation ON chat.knowledge_gaps USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
-ALTER TABLE public.conversations ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: customers; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: learning_observations tenant_isolation; Type: POLICY; Schema: chat; Owner: -
 --
 
-ALTER TABLE public.customers ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON chat.learning_observations USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+
 --
--- Name: deals; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: messages tenant_isolation; Type: POLICY; Schema: chat; Owner: -
 --
 
-ALTER TABLE public.deals ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON chat.messages USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+
 --
--- Name: handoffs; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: owner_messages tenant_isolation; Type: POLICY; Schema: chat; Owner: -
 --
+
+CREATE POLICY tenant_isolation ON chat.owner_messages USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
-ALTER TABLE public.handoffs ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: idempotency_keys; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: accounts; Type: ROW SECURITY; Schema: core; Owner: -
 --
 
-ALTER TABLE public.idempotency_keys ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.accounts ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: invoices; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: business_users; Type: ROW SECURITY; Schema: core; Owner: -
 --
 
-ALTER TABLE public.invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.business_users ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: knowledge_gaps; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: businesses; Type: ROW SECURITY; Schema: core; Owner: -
 --
 
-ALTER TABLE public.knowledge_gaps ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.businesses ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: accounts member_read; Type: POLICY; Schema: public; Owner: -
+-- Name: accounts member_read; Type: POLICY; Schema: core; Owner: -
 --
 
-CREATE POLICY member_read ON public.accounts FOR SELECT USING ((EXISTS ( SELECT 1
-   FROM public.business_users bu
+CREATE POLICY member_read ON core.accounts FOR SELECT USING ((EXISTS ( SELECT 1
+   FROM core.business_users bu
   WHERE ((bu.account_id = accounts.id) AND (bu.business_id = public.current_business_id())))));
 
 
 --
--- Name: messages; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: number_connect_requests; Type: ROW SECURITY; Schema: core; Owner: -
 --
 
-ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE core.number_connect_requests ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: negotiations; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: business_users tenant_isolation; Type: POLICY; Schema: core; Owner: -
 --
 
-ALTER TABLE public.negotiations ENABLE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON core.business_users USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
---
--- Name: offers; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.offers ENABLE ROW LEVEL SECURITY;
-
---
--- Name: outbox; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.outbox ENABLE ROW LEVEL SECURITY;
-
---
--- Name: owner_messages; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.owner_messages ENABLE ROW LEVEL SECURITY;
-
---
--- Name: payments; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.payments ENABLE ROW LEVEL SECURITY;
-
---
--- Name: price_floors; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.price_floors ENABLE ROW LEVEL SECURITY;
-
---
--- Name: pricing_policies; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.pricing_policies ENABLE ROW LEVEL SECURITY;
-
---
--- Name: product_variants; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.product_variants ENABLE ROW LEVEL SECURITY;
-
---
--- Name: products; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
-
---
--- Name: style_examples; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.style_examples ENABLE ROW LEVEL SECURITY;
-
---
--- Name: subscriptions; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
-
---
--- Name: support_attachments; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.support_attachments ENABLE ROW LEVEL SECURITY;
-
---
--- Name: support_messages; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.support_messages ENABLE ROW LEVEL SECURITY;
-
---
--- Name: support_tickets; Type: ROW SECURITY; Schema: public; Owner: -
---
-
-ALTER TABLE public.support_tickets ENABLE ROW LEVEL SECURITY;
-
---
--- Name: outbox tenant_insert; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_insert ON public.outbox FOR INSERT WITH CHECK ((business_id = public.current_business_id()));
-
-
---
--- Name: audit_log tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.audit_log USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
-
---
--- Name: business_users tenant_isolation; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY tenant_isolation ON public.business_users USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
-
-
 --
--- Name: businesses tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: businesses tenant_isolation; Type: POLICY; Schema: core; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.businesses USING ((id = public.current_business_id())) WITH CHECK ((id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON core.businesses USING ((id = public.current_business_id())) WITH CHECK ((id = public.current_business_id()));
 
 
 --
--- Name: config_proposals tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: number_connect_requests tenant_isolation; Type: POLICY; Schema: core; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.config_proposals USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON core.number_connect_requests USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: conversations tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: whatsapp_numbers tenant_isolation; Type: POLICY; Schema: core; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.conversations USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON core.whatsapp_numbers USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: customers tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: whatsapp_numbers; Type: ROW SECURITY; Schema: core; Owner: -
 --
-
-CREATE POLICY tenant_isolation ON public.customers USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+ALTER TABLE core.whatsapp_numbers ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: deals tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: channel_events; Type: ROW SECURITY; Schema: infra; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.deals USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+ALTER TABLE infra.channel_events ENABLE ROW LEVEL SECURITY;
 
-
 --
--- Name: handoffs tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: idempotency_keys; Type: ROW SECURITY; Schema: infra; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.handoffs USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+ALTER TABLE infra.idempotency_keys ENABLE ROW LEVEL SECURITY;
 
-
 --
--- Name: idempotency_keys tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: outbox; Type: ROW SECURITY; Schema: infra; Owner: -
 --
-
-CREATE POLICY tenant_isolation ON public.idempotency_keys USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+ALTER TABLE infra.outbox ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: invoices tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: outbox tenant_insert; Type: POLICY; Schema: infra; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.invoices USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_insert ON infra.outbox FOR INSERT WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: knowledge_gaps tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: channel_events tenant_isolation; Type: POLICY; Schema: infra; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.knowledge_gaps USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON infra.channel_events USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: messages tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: idempotency_keys tenant_isolation; Type: POLICY; Schema: infra; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.messages USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON infra.idempotency_keys USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: negotiations tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: deals; Type: ROW SECURITY; Schema: sales; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.negotiations USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+ALTER TABLE sales.deals ENABLE ROW LEVEL SECURITY;
 
-
 --
--- Name: offers tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: negotiations; Type: ROW SECURITY; Schema: sales; Owner: -
 --
-
-CREATE POLICY tenant_isolation ON public.offers USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+ALTER TABLE sales.negotiations ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: owner_messages tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: offers; Type: ROW SECURITY; Schema: sales; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.owner_messages USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+ALTER TABLE sales.offers ENABLE ROW LEVEL SECURITY;
 
-
 --
--- Name: payments tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: price_floors; Type: ROW SECURITY; Schema: sales; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.payments USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+ALTER TABLE sales.price_floors ENABLE ROW LEVEL SECURITY;
 
-
 --
--- Name: price_floors tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: pricing_policies; Type: ROW SECURITY; Schema: sales; Owner: -
 --
-
-CREATE POLICY tenant_isolation ON public.price_floors USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+ALTER TABLE sales.pricing_policies ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: pricing_policies tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: deals tenant_isolation; Type: POLICY; Schema: sales; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.pricing_policies USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON sales.deals USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: product_variants tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: negotiations tenant_isolation; Type: POLICY; Schema: sales; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.product_variants USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON sales.negotiations USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: products tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: offers tenant_isolation; Type: POLICY; Schema: sales; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.products USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON sales.offers USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: style_examples tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: price_floors tenant_isolation; Type: POLICY; Schema: sales; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.style_examples USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON sales.price_floors USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: subscriptions tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: pricing_policies tenant_isolation; Type: POLICY; Schema: sales; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.subscriptions USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON sales.pricing_policies USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: support_attachments tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: support_attachments; Type: ROW SECURITY; Schema: support; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.support_attachments USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+ALTER TABLE support.support_attachments ENABLE ROW LEVEL SECURITY;
 
-
 --
--- Name: support_messages tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: support_messages; Type: ROW SECURITY; Schema: support; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.support_messages USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+ALTER TABLE support.support_messages ENABLE ROW LEVEL SECURITY;
 
-
 --
--- Name: support_tickets tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: support_tickets; Type: ROW SECURITY; Schema: support; Owner: -
 --
-
-CREATE POLICY tenant_isolation ON public.support_tickets USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
+ALTER TABLE support.support_tickets ENABLE ROW LEVEL SECURITY;
 
 --
--- Name: turns tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: support_attachments tenant_isolation; Type: POLICY; Schema: support; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.turns USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON support.support_attachments USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: whatsapp_numbers tenant_isolation; Type: POLICY; Schema: public; Owner: -
+-- Name: support_messages tenant_isolation; Type: POLICY; Schema: support; Owner: -
 --
 
-CREATE POLICY tenant_isolation ON public.whatsapp_numbers USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
+CREATE POLICY tenant_isolation ON support.support_messages USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
 
 --
--- Name: turns; Type: ROW SECURITY; Schema: public; Owner: -
+-- Name: support_tickets tenant_isolation; Type: POLICY; Schema: support; Owner: -
 --
 
-ALTER TABLE public.turns ENABLE ROW LEVEL SECURITY;
-
---
--- Name: whatsapp_numbers; Type: ROW SECURITY; Schema: public; Owner: -
---
+CREATE POLICY tenant_isolation ON support.support_tickets USING ((business_id = public.current_business_id())) WITH CHECK ((business_id = public.current_business_id()));
 
-ALTER TABLE public.whatsapp_numbers ENABLE ROW LEVEL SECURITY;
 
 --
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 3fbcedPaci0DK5I7tW2sE6Y5kejphUoX8jEr2yBByCNwIqaA8gcX6jbK61gNYDf
 

@@ -1,20 +1,22 @@
 """The database from ONE URL (ADR 0072): the migration job is given the server's main login in MIGRATION_DATABASE_URL and, on every run,
-in order: the database exists, the five limited logins exist (a password already saved is kept), everything in `public` belongs to the
-schema owner; then the migrations run AS the schema owner. Nothing is ever dropped. The other parts' database URLs are written into
+in order: the database exists, the five limited logins exist (a password already saved is kept), everything in our schemas belongs to
+the schema owner (ADR 0087); then the migrations run AS the schema owner. Nothing is ever dropped. The other parts' database URLs are written into
 the one settings file (mounted at SETTINGS_FILE), so the person fills in one URL and nothing else.
 
 Always: a URL whose login is one of ours (app_owner, from an older installation) is refused with a clear message, never used half-way."""
 from __future__ import annotations
 
 import logging
-import re
 import os
+import re
 import secrets
 from pathlib import Path
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import psycopg
 from psycopg import sql
+
+from salesai.dbschemas import SCHEMAS, SEARCH_PATH
 
 log = logging.getLogger("salesai.dbsetup")
 
@@ -27,23 +29,24 @@ TIMEOUTS = {"user": ("60s", "60s", "15s"), "pricing": ("15s", "30s", "5s"), "sys
 DEFAULT_DBS = {"postgres", "defaultdb", "template1", ""}
 DEFAULT_NAME = "chatdeal"
 
+OURS = "ARRAY[" + ", ".join(f"'{n}'" for n in ("public", *SCHEMAS)) + "]"   # public plus the schemas of ADR 0087
 HANDOVER = """
 DO $own$
 DECLARE r record;
 BEGIN
-  FOR r IN SELECT c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-           WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND pg_get_userbyid(c.relowner) <> 'app_owner'
+  FOR r IN SELECT n.nspname, c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+           WHERE n.nspname = ANY(OURS_LIST) AND c.relkind IN ('r', 'p', 'v', 'm', 'S', 'f') AND pg_get_userbyid(c.relowner) <> 'app_owner'
              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.classid = 'pg_class'::regclass AND d.deptype IN ('e', 'a', 'i'))
              AND NOT c.relispartition
   LOOP
     BEGIN
-      EXECUTE format('ALTER %s public.%I OWNER TO app_owner',
-                     CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.relname);
+      EXECUTE format('ALTER %s %I.%I OWNER TO app_owner',
+                     CASE r.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.nspname, r.relname);
     EXCEPTION WHEN insufficient_privilege THEN RAISE WARNING 'could not hand % to app_owner (its owner is another login)', r.relname;
     END;
   END LOOP;
   FOR r IN SELECT p.oid::regprocedure AS sig, p.prokind FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-           WHERE n.nspname = 'public' AND pg_get_userbyid(p.proowner) <> 'app_owner'
+           WHERE n.nspname = ANY(OURS_LIST) AND pg_get_userbyid(p.proowner) <> 'app_owner'
              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.classid = 'pg_proc'::regclass AND d.deptype = 'e')
   LOOP
     BEGIN
@@ -52,7 +55,7 @@ BEGIN
     END;
   END LOOP;
   FOR r IN SELECT t.oid::regtype AS typ, t.typtype FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
-           WHERE n.nspname = 'public' AND t.typtype IN ('e', 'd') AND pg_get_userbyid(t.typowner) <> 'app_owner'
+           WHERE n.nspname = ANY(OURS_LIST) AND t.typtype IN ('e', 'd') AND pg_get_userbyid(t.typowner) <> 'app_owner'
              AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = t.oid AND d.classid = 'pg_type'::regclass AND d.deptype = 'e')
   LOOP
     BEGIN
@@ -62,7 +65,7 @@ BEGIN
   END LOOP;
 END
 $own$;
-"""
+""".replace("OURS_LIST", OURS)
 
 
 def is_main_login(url: str) -> bool:
@@ -164,6 +167,10 @@ def ensure(main_url: str, settings_file: str = "") -> dict[str, str]:
         c.execute("GRANT CREATE, USAGE ON SCHEMA public TO app_owner")
         c.execute("REVOKE ALL ON SCHEMA public FROM PUBLIC")
         c.execute("GRANT USAGE ON SCHEMA public TO app_user, app_pricing, app_system, app_console")
+        for schema in SCHEMAS:    # made by migration 0059 (ADR 0087); on a database that has them already, make sure of who may use them
+            if c.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (schema,)).fetchone():
+                c.execute(sql.SQL("GRANT USAGE ON SCHEMA {} TO app_user, app_pricing, app_system, app_console").format(sql.Identifier(schema)))
+                c.execute(sql.SQL("REVOKE CREATE ON SCHEMA {} FROM PUBLIC").format(sql.Identifier(schema)))
         for role, (stmt, idle, lock) in TIMEOUTS.items():
             n = sql.Identifier(f"app_{role}")
             c.execute(sql.SQL("ALTER ROLE {} SET statement_timeout = {}").format(n, sql.Literal(stmt)))
@@ -173,7 +180,11 @@ def ensure(main_url: str, settings_file: str = "") -> dict[str, str]:
         for role in ("user", "pricing"):
             c.execute(sql.SQL("ALTER ROLE {} SET row_security = on").format(sql.Identifier(f"app_{role}")))
         for role in ROLES:
-            c.execute(sql.SQL("ALTER ROLE {} SET search_path = public, pg_catalog").format(sql.Identifier(f"app_{role}")))
+            c.execute(sql.SQL("ALTER ROLE {} SET search_path = " + SEARCH_PATH).format(sql.Identifier(f"app_{role}")))
+        try:      # any other login on this database (the main one, a person in psql) finds the tables the same way
+            c.execute(sql.SQL("ALTER DATABASE {} SET search_path = " + SEARCH_PATH).format(d))
+        except psycopg.errors.InsufficientPrivilege:
+            log.warning("could not set the search path on database %s (the main login does not own it); the app's own logins have it", db)
         c.execute(HANDOVER)
 
     urls = {key: _with(main_url, user=f"app_{role}", password=pw[role], dbname=db) for role, key in ROLES.items()}

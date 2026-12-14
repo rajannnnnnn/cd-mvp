@@ -14,6 +14,8 @@ from typing import Any
 
 import psycopg
 
+from salesai.dbschemas import SEARCH_PATH
+
 log = logging.getLogger("salesai.migrate")
 
 LOCK_ID = 7_283_461_001
@@ -32,6 +34,9 @@ def run_migrations(url: str, directory: Path | None = None) -> list[str]:
     applied_now: list[str] = []
     with psycopg.connect(url, autocommit=True) as conn:
         conn.execute("SELECT pg_advisory_lock(%s)", (LOCK_ID,))
+        # the same search path as every login (ADR 0087), whatever the role running this has: a table made by a migration without
+        # naming its schema lands in public (a test then asks for its schema), and schema_migrations stays where it has always been
+        conn.execute(f"SET search_path = {SEARCH_PATH}")
         try:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS schema_migrations ("
@@ -62,7 +67,7 @@ def run_migrations(url: str, directory: Path | None = None) -> list[str]:
 
 def _sync_plan_limits(conn: psycopg.Connection[Any]) -> None:
     """The database enforces each plan's limits too (migration 0043): write them from the one plan list in code on every run."""
-    exists = conn.execute("SELECT to_regclass('public.plan_limits') IS NOT NULL").fetchone()
+    exists = conn.execute("SELECT to_regclass('plan_limits') IS NOT NULL").fetchone()
     if not exists or not exists[0]:
         return
     from salesai.modules.billing.plans import PLANS

@@ -548,6 +548,27 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     **Open:**
     - Invoice PDFs print other scripts as "?" (Latin-1 core font). The fix is embedding a Noto font.
     - SES must allow the authenticator@ sender.
+- **Schema grouping (2026-12-15, ADR 0087).** Founder: apply the schema restructuring, test everything, no issues.
+    **Done:**
+    - The tables are grouped into 11 schemas by area: `core`, `auth`, `catalog`, `sales`, `chat`, `ai`, `billing`, `support`,
+      `console`, `audit` and `infra`. Migration 0059 does it by rename only: no row is copied and no query changes.
+    - One search path for every login, the database and the migration job.
+    - Grants and ownership cover every schema, and the eight pinned functions are re-pinned.
+    - 0060 drops two duplicate indexes.
+    - `db/schema.sql` is regenerated; it had been out of date since November.
+    - `uv.lock` now includes fpdf2 and the other packages it was missing.
+
+    **Results:**
+    - The new `test_schema_layout.py` passes. It checks each table's schema, the search paths, who may create objects and the
+      pinned functions. It also moves a 0058 database with fake rows in every table and proves that every row, index,
+      constraint, policy, trigger and grant is unchanged.
+    - The new duplicate-index test passes.
+    - Full backend suite on the local Postgres: every failure was checked.
+      - 16 also fail on unchanged develop-v2: Windows subprocess and path-separator tests, settings documentation, model
+        defaults, the boundary list, and the embedded-signup, number-connect and display-phone tests that already failed.
+      - 4 failed only under full-suite load and pass when rerun (timing).
+
+    **Open:** the same pre-existing failures, plus 8 lint errors, 2 type-check errors and 9 boundary findings on develop-v2.
 
 ## 10. Version 2 (proposed 2026-12-13, waiting for the founder's approval)
 

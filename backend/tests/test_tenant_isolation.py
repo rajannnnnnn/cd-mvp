@@ -7,6 +7,8 @@ import uuid
 import psycopg
 import pytest
 
+from salesai.dbschemas import SCHEMAS
+
 TENANT_TABLES = [
     "business_users", "whatsapp_numbers", "style_examples", "products", "product_variants",
     "pricing_policies", "price_floors", "offers", "customers", "conversations", "turns",
@@ -265,9 +267,10 @@ async def test_every_shop_table_is_proven_isolated_or_explicitly_accounted_for(d
         rows = await (await c.execute(
             """SELECT cl.relname AS t, cl.relrowsecurity AS rls, cl.relforcerowsecurity AS forced
                  FROM pg_class cl JOIN pg_namespace ns ON ns.oid = cl.relnamespace
-                WHERE ns.nspname = 'public' AND cl.relkind IN ('r', 'p')
+                WHERE ns.nspname = ANY(%s) AND cl.relkind IN ('r', 'p')
                   AND EXISTS (SELECT 1 FROM information_schema.columns
-                               WHERE table_schema = 'public' AND table_name = cl.relname AND column_name = 'business_id')""")).fetchall()
+                               WHERE table_schema = ns.nspname AND table_name = cl.relname AND column_name = 'business_id')""",
+            (["public", *SCHEMAS],))).fetchall()
     secured = {r["t"] for r in rows if r["rls"]}
     unsecured = {r["t"] for r in rows if not r["rls"]}
     unaccounted = secured - set(TENANT_TABLES) - set(SEPARATELY_COVERED)

@@ -1,9 +1,11 @@
 -- Re-applied after every migration run (idempotent). Least privilege per role.
 -- Tenant tables are protected by RLS for app_user / app_pricing; app_system bypasses RLS by attribute.
+-- The tables live in the schemas of ADR 0087 (salesai/dbschemas.py); every login may look into them, only app_owner may create there.
+GRANT USAGE ON SCHEMA public, core, auth, catalog, sales, chat, ai, billing, support, console, audit, infra TO app_user, app_pricing, app_system, app_console;
 
-REVOKE ALL ON ALL TABLES IN SCHEMA public FROM app_user, app_pricing, app_system, app_console;
-REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM app_user, app_pricing, app_system, app_console;
-REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM app_user, app_pricing, app_system, app_console;
+REVOKE ALL ON ALL TABLES IN SCHEMA public, core, auth, catalog, sales, chat, ai, billing, support, console, audit, infra FROM app_user, app_pricing, app_system, app_console;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public, core, auth, catalog, sales, chat, ai, billing, support, console, audit, infra FROM app_user, app_pricing, app_system, app_console;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public, core, auth, catalog, sales, chat, ai, billing, support, console, audit, infra FROM app_user, app_pricing, app_system, app_console;
 
 -- ---------------------------------------------------------------- app_user (tenant work)
 GRANT SELECT, INSERT, UPDATE ON
@@ -44,7 +46,7 @@ GRANT UPDATE (status, quality_rating, status_reason) ON whatsapp_numbers TO app_
 GRANT SELECT ON audit_log TO app_system;
 -- operator console aggregates (counts only; no tenant content is returned by operator endpoints)
 GRANT SELECT ON turns, messages, handoffs TO app_system;
-GRANT USAGE ON ALL SEQUENCES IN SCHEMA public TO app_system;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA public, core, auth, catalog, sales, chat, ai, billing, support, console, audit, infra TO app_system;
 GRANT EXECUTE ON FUNCTION current_business_id() TO app_system;
 
 -- ---------------------------------------------------------------- billing (platform writes, tenants read their own rows)
