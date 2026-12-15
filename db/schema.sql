@@ -166,6 +166,57 @@ END $$;
 
 
 --
+-- Name: close_shop(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.close_shop(p_business uuid) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $$
+DECLARE
+  out jsonb := '{}';
+  n int;
+BEGIN
+  PERFORM set_config('app.business_id', p_business::text, true);
+  IF NOT EXISTS (SELECT 1 FROM businesses WHERE id = p_business) THEN RETURN NULL; END IF;
+  IF EXISTS (SELECT 1 FROM businesses WHERE id = p_business AND deleted_at IS NOT NULL) THEN RETURN '{}'; END IF;   -- already closed
+  -- access ends: sessions, the encryption key (every stored token becomes unreadable), the numbers, pending work
+  DELETE FROM auth_sessions WHERE business_id = p_business;           GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('auth_sessions', n);
+  DELETE FROM business_keys WHERE business_id = p_business;           GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('business_keys', n);
+  UPDATE whatsapp_numbers SET status = 'disconnected', removed_at = coalesce(removed_at, now()), access_token_enc = NULL,
+         phone_number_id = 'closed:' || id::text, status_reason = 'shop closed'
+   WHERE business_id = p_business;                                    GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('whatsapp_numbers', n);
+  DELETE FROM agent_timers WHERE business_id = p_business;            GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('agent_timers', n);
+  DELETE FROM idempotency_keys WHERE business_id = p_business;        GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('idempotency_keys', n);
+  DELETE FROM channel_events WHERE business_id = p_business;          GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('channel_events', n);
+  DELETE FROM number_connect_requests WHERE business_id = p_business; GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('number_connect_requests', n);
+  DELETE FROM email_verifications WHERE business_id = p_business;     GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('email_verifications', n);
+  DELETE FROM deletion_requests WHERE business_id = p_business;
+  -- the catalogue and the shop's own knowledge (no customer data; old deals keep their own copy of what was sold)
+  DELETE FROM offers WHERE business_id = p_business;                  GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('offers', n);
+  DELETE FROM media_images WHERE business_id = p_business;            GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('media_images', n);
+  DELETE FROM products WHERE business_id = p_business;                GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('products', n);
+  DELETE FROM style_examples WHERE business_id = p_business;          GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('style_examples', n);
+  DELETE FROM knowledge_gaps WHERE business_id = p_business;          GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('knowledge_gaps', n);
+  DELETE FROM config_proposals WHERE business_id = p_business;        GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('config_proposals', n);
+  DELETE FROM learning_observations WHERE business_id = p_business;   GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('learning_observations', n);
+  -- the team leaves (their rows go after the people window); deals keep what was sold and its value, not the customer's details
+  UPDATE business_users SET deleted_at = coalesce(deleted_at, now()), delete_reason = coalesce(delete_reason, 'shop closed'),
+         name = 'Former member', notify = false
+   WHERE business_id = p_business;                                    GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('business_users', n);
+  UPDATE deals SET details = '{}' WHERE business_id = p_business;     GET DIAGNOSTICS n = ROW_COUNT; out := out || jsonb_build_object('deals_redacted', n);
+  UPDATE subscriptions SET status = 'canceled', cancel_at_period_end = true WHERE business_id = p_business;
+  -- the tombstone: what the invoices need, nothing else
+  UPDATE businesses SET status = 'churned', ai_enabled = false, deleted_at = now(),
+         slug = 'closed-' || replace(id::text, '-', ''),
+         profile = (SELECT coalesce(jsonb_object_agg(k, v), '{}') FROM jsonb_each(profile) AS e(k, v)
+                     WHERE k IN ('legal_name', 'gstin', 'address', 'state', 'pan'))
+   WHERE id = p_business;
+  RETURN out;
+END $$;
+
+
+--
 -- Name: current_business_id(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -195,15 +246,20 @@ END $$;
 --
 
 CREATE FUNCTION public.media_images_limits() RETURNS trigger
-    LANGUAGE plpgsql SECURITY DEFINER
+    LANGUAGE plpgsql
     SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
     AS $$
 BEGIN
+  IF NEW.deleted_at IS NOT NULL THEN
+    RETURN NEW;                                   -- deleting never breaks a limit
+  END IF;
   IF NEW.product_id IS NOT NULL THEN
-    IF (SELECT count(*) FROM media_images WHERE business_id = NEW.business_id AND product_id = NEW.product_id AND id <> NEW.id) >= 2 THEN
+    IF (SELECT count(*) FROM media_images WHERE business_id = NEW.business_id AND product_id = NEW.product_id AND id <> NEW.id
+          AND deleted_at IS NULL) >= 2 THEN
       RAISE EXCEPTION 'a product can have at most 2 pictures' USING ERRCODE = 'check_violation';
     END IF;
-  ELSIF (SELECT count(*) FROM media_images WHERE business_id = NEW.business_id AND product_id IS NULL AND id <> NEW.id) >= 3 THEN
+  ELSIF (SELECT count(*) FROM media_images WHERE business_id = NEW.business_id AND product_id IS NULL AND id <> NEW.id
+           AND deleted_at IS NULL) >= 3 THEN
     RAISE EXCEPTION 'a business can have at most 3 pictures of its own' USING ERRCODE = 'check_violation';
   END IF;
   RETURN NEW;
@@ -282,6 +338,48 @@ END $$;
 
 
 --
+-- Name: purge_closed_shop(uuid, integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.purge_closed_shop(p_business uuid, p_days integer) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $$
+BEGIN
+  IF p_days < 2922 THEN RAISE EXCEPTION 'billing records are kept 8 years (Companies Act 2013, section 128(5))'; END IF;
+  PERFORM set_config('app.business_id', p_business::text, true);
+  IF NOT EXISTS (SELECT 1 FROM businesses WHERE id = p_business AND deleted_at < now() - make_interval(days => p_days)) THEN
+    RETURN false;
+  END IF;
+  DELETE FROM payments WHERE business_id = p_business;
+  DELETE FROM invoices WHERE business_id = p_business;
+  DELETE FROM usage_notices WHERE business_id = p_business;
+  DELETE FROM subscriptions WHERE business_id = p_business;
+  DELETE FROM audit_log WHERE business_id = p_business;
+  DELETE FROM businesses WHERE id = p_business;                       -- everything else of the shop follows by cascade
+  RETURN true;
+END $$;
+
+
+--
+-- Name: purge_removed_members(integer); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.purge_removed_members(p_days integer) RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $$
+DECLARE n int;
+BEGIN
+  IF current_business_id() IS NULL THEN RAISE EXCEPTION 'no tenant context'; END IF;
+  IF p_days < 180 THEN RAISE EXCEPTION 'people are kept at least 180 days after they leave (IT Rules 2021, rule 3(1)(h))'; END IF;
+  DELETE FROM business_users WHERE business_id = current_business_id() AND deleted_at < now() - make_interval(days => p_days);
+  GET DIAGNOSTICS n = ROW_COUNT;
+  RETURN n;
+END $$;
+
+
+--
 -- Name: set_price_floor(uuid, numeric); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -308,6 +406,37 @@ BEGIN
   NEW.updated_at = now();
   RETURN NEW;
 END $$;
+
+
+--
+-- Name: soft_delete(text, uuid, uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.soft_delete(p_table text, p_id uuid, p_actor uuid, p_reason text DEFAULT NULL::text) RETURNS boolean
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public', 'core', 'auth', 'catalog', 'sales', 'chat', 'ai', 'billing', 'support', 'console', 'audit', 'infra'
+    AS $_$
+DECLARE n int;
+BEGIN
+  IF current_business_id() IS NULL THEN RAISE EXCEPTION 'no tenant context'; END IF;
+  IF p_table NOT IN ('business_users', 'products', 'product_variants', 'offers', 'style_examples', 'media_images') THEN
+    RAISE EXCEPTION 'soft delete is not allowed on %', p_table;
+  END IF;
+  EXECUTE format('UPDATE %I SET deleted_at = now(), deleted_by = $1, delete_reason = $2
+                   WHERE id = $3 AND business_id = current_business_id() AND deleted_at IS NULL', p_table)
+    USING p_actor, p_reason, p_id;
+  GET DIAGNOSTICS n = ROW_COUNT;
+  IF n > 0 AND p_table = 'products' THEN          -- a product takes its variants, their offers and its pictures with it
+    UPDATE offers SET deleted_at = now(), deleted_by = p_actor, delete_reason = 'product deleted'
+     WHERE business_id = current_business_id() AND deleted_at IS NULL
+       AND variant_id IN (SELECT id FROM product_variants WHERE product_id = p_id AND business_id = current_business_id());
+    UPDATE product_variants SET deleted_at = now(), deleted_by = p_actor, delete_reason = 'product deleted'
+     WHERE product_id = p_id AND business_id = current_business_id() AND deleted_at IS NULL;
+    UPDATE media_images SET deleted_at = now(), deleted_by = p_actor, delete_reason = 'product deleted'
+     WHERE product_id = p_id AND business_id = current_business_id() AND deleted_at IS NULL;
+  END IF;
+  RETURN n > 0;
+END $_$;
 
 
 --
@@ -427,6 +556,9 @@ CREATE TABLE ai.style_examples (
     owner_reply text NOT NULL,
     source text DEFAULT 'manual'::text NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    deleted_by uuid,
+    delete_reason text,
     CONSTRAINT style_examples_source_check CHECK ((source = ANY (ARRAY['manual'::text, 'learned'::text])))
 );
 
@@ -740,6 +872,9 @@ CREATE TABLE catalog.product_variants (
     active boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     duration_min integer,
+    deleted_at timestamp with time zone,
+    deleted_by uuid,
+    delete_reason text,
     CONSTRAINT product_variants_availability_check CHECK ((availability = ANY (ARRAY['in_stock'::text, 'limited'::text, 'made_to_order'::text, 'out_of_stock'::text]))),
     CONSTRAINT product_variants_duration_min_check CHECK (((duration_min IS NULL) OR ((duration_min >= 5) AND (duration_min <= 10080)))),
     CONSTRAINT product_variants_stock_qty_check CHECK (((stock_qty IS NULL) OR (stock_qty >= 0)))
@@ -763,6 +898,9 @@ CREATE TABLE catalog.products (
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     updated_at timestamp with time zone DEFAULT now() NOT NULL,
     kind text DEFAULT 'product'::text NOT NULL,
+    deleted_at timestamp with time zone,
+    deleted_by uuid,
+    delete_reason text,
     CONSTRAINT products_kind_check CHECK ((kind = ANY (ARRAY['product'::text, 'service'::text])))
 );
 
@@ -861,6 +999,9 @@ CREATE TABLE catalog.media_images (
     ai_fits_note boolean,
     ai_unsuitable boolean,
     ai_described_at timestamp with time zone,
+    deleted_at timestamp with time zone,
+    deleted_by uuid,
+    delete_reason text,
     CONSTRAINT media_images_ai_description_len CHECK (((ai_description IS NULL) OR (length(ai_description) <= 1000))),
     CONSTRAINT media_images_ai_error_len CHECK (((ai_error IS NULL) OR (length(ai_error) <= 300))),
     CONSTRAINT media_images_ai_status_ck CHECK ((ai_status = ANY (ARRAY['pending'::text, 'done'::text, 'failed'::text, 'off'::text]))),
@@ -942,7 +1083,9 @@ CREATE TABLE chat.customers (
     opted_out boolean DEFAULT false NOT NULL,
     opted_out_at timestamp with time zone,
     first_seen_at timestamp with time zone DEFAULT now() NOT NULL,
-    last_seen_at timestamp with time zone DEFAULT now() NOT NULL
+    last_seen_at timestamp with time zone DEFAULT now() NOT NULL,
+    erased_at timestamp with time zone,
+    erased_wa_id text
 );
 
 ALTER TABLE ONLY chat.customers FORCE ROW LEVEL SECURITY;
@@ -995,8 +1138,8 @@ ALTER TABLE ONLY chat.knowledge_gaps FORCE ROW LEVEL SECURITY;
 CREATE TABLE chat.learning_observations (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
-    conversation_id uuid NOT NULL,
-    customer_id uuid NOT NULL,
+    conversation_id uuid,
+    customer_id uuid,
     handoff_id uuid,
     reason text,
     customer_text text NOT NULL,
@@ -1265,6 +1408,9 @@ CREATE TABLE core.business_users (
     notify boolean DEFAULT true NOT NULL,
     last_inbound_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
+    deleted_at timestamp with time zone,
+    deleted_by uuid,
+    delete_reason text,
     CONSTRAINT business_users_role_check CHECK ((role = ANY (ARRAY['owner'::text, 'staff'::text])))
 );
 
@@ -1293,6 +1439,7 @@ CREATE TABLE core.businesses (
     onboarding jsonb DEFAULT '{}'::jsonb NOT NULL,
     signup_source text,
     billing_email text,
+    deleted_at timestamp with time zone,
     CONSTRAINT businesses_billing_email_check CHECK (((billing_email IS NULL) OR (billing_email ~ '^[^@[:space:],;<>]+@[^@[:space:],;<>]+\.[^@[:space:],;<>]+$'::text))),
     CONSTRAINT businesses_slug_format CHECK ((slug ~ '^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$'::text)),
     CONSTRAINT businesses_status_check CHECK ((status = ANY (ARRAY['onboarding'::text, 'active'::text, 'paused'::text, 'churned'::text])))
@@ -1737,7 +1884,7 @@ CREATE TABLE public.schema_migrations (
 CREATE TABLE sales.deals (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
-    conversation_id uuid NOT NULL,
+    conversation_id uuid,
     kind text NOT NULL,
     items jsonb DEFAULT '[]'::jsonb NOT NULL,
     details jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -1760,8 +1907,8 @@ ALTER TABLE ONLY sales.deals FORCE ROW LEVEL SECURITY;
 CREATE TABLE sales.negotiations (
     id uuid DEFAULT gen_random_uuid() NOT NULL,
     business_id uuid NOT NULL,
-    conversation_id uuid NOT NULL,
-    variant_id uuid NOT NULL,
+    conversation_id uuid,
+    variant_id uuid,
     quantity integer DEFAULT 1 NOT NULL,
     current_offer numeric(12,2),
     customer_best numeric(12,2),
@@ -1797,6 +1944,9 @@ CREATE TABLE sales.offers (
     active boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     category text,
+    deleted_at timestamp with time zone,
+    deleted_by uuid,
+    delete_reason text,
     CONSTRAINT offers_check CHECK (((ends_at IS NULL) OR (starts_at IS NULL) OR (ends_at > starts_at))),
     CONSTRAINT offers_check1 CHECK (((kind <> ALL (ARRAY['percent'::text, 'flat'::text])) OR (value IS NOT NULL))),
     CONSTRAINT offers_check2 CHECK (((kind <> 'percent'::text) OR (value <= (100)::numeric))),
@@ -2411,14 +2561,6 @@ ALTER TABLE ONLY core.business_keys
 
 
 --
--- Name: business_users business_users_business_id_account_id_key; Type: CONSTRAINT; Schema: core; Owner: -
---
-
-ALTER TABLE ONLY core.business_users
-    ADD CONSTRAINT business_users_business_id_account_id_key UNIQUE (business_id, account_id);
-
-
---
 -- Name: business_users business_users_business_id_id_key; Type: CONSTRAINT; Schema: core; Owner: -
 --
 
@@ -2764,6 +2906,13 @@ CREATE UNIQUE INDEX agent_timers_one_pending_idx ON ai.agent_timers USING btree 
 
 
 --
+-- Name: ai_steps_business_time_idx; Type: INDEX; Schema: ai; Owner: -
+--
+
+CREATE INDEX ai_steps_business_time_idx ON ai.ai_steps USING btree (business_id, created_at);
+
+
+--
 -- Name: ai_steps_conversation_idx; Type: INDEX; Schema: ai; Owner: -
 --
 
@@ -2775,6 +2924,13 @@ CREATE INDEX ai_steps_conversation_idx ON ai.ai_steps USING btree (business_id, 
 --
 
 CREATE INDEX ai_steps_turn_idx ON ai.ai_steps USING btree (business_id, turn_id);
+
+
+--
+-- Name: ai_steps_untrimmed_idx; Type: INDEX; Schema: ai; Owner: -
+--
+
+CREATE INDEX ai_steps_untrimmed_idx ON ai.ai_steps USING btree (business_id, created_at) WHERE ((prompt IS NOT NULL) OR (input IS NOT NULL) OR (output IS NOT NULL) OR (reasoning IS NOT NULL));
 
 
 --
@@ -2900,7 +3056,7 @@ CREATE INDEX media_images_ai_todo ON catalog.media_images USING btree (created_a
 -- Name: media_images_one_welcome; Type: INDEX; Schema: catalog; Owner: -
 --
 
-CREATE UNIQUE INDEX media_images_one_welcome ON catalog.media_images USING btree (business_id) WHERE is_welcome;
+CREATE UNIQUE INDEX media_images_one_welcome ON catalog.media_images USING btree (business_id) WHERE (is_welcome AND (deleted_at IS NULL));
 
 
 --
@@ -3114,6 +3270,13 @@ CREATE INDEX business_users_account_idx ON core.business_users USING btree (acco
 
 
 --
+-- Name: business_users_one_live_membership; Type: INDEX; Schema: core; Owner: -
+--
+
+CREATE UNIQUE INDEX business_users_one_live_membership ON core.business_users USING btree (business_id, account_id) WHERE (deleted_at IS NULL);
+
+
+--
 -- Name: businesses_slug_uq; Type: INDEX; Schema: core; Owner: -
 --
 
@@ -3293,6 +3456,13 @@ CREATE INDEX sim_messages_phone_idx ON infra.sim_messages USING btree (phone, bu
 --
 
 CREATE INDEX webhook_events_recv_idx ON infra.webhook_events USING btree (received_at);
+
+
+--
+-- Name: webhook_events_untrimmed_idx; Type: INDEX; Schema: infra; Owner: -
+--
+
+CREATE INDEX webhook_events_untrimmed_idx ON infra.webhook_events USING btree (received_at) WHERE ((raw_body IS NOT NULL) OR (payload IS NOT NULL));
 
 
 --
@@ -3602,7 +3772,7 @@ ALTER TABLE ONLY ai.turns
 --
 
 ALTER TABLE ONLY audit.audit_log
-    ADD CONSTRAINT audit_log_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+    ADD CONSTRAINT audit_log_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE RESTRICT;
 
 
 --
@@ -3634,7 +3804,7 @@ ALTER TABLE ONLY auth.email_verifications
 --
 
 ALTER TABLE ONLY billing.invoices
-    ADD CONSTRAINT invoices_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+    ADD CONSTRAINT invoices_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE RESTRICT;
 
 
 --
@@ -3642,7 +3812,7 @@ ALTER TABLE ONLY billing.invoices
 --
 
 ALTER TABLE ONLY billing.payments
-    ADD CONSTRAINT payments_business_id_invoice_id_fkey FOREIGN KEY (business_id, invoice_id) REFERENCES billing.invoices(business_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT payments_business_id_invoice_id_fkey FOREIGN KEY (business_id, invoice_id) REFERENCES billing.invoices(business_id, id) ON DELETE RESTRICT;
 
 
 --
@@ -3650,7 +3820,7 @@ ALTER TABLE ONLY billing.payments
 --
 
 ALTER TABLE ONLY billing.subscriptions
-    ADD CONSTRAINT subscriptions_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+    ADD CONSTRAINT subscriptions_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE RESTRICT;
 
 
 --
@@ -3658,7 +3828,7 @@ ALTER TABLE ONLY billing.subscriptions
 --
 
 ALTER TABLE ONLY billing.usage_notices
-    ADD CONSTRAINT usage_notices_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE CASCADE;
+    ADD CONSTRAINT usage_notices_business_id_fkey FOREIGN KEY (business_id) REFERENCES core.businesses(id) ON DELETE RESTRICT;
 
 
 --
@@ -3754,7 +3924,7 @@ ALTER TABLE ONLY chat.knowledge_gaps
 --
 
 ALTER TABLE ONLY chat.learning_observations
-    ADD CONSTRAINT learning_observations_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT learning_observations_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE SET NULL (conversation_id);
 
 
 --
@@ -3762,7 +3932,7 @@ ALTER TABLE ONLY chat.learning_observations
 --
 
 ALTER TABLE ONLY chat.learning_observations
-    ADD CONSTRAINT learning_observations_business_id_customer_id_fkey FOREIGN KEY (business_id, customer_id) REFERENCES chat.customers(business_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT learning_observations_business_id_customer_id_fkey FOREIGN KEY (business_id, customer_id) REFERENCES chat.customers(business_id, id) ON DELETE SET NULL (customer_id);
 
 
 --
@@ -3978,7 +4148,7 @@ ALTER TABLE ONLY infra.operator_alerts
 --
 
 ALTER TABLE ONLY sales.deals
-    ADD CONSTRAINT deals_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT deals_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE SET NULL (conversation_id);
 
 
 --
@@ -3986,7 +4156,7 @@ ALTER TABLE ONLY sales.deals
 --
 
 ALTER TABLE ONLY sales.negotiations
-    ADD CONSTRAINT negotiations_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT negotiations_business_id_conversation_id_fkey FOREIGN KEY (business_id, conversation_id) REFERENCES chat.conversations(business_id, id) ON DELETE SET NULL (conversation_id);
 
 
 --
@@ -3994,7 +4164,7 @@ ALTER TABLE ONLY sales.negotiations
 --
 
 ALTER TABLE ONLY sales.negotiations
-    ADD CONSTRAINT negotiations_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES catalog.product_variants(business_id, id) ON DELETE CASCADE;
+    ADD CONSTRAINT negotiations_business_id_variant_id_fkey FOREIGN KEY (business_id, variant_id) REFERENCES catalog.product_variants(business_id, id) ON DELETE SET NULL (variant_id);
 
 
 --
@@ -4094,6 +4264,13 @@ ALTER TABLE ai.agent_timers ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE ai.ai_steps ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: style_examples hide_deleted; Type: POLICY; Schema: ai; Owner: -
+--
+
+CREATE POLICY hide_deleted ON ai.style_examples AS RESTRICTIVE FOR SELECT TO app_user, app_pricing USING ((deleted_at IS NULL));
+
 
 --
 -- Name: style_examples; Type: ROW SECURITY; Schema: ai; Owner: -
@@ -4206,6 +4383,27 @@ CREATE POLICY tenant_isolation ON billing.usage_notices USING ((business_id = pu
 --
 
 ALTER TABLE billing.usage_notices ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: media_images hide_deleted; Type: POLICY; Schema: catalog; Owner: -
+--
+
+CREATE POLICY hide_deleted ON catalog.media_images AS RESTRICTIVE FOR SELECT TO app_user, app_pricing USING ((deleted_at IS NULL));
+
+
+--
+-- Name: product_variants hide_deleted; Type: POLICY; Schema: catalog; Owner: -
+--
+
+CREATE POLICY hide_deleted ON catalog.product_variants AS RESTRICTIVE FOR SELECT TO app_user, app_pricing USING ((deleted_at IS NULL));
+
+
+--
+-- Name: products hide_deleted; Type: POLICY; Schema: catalog; Owner: -
+--
+
+CREATE POLICY hide_deleted ON catalog.products AS RESTRICTIVE FOR SELECT TO app_user, app_pricing USING ((deleted_at IS NULL));
+
 
 --
 -- Name: media_images; Type: ROW SECURITY; Schema: catalog; Owner: -
@@ -4369,6 +4567,13 @@ ALTER TABLE core.business_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE core.businesses ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: business_users hide_deleted; Type: POLICY; Schema: core; Owner: -
+--
+
+CREATE POLICY hide_deleted ON core.business_users AS RESTRICTIVE FOR SELECT TO app_user, app_pricing USING ((deleted_at IS NULL));
+
+
+--
 -- Name: accounts member_read; Type: POLICY; Schema: core; Owner: -
 --
 
@@ -4461,6 +4666,13 @@ CREATE POLICY tenant_isolation ON infra.idempotency_keys USING ((business_id = p
 --
 
 ALTER TABLE sales.deals ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: offers hide_deleted; Type: POLICY; Schema: sales; Owner: -
+--
+
+CREATE POLICY hide_deleted ON sales.offers AS RESTRICTIVE FOR SELECT TO app_user, app_pricing USING ((deleted_at IS NULL));
+
 
 --
 -- Name: negotiations; Type: ROW SECURITY; Schema: sales; Owner: -
