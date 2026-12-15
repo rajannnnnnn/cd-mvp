@@ -389,7 +389,7 @@ async def test_operator_sees_alerts_dead_letters_and_can_replay_webhooks(world, 
     assert (await client.post(f"{V1}/operator/queues/inbound.events/dead/999999999/replay", headers=hdr(op))).status_code == 404
 
 
-async def test_export_and_hard_delete_remove_every_trace(world, client, pg_urls):
+async def test_export_and_close_remove_access_catalogue_and_plumbing(world, client, pg_urls, rt):
     op = await operator_token(world, client)
     shop, tok = await owner(world, client, "Doomed Shop")
     await client.post(f"{V1}/products", headers=hdr(tok), json=PRODUCT)
@@ -403,14 +403,16 @@ async def test_export_and_hard_delete_remove_every_trace(world, client, pg_urls)
     r = await client.post(f"{V1}/operator/businesses/{shop.business_id}/deletion", headers=hdr(op), json={"confirm_name": "wrong", "reason": why, "code": await fresh_code(world)})
     assert r.status_code == 422
     r = await client.post(f"{V1}/operator/businesses/{shop.business_id}/deletion", headers=hdr(op), json={"confirm_name": "Doomed Shop", "reason": why, "code": await fresh_code(world)})
-    assert r.status_code == 200 and r.json()["deleted"]["businesses"] == 1          # a shop that makes no money goes at once (ADR 0086)
+    assert r.status_code == 200 and "business_keys" in r.json()["deleted"]          # a shop that makes no money is closed at once (ADR 0086, 0088)
     async with await psycopg.AsyncConnection.connect(pg_urls["super"], autocommit=True, row_factory=psycopg.rows.dict_row) as c:   # superuser: sees everything
-        for t in ("conversations", "messages", "customers", "products", "turns", "jobs", "outbox"):
+        for t in ("products", "business_keys", "auth_sessions", "jobs", "outbox"):
             n = (await (await c.execute(f"SELECT count(*) AS n FROM {t} WHERE business_id=%s", (shop.business_id,))).fetchone())["n"]  # noqa: S608
             assert n == 0, t
         assert (await (await c.execute("SELECT count(*) AS n FROM sim_messages WHERE business_phone=%s", (shop.business_phone,))).fetchone())["n"] == 0
-        assert (await (await c.execute("SELECT count(*) AS n FROM accounts WHERE id=%s", (shop.owner_account_id,))).fetchone())["n"] == 0
-    assert (await client.get(f"{V1}/business", headers=hdr(tok))).status_code == 401           # the owner's sessions died with the tenant
+        # chats leave on the erasure window, the owner's account after the people window, the tombstone with its invoices after 8 years
+        assert (await (await c.execute("SELECT deleted_at FROM businesses WHERE id=%s", (shop.business_id,))).fetchone())["deleted_at"] is not None
+    rt.auth._revoked_cache.clear()                                    # sign-ins are remembered 5 seconds
+    assert (await client.get(f"{V1}/business", headers=hdr(tok))).status_code == 401           # the owner's sessions died with the shop
 
 
 async def test_owner_can_export_and_delete_their_own_data(world, client, pg_urls):
@@ -443,9 +445,11 @@ async def test_owner_can_export_and_delete_their_own_data(world, client, pg_urls
     from salesai.modules.tenants import purge_due
     assert await purge_due(world.rt.db, world.rt.queue, now=datetime.fromisoformat(r.json()["scheduled_for"]) + timedelta(minutes=1)) >= 1
     async with await psycopg.AsyncConnection.connect(pg_urls["super"], autocommit=True, row_factory=psycopg.rows.dict_row) as c:
-        for t in ("conversations", "messages", "customers", "products"):
+        for t in ("products", "business_keys", "style_examples"):                    # closed (ADR 0088): the catalogue and the key go now;
             n = (await (await c.execute(f"SELECT count(*) AS n FROM {t} WHERE business_id=%s", (shop.business_id,))).fetchone())["n"]  # noqa: S608
-            assert n == 0, t
+            assert n == 0, t                                                          # chats leave on the erasure window, invoices after 8 years
+        assert (await (await c.execute("SELECT deleted_at FROM businesses WHERE id=%s", (shop.business_id,))).fetchone())["deleted_at"] is not None
+    world.rt.auth._revoked_cache.clear()                              # sign-ins are remembered 5 seconds
     assert (await client.get(f"{V1}/business", headers=hdr(tok))).status_code == 401
 
 

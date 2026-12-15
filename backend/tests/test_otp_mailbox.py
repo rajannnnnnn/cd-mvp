@@ -150,7 +150,7 @@ async def test_retention_clears_codes_the_gateway_never_got_to_and_removes_old_r
     from salesai.scheduler import Scheduler
     async with rt.db.system_tx() as c:
         await c.execute("INSERT INTO otp_deliveries (phone, code, expires_at) VALUES (%s,'111111', now() - interval '1 minute')", (phone,))
-        await c.execute("INSERT INTO otp_deliveries (phone, status, created_at, expires_at) VALUES (%s,'sent', now() - interval '3 days', now() - interval '3 days')", (phone,))
+        await c.execute("INSERT INTO otp_deliveries (phone, status, created_at, expires_at) VALUES (%s,'sent', now() - interval '401 days', now() - interval '401 days')", (phone,))
     await Scheduler(rt).tick_retention()
     rows = await _rows(world, phone)
     assert [(r["status"], r["code"]) for r in rows] == [("failed", None)]

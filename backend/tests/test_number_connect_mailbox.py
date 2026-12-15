@@ -104,7 +104,7 @@ async def test_retention_clears_codes_the_gateway_never_got_to(world, client, si
         await c.execute("INSERT INTO number_connect_requests (business_id, code, waba_id, phone_number_id, coexistence, created_at)"
                         " VALUES (%s,%s,'w','pn-stale',false, now() - interval '30 minutes')", (shop.business_id, CODE))
         await c.execute("INSERT INTO number_connect_requests (business_id, status, waba_id, phone_number_id, coexistence, created_at)"
-                        " VALUES (%s,'done','w','pn-ancient',false, now() - interval '10 days')", (shop.business_id,))
+                        " VALUES (%s,'done','w','pn-ancient',false, now() - interval '401 days')", (shop.business_id,))
     await Scheduler(rt).tick_retention()
     rows = await _requests(world, shop)
     assert [(r["status"], r["code"]) for r in rows] == [("failed", None)]

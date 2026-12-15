@@ -42,8 +42,9 @@ async def name_of(world, shop) -> str:
 
 
 async def exists(world, shop) -> bool:
+    """Still an open shop. A deleted shop is closed (ADR 0088): its row stays as a tombstone with its tax records."""
     async with world.rt.db.system_tx() as c:
-        return await (await c.execute("SELECT 1 FROM businesses WHERE id=%s", (shop.business_id,))).fetchone() is not None
+        return await (await c.execute("SELECT 1 FROM businesses WHERE id=%s AND deleted_at IS NULL", (shop.business_id,))).fetchone() is not None
 
 
 async def ask(client, world, shop, tokens, **over):
@@ -101,7 +102,7 @@ async def test_a_delete_needs_the_name_a_reason_and_a_fresh_code(world, client):
     assert (await ask(client, world, shop, tokens, code="000000")).status_code == 401                    # a wrong code: nothing happens
     assert await exists(world, shop)
     r = await ask(client, world, shop, tokens)
-    assert r.status_code == 200 and r.json()["deleted"]["businesses"] == 1 and not await exists(world, shop)
+    assert r.status_code == 200 and "business_keys" in r.json()["deleted"] and not await exists(world, shop)
     async with world.rt.db.system_tx() as c:
         a = await (await c.execute("SELECT actor_label, detail FROM platform_audit_log WHERE business_id=%s AND action='tenant.deleted'", (shop.business_id,))).fetchone()
     assert a["actor_label"] == "admin:founder" and a["detail"]["reason"] == REASON
@@ -139,7 +140,7 @@ async def test_a_paying_business_waits_for_the_other_admin(world, client, monkey
     bad = await b2.post(f"{V1}/operator/deletions/{req['id']}/approve", headers=bearer(t2), json={"code": "000000"})
     assert bad.status_code == 401 and await exists(world, shop)                                           # a fresh code of the approver, checked on the server
     ok = await b2.post(f"{V1}/operator/deletions/{req['id']}/approve", headers=bearer(t2), json={"code": await fresh_code(world, secret2)})
-    assert ok.status_code == 200 and ok.json()["deleted"]["businesses"] == 1 and not await exists(world, shop)
+    assert ok.status_code == 200 and "business_keys" in ok.json()["deleted"] and not await exists(world, shop)
     steps = await trail(world, req["id"])
     assert [s["action"] for s in steps] == ["tenant.deletion_asked", "tenant.deletion_approved", "tenant.deleted"]
     assert [s["actor_label"] for s in steps] == ["admin:founder", "admin:cofounder", "admin:cofounder"]

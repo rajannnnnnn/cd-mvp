@@ -19,7 +19,7 @@ TO app_user;
 -- that shop's rows). The team, catalogue, offers, style examples and pictures are never hard-deleted by the shop's login: it calls soft_delete(), which
 -- keeps the row. The rest is removed by the rolling windows (conversations, customers, AI records, owner alerts) or with a closed shop by close_shop().
 -- A new DELETE grant needs a reason here.
-GRANT DELETE ON conversations, customers, turns, owner_messages, idempotency_keys, agent_runs, ai_steps TO app_user;
+GRANT DELETE ON conversations, customers, messages, turns, owner_messages, idempotency_keys, agent_runs, ai_steps TO app_user;
 GRANT UPDATE (prompt, input, output, reasoning) ON ai_steps TO app_user;   -- the rolling window blanks an AI step's full text before its record goes
 GRANT EXECUTE ON FUNCTION soft_delete(text, uuid, uuid, text), purge_removed_members(int) TO app_user;
 GRANT SELECT, INSERT ON audit_log TO app_user;            -- append-only from tenant code
