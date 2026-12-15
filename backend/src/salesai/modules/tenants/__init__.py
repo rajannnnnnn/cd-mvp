@@ -11,7 +11,7 @@ from salesai.modules.tenants.access import (  # noqa: F401,E402
 from salesai.modules.tenants.audit import platform_audit  # noqa: F401,E402
 from salesai.modules.tenants.lifecycle import (  # noqa: F401
     cancel_deletion,
-    delete_tenant,
+    close_tenant,
     deletion_date,
     export_tenant,
     purge_due,

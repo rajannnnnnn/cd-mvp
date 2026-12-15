@@ -2,7 +2,6 @@
 Limits are checked here for a clear message, and again by the database (migration 0044)."""
 from __future__ import annotations
 
-import contextlib
 import uuid
 from typing import Annotated, Any
 
@@ -91,14 +90,11 @@ async def _store(rt: Any, p: Any, product_id: uuid.UUID | None, data: bytes, con
 
 async def _remove(rt: Any, p: Any, picture_id: uuid.UUID, product_id: uuid.UUID | None) -> None:
     async with tx(rt, p) as c:
-        row = await (await c.execute("DELETE FROM media_images WHERE id=%s AND product_id IS NOT DISTINCT FROM %s RETURNING storage, object_key",
-                                     (picture_id, product_id))).fetchone()
-        if row is None:
+        # soft delete (ADR 0088): the row and its stored file stay, hidden from the shop and the AI; the file goes when the shop is closed
+        mine = await (await c.execute("SELECT 1 FROM media_images WHERE id=%s AND product_id IS NOT DISTINCT FROM %s", (picture_id, product_id))).fetchone()
+        if mine is None or not (await (await c.execute("SELECT soft_delete('media_images', %s, %s) AS ok", (picture_id, p.account_id))).fetchone())["ok"]:
             raise ApiError(404, "not_found", "That picture does not exist.")
         await repo.audit(c, p.bid, p.account_id, p.role, "picture.removed", "media_image", str(picture_id), {})
-    if row["storage"] == "s3":
-        with contextlib.suppress(Exception):    # the row is gone; a stray object costs a few bytes, never a wrong picture
-            await rt.media.delete(row["object_key"])
 
 
 # ---- the business's own pictures

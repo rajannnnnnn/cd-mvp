@@ -458,7 +458,6 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -473,7 +472,6 @@
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -500,7 +498,6 @@
           },
           "file": {
             "contentMediaType": "application/octet-stream",
-            "format": "binary",
             "title": "File",
             "type": "string"
           }
@@ -1847,9 +1844,17 @@
             "title": "Closed At"
           },
           "conversation_id": {
-            "format": "uuid",
-            "title": "Conversation Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "empty once the chat it came from has passed its retention window; the deal stays",
+            "title": "Conversation Id"
           },
           "created_at": {
             "format": "date-time",
@@ -1857,7 +1862,15 @@
             "type": "string"
           },
           "customer": {
-            "$ref": "#/components/schemas/Who"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Who"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "empty once the chat has passed its retention window or the customer was erased"
           },
           "details": {
             "additionalProperties": true,
@@ -2907,6 +2920,7 @@
                 "type": "number"
               },
               {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
@@ -2919,6 +2933,7 @@
                 "type": "number"
               },
               {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
@@ -2931,6 +2946,7 @@
                 "type": "number"
               },
               {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
@@ -2949,6 +2965,7 @@
       "LadderOut": {
         "properties": {
           "list_price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "List Price",
             "type": "string"
           },
@@ -2957,6 +2974,7 @@
             "items": {
               "anyOf": [
                 {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                   "type": "string"
                 },
                 {
@@ -3583,6 +3601,7 @@
                     "type": "number"
                   },
                   {
+                    "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                     "type": "string"
                   }
                 ],
@@ -3716,6 +3735,7 @@
                 "decimal_places": 2,
                 "gt": 0,
                 "max_digits": 12,
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -4567,6 +4587,7 @@
                     "type": "number"
                   },
                   {
+                    "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                     "type": "string"
                   }
                 ],
@@ -4588,6 +4609,7 @@
                     "type": "number"
                   },
                   {
+                    "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                     "type": "string"
                   }
                 ],
@@ -4614,6 +4636,7 @@
                     "type": "number"
                   },
                   {
+                    "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                     "type": "string"
                   }
                 ],
@@ -4635,6 +4658,7 @@
                     "type": "number"
                   },
                   {
+                    "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                     "type": "string"
                   }
                 ],
@@ -4655,6 +4679,7 @@
                 "type": "number"
               },
               {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
@@ -4708,6 +4733,7 @@
           "list_price": {
             "anyOf": [
               {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -4723,6 +4749,7 @@
           "range_max": {
             "anyOf": [
               {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -4734,6 +4761,7 @@
           "range_min": {
             "anyOf": [
               {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -4743,6 +4771,7 @@
             "title": "Range Min"
           },
           "round_to": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Round To",
             "type": "string"
           }
@@ -5431,6 +5460,7 @@
                 "type": "number"
               },
               {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
                 "type": "string"
               },
               {
@@ -10765,6 +10795,59 @@
           }
         },
         "summary": "Patch Customer",
+        "tags": [
+          "contacts"
+        ]
+      }
+    },
+    "/api/v1/customers/{customer_id}/erase": {
+      "post": {
+        "description": "ADR 0088. The number moves out of the customer's place, so a new message from it starts a new customer; the name and profile go now;\nno message is sent to them again. Their chats stay, unseen, as the processing log the law keeps for a year, then the retention job\nremoves the chats and the customer.",
+        "operationId": "erase_customer_api_v1_customers__customer_id__erase_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Erase a customer at their request (DPDP): hidden from screens and the AI at once, removed after the legal year",
         "tags": [
           "contacts"
         ]

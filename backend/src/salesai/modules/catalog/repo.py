@@ -118,8 +118,8 @@ async def update_product(c: Conn, bid: uuid.UUID, product_id: uuid.UUID, patch: 
 
 
 async def delete_product(c: Conn, bid: uuid.UUID, product_id: uuid.UUID, *, actor: uuid.UUID | None = None) -> None:
-    r = await c.execute("DELETE FROM products WHERE id=%s", (product_id,))
-    if r.rowcount == 0:
+    # soft delete (ADR 0088): the product, its variants, their offers and its pictures stay, hidden from the shop and the AI
+    if not (await (await c.execute("SELECT soft_delete('products', %s, %s) AS ok", (product_id, actor))).fetchone())["ok"]:
         raise LookupError("product not found")
     await audit(c, bid, actor, "owner", "product.deleted", "product", str(product_id))
 
@@ -212,8 +212,7 @@ async def update_offer(c: Conn, bid: uuid.UUID, offer_id: uuid.UUID, o: OfferIn,
 
 
 async def delete_offer(c: Conn, bid: uuid.UUID, offer_id: uuid.UUID, *, actor: uuid.UUID | None = None) -> None:
-    r = await c.execute("DELETE FROM offers WHERE id=%s", (offer_id,))
-    if r.rowcount == 0:
+    if not (await (await c.execute("SELECT soft_delete('offers', %s, %s) AS ok", (offer_id, actor))).fetchone())["ok"]:
         raise LookupError("offer not found")
     await audit(c, bid, actor, "owner", "offer.deleted", "offer", str(offer_id))
 

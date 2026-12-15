@@ -86,6 +86,8 @@ async def test_each_component_tidies_only_what_it_owns(world, monkeypatch):
         await c.execute("INSERT INTO webhook_events (signature_valid, payload, raw_body, received_at) VALUES (true,'{\"t\":1}',%s,%s)", (b"ancient-501", OLD))
     await _x(world, shop, "INSERT INTO messages (business_id, conversation_id, direction, sender, body, created_at) VALUES (%s,%s,'in','customer','ancient-501',%s)",
              shop.business_id, conv["id"], OLD)
+    await _x(world, shop, "UPDATE conversations SET created_at=%s, last_inbound_at=%s, last_outbound_at=%s, last_owner_reply_at=NULL WHERE id=%s",
+             OLD, OLD, OLD, conv["id"])                                                # a chat goes whole, a window after its last message (ADR 0088)
 
     async def counts() -> dict[str, int]:
         async with rt.db.system_tx() as c:

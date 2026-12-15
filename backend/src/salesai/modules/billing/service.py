@@ -87,9 +87,9 @@ class BillingService:
         async with self.db.tenant(business_id) as c:
             conv = (await (await c.execute(
                 "SELECT count(DISTINCT conversation_id) AS n FROM turns WHERE created_at >= %s AND created_at < %s AND status IN ('planned','sent')", (start, end))).fetchone())["n"]
-            products = (await (await c.execute("SELECT count(*) AS n FROM products WHERE active")).fetchone())["n"]
+            products = (await (await c.execute("SELECT count(*) AS n FROM products WHERE active AND deleted_at IS NULL")).fetchone())["n"]
             numbers = (await (await c.execute("SELECT count(*) AS n FROM whatsapp_numbers WHERE status <> 'disconnected'")).fetchone())["n"]      # a disconnected number frees its place
-            team = (await (await c.execute("SELECT count(*) AS n FROM business_users")).fetchone())["n"]
+            team = (await (await c.execute("SELECT count(*) AS n FROM business_users WHERE deleted_at IS NULL")).fetchone())["n"]
         return {"conversations": conv, "products": products, "numbers": numbers, "team": team}
 
     async def view(self, business_id: uuid.UUID) -> dict[str, Any]:

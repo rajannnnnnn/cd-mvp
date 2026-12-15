@@ -162,6 +162,6 @@ async def add_style(body: StyleIn, rt: RT, p: Owner) -> Any:
 @router.delete("/style-examples/{example_id}", status_code=204)
 async def delete_style(example_id: uuid.UUID, rt: RT, p: Owner) -> None:
     async with tx(rt, p) as c:
-        r = await c.execute("DELETE FROM style_examples WHERE id=%s", (example_id,))
-        if r.rowcount == 0:
+        r = await (await c.execute("SELECT soft_delete('style_examples', %s, %s) AS ok", (example_id, p.account_id))).fetchone()
+        if r is None or not r["ok"]:
             raise ApiError(404, "not_found", "Example not found.")

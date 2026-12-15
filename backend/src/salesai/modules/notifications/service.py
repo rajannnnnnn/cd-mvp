@@ -40,7 +40,7 @@ class OwnerLoop:
     # ------------------------------------------------------------------ sending to owners
     async def _targets(self, c: Conn, bid: uuid.UUID, business_user_id: uuid.UUID | None) -> list[dict[str, Any]]:
         q = """SELECT bu.id, bu.name, bu.last_inbound_at, a.phone, a.language FROM business_users bu JOIN accounts a ON a.id=bu.account_id
-               WHERE bu.notify AND (%s::uuid IS NULL OR bu.id=%s)"""
+               WHERE bu.notify AND bu.deleted_at IS NULL AND (%s::uuid IS NULL OR bu.id=%s)"""
         return await (await c.execute(q, (business_user_id, business_user_id))).fetchall()
 
     async def send_to_owner(self, bid: uuid.UUID, user: dict[str, Any], purpose: str, body: str, template: str | None = None,

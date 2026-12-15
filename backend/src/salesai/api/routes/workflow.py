@@ -23,7 +23,7 @@ class Who(BaseModel):
 
 class DealOut(BaseModel):
     id: uuid.UUID
-    conversation_id: uuid.UUID
+    conversation_id: uuid.UUID | None = Field(description="empty once the chat it came from has passed its retention window; the deal stays")
     kind: Literal["order", "visit"]
     status: Literal["pending", "won", "lost"]
     value: str | None
@@ -31,7 +31,7 @@ class DealOut(BaseModel):
     details: dict[str, Any]
     created_at: datetime
     closed_at: datetime | None
-    customer: Who
+    customer: Who | None = Field(description="empty once the chat has passed its retention window or the customer was erased")
 
 
 class CloseIn(BaseModel):
@@ -69,15 +69,20 @@ def _who(r: dict[str, Any]) -> Who:
     return Who(id=r["cid"], name=r["cname"], phone="+" + r["wa_id"])
 
 
+def _maybe_who(r: dict[str, Any]) -> Who | None:
+    return _who(r) if r["cid"] else None
+
+
 @router.get("/deals", response_model=list[DealOut])
 async def deals(rt: RT, p: Tenant, status: Literal["pending", "won", "lost"] | None = None, kind: Literal["order", "visit"] | None = None,
                 limit: Annotated[int, Query(ge=1, le=200)] = 100) -> Any:
     async with tx(rt, p) as c:
         rows = await (await c.execute(
-            """SELECT d.*, cu.id AS cid, cu.name AS cname, cu.wa_id FROM deals d JOIN conversations cv ON cv.id=d.conversation_id JOIN customers cu ON cu.id=cv.customer_id
+            """SELECT d.*, cu.id AS cid, cu.name AS cname, cu.wa_id FROM deals d LEFT JOIN conversations cv ON cv.id=d.conversation_id
+                    LEFT JOIN customers cu ON cu.id=cv.customer_id AND cu.erased_at IS NULL
                WHERE (%s::text IS NULL OR d.status=%s) AND (%s::text IS NULL OR d.kind=%s) ORDER BY d.created_at DESC LIMIT %s""", (status, status, kind, kind, limit))).fetchall()
     return [DealOut(id=r["id"], conversation_id=r["conversation_id"], kind=r["kind"], status=r["status"], value=str(r["value"]) if r["value"] is not None else None,
-                    items=r["items"], details=r["details"], created_at=r["created_at"], closed_at=r["closed_at"], customer=_who(r)) for r in rows]
+                    items=r["items"], details=r["details"], created_at=r["created_at"], closed_at=r["closed_at"], customer=_maybe_who(r)) for r in rows]
 
 
 @router.post("/deals/{deal_id}/close", status_code=204, summary="The owner marks a captured commitment won or lost")
@@ -94,7 +99,7 @@ async def handoffs(rt: RT, p: Tenant, status: Literal["open", "resolved"] | None
             """SELECT h.*, cu.id AS cid, cu.name AS cname, cu.wa_id,
                       (SELECT body FROM messages m WHERE m.conversation_id=h.conversation_id AND m.direction='in' ORDER BY m.created_at DESC LIMIT 1) AS last_message
                FROM handoffs h JOIN conversations cv ON cv.id=h.conversation_id JOIN customers cu ON cu.id=cv.customer_id
-               WHERE (%s::text IS NULL OR h.status=%s) ORDER BY h.created_at DESC LIMIT %s""", (status, status, limit))).fetchall()
+               WHERE cu.erased_at IS NULL AND (%s::text IS NULL OR h.status=%s) ORDER BY h.created_at DESC LIMIT %s""", (status, status, limit))).fetchall()
     return [HandoffOut(id=r["id"], conversation_id=r["conversation_id"], reason=r["reason"], note=r["note"], status=r["status"], created_at=r["created_at"],
                        resolved_at=r["resolved_at"], customer=_who(r), last_message=r["last_message"]) for r in rows]
 

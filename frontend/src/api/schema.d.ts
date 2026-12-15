@@ -792,6 +792,28 @@ export interface paths {
         patch: operations["patch_customer_api_v1_customers__customer_id__patch"];
         trace?: never;
     };
+    "/api/v1/customers/{customer_id}/erase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Erase a customer at their request (DPDP): hidden from screens and the AI at once, removed after the legal year
+         * @description ADR 0088. The number moves out of the customer's place, so a new message from it starts a new customer; the name and profile go now;
+         *     no message is sent to them again. Their chats stay, unseen, as the processing log the law keeps for a year, then the retention job
+         *     removes the chats and the customer.
+         */
+        post: operations["erase_customer_api_v1_customers__customer_id__erase_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals": {
         parameters: {
             query?: never;
@@ -2565,28 +2587,19 @@ export interface components {
         Body_add_business_picture_api_v1_business_pictures_post: {
             /** Description */
             description?: string | null;
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post */
         Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post: {
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** Body_add_product_picture_api_v1_products__product_id__pictures_post */
         Body_add_product_picture_api_v1_products__product_id__pictures_post: {
             /** Description */
             description?: string | null;
-            /**
-             * File
-             * Format: binary
-             */
+            /** File */
             file: string;
         };
         /** BusinessBrief */
@@ -3057,15 +3070,16 @@ export interface components {
             closed_at: string | null;
             /**
              * Conversation Id
-             * Format: uuid
+             * @description empty once the chat it came from has passed its retention window; the deal stays
              */
-            conversation_id: string;
+            conversation_id: string | null;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
-            customer: components["schemas"]["Who"];
+            /** @description empty once the chat has passed its retention window or the customer was erased */
+            customer: components["schemas"]["Who"] | null;
             /** Details */
             details: {
                 [key: string]: unknown;
@@ -6959,6 +6973,37 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["CustomerOut"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    erase_customer_api_v1_customers__customer_id__erase_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                customer_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

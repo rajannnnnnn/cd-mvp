@@ -360,7 +360,7 @@ async def remove_member(member_id: uuid.UUID, rt: RT, p: Owner) -> None:
         owners = (await (await c.execute("SELECT count(*) AS n FROM business_users WHERE role='owner'")).fetchone())["n"]
         if row["role"] == "owner" and owners <= 1:
             raise ApiError(409, "last_owner", "A business needs at least one owner.")
-        await c.execute("DELETE FROM business_users WHERE id=%s", (member_id,))
+        await c.execute("SELECT soft_delete('business_users', %s, %s, 'removed by an owner')", (member_id, p.account_id))   # kept, hidden (ADR 0088)
         await repo.audit(c, p.bid, p.account_id, "owner", "team.removed", "business_user", str(member_id))
 
 

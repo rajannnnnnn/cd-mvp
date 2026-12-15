@@ -1,4 +1,4 @@
-"""Per-tenant data export and hard delete (NFR-10, DPDP). Export never includes floor prices, tokens or secrets."""
+"""Per-tenant data export and shop closure (NFR-10, DPDP, ADR 0088). Export never includes floor prices, tokens or secrets."""
 from __future__ import annotations
 
 import json
@@ -42,28 +42,33 @@ async def export_tenant(db: Database, business_id: uuid.UUID) -> dict[str, Any]:
     return json.loads(json.dumps(out, default=str))
 
 
-async def delete_tenant(db: Database, business_id: uuid.UUID, queue: Queue | None = None) -> dict[str, int]:
-    """Hard delete: the tenant's rows cascade; platform-side traces (raw webhooks, simulator ledger, outbox, orphaned accounts) are purged too."""
+async def close_tenant(db: Database, business_id: uuid.UUID, queue: Queue | None = None, media: Any = None) -> dict[str, int]:
+    """Close a shop (ADR 0088). Access, the shop's key, its numbers, catalogue and own knowledge go now; the business row stays as a
+    tombstone with its invoices, payments and audit trail for the billing period; chats, customers and AI records leave on their
+    rolling windows. Platform-side traces that hold no record the law needs (simulator chats, unsent events, rate counters, queued
+    jobs) go now too. The stored picture files go when `media` is given."""
     counts: dict[str, int] = {}
     if queue is not None:
         counts["jobs"] = await queue.purge_business(business_id)       # whatever backend holds them
     async with db.system_tx() as s:
-        nums = await (await s.execute("SELECT id, phone_number_id, display_phone FROM whatsapp_numbers WHERE business_id=%s", (business_id,))).fetchall()
-        members = await (await s.execute("SELECT account_id FROM business_users WHERE business_id=%s", (business_id,))).fetchall()
+        nums = await (await s.execute("SELECT id, display_phone FROM whatsapp_numbers WHERE business_id=%s", (business_id,))).fetchall()
+        keys = [r["object_key"] for r in await (await s.execute(
+            "SELECT object_key FROM media_images WHERE business_id=%s AND storage='s3' AND object_key IS NOT NULL", (business_id,))).fetchall()]
         for n in nums:
-            r = await s.execute("DELETE FROM webhook_events WHERE payload::text LIKE %s", (f'%"phone_number_id": "{n["phone_number_id"]}"%',))
-            counts["webhook_events"] = counts.get("webhook_events", 0) + r.rowcount
             r = await s.execute("DELETE FROM sim_messages WHERE business_phone=%s", (n["display_phone"],))
             counts["sim_messages"] = counts.get("sim_messages", 0) + r.rowcount
         counts["outbox"] = (await s.execute("DELETE FROM outbox WHERE business_id=%s", (business_id,))).rowcount
         if nums:
             await s.execute("DELETE FROM rate_buckets WHERE key = ANY(%s)", ([f"num:{n['id']}" for n in nums],))
-        counts["businesses"] = (await s.execute("DELETE FROM businesses WHERE id=%s", (business_id,))).rowcount
-        ids = [m["account_id"] for m in members]
-        if ids:
-            counts["accounts"] = (await s.execute(
-                """DELETE FROM accounts a WHERE a.id = ANY(%s) AND a.platform_role IS NULL
-                   AND NOT EXISTS (SELECT 1 FROM business_users bu WHERE bu.account_id = a.id)""", (ids,))).rowcount
+        closed = (await (await s.execute("SELECT close_shop(%s) AS c", (business_id,))).fetchone())["c"]
+        counts.update(closed or {})
+    if media is not None:
+        for k in keys:
+            try:
+                await media.delete(k)
+                counts["picture_files"] = counts.get("picture_files", 0) + 1
+            except Exception:  # noqa: BLE001,S112 - a stray file costs a few bytes; the rows are gone
+                continue
     return counts
 
 
@@ -107,14 +112,14 @@ async def deletion_date(db: Database, business_id: uuid.UUID) -> datetime | None
     return row["purge_after"] if row else None
 
 
-async def purge_due(db: Database, queue: Queue | None, now: datetime | None = None) -> int:
-    """Erase every shop whose grace has passed (the scheduler calls this). Each erasure leaves a platform-audit record of ids and counts only."""
+async def purge_due(db: Database, queue: Queue | None, now: datetime | None = None, media: Any = None) -> int:
+    """Close every shop whose grace has passed (the scheduler calls this). Each closure leaves a platform-audit record of ids and counts only."""
     now = now or datetime.now(UTC)
     async with db.system_tx() as c:
         due = [r["business_id"] for r in await (await c.execute(
             "SELECT business_id FROM deletion_requests WHERE purge_after <= %s ORDER BY purge_after LIMIT 50", (now,))).fetchall()]
     for bid in due:
-        counts = await delete_tenant(db, bid, queue)
+        counts = await close_tenant(db, bid, queue, media)
         async with db.system_tx() as c:
             await platform_audit(c, actor_account_id=None, actor_label="scheduler", action="tenant.purged", business_id=bid, detail={"rows": counts})
     return len(due)

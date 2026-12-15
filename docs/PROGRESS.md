@@ -548,6 +548,15 @@ stack (CI will); latency with a real model (NFR-2 adds the model's time); behavi
     **Open:**
     - Invoice PDFs print other scripts as "?" (Latin-1 core font). The fix is embedding a Noto font.
     - SES must allow the authenticator@ sender.
+- **Keep what the law needs (2026-12-16, ADR 0088, migration 0061).** Founder: start with the proposed values; database-only soft delete;
+  an erase button on the customer page; a closed shop keeps its tax records. Done:
+  - Soft delete for the team, catalogue, offers, style examples and pictures: hidden from the shop by the database, never hard-deleted by its login.
+  - Shop closure leaves a tombstone with invoices, payments and the audit trail for 8 years; the database refuses (RESTRICT) to lose them.
+  - Deals, negotiations and learning records keep their row when their chat goes.
+  - Customer erasure: hidden at once, removed after the legal year.
+  - Rolling windows with the legal floors checked at start-up; webhook bodies, AI full text and mail bodies are blanked early.
+  - Tests: test_keep_what_the_law_needs plus the updated retention, isolation and deletion tests.
+  - Open: lawyer on the 30-day AI full text; partitioning; the review fixes; console session retention; a Trash screen.
 - **Schema grouping (2026-12-15, ADR 0087).** Founder: apply the schema restructuring, test everything, no issues.
     **Done:**
     - The tables are grouped into 11 schemas by area: `core`, `auth`, `catalog`, `sales`, `chat`, `ai`, `billing`, `support`,

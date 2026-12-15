@@ -125,7 +125,7 @@ async def me(rt: RT, p: Any_) -> MeOut:
     async with rt.db.system_tx() as c:
         a = await (await c.execute("SELECT name, language FROM accounts WHERE id=%s", (p.account_id,))).fetchone()
         ms = await (await c.execute(
-            "SELECT bu.business_id, bu.role, b.name, b.slug FROM business_users bu JOIN businesses b ON b.id=bu.business_id WHERE bu.account_id=%s AND b.status<>'churned' ORDER BY b.name",
+            "SELECT bu.business_id, bu.role, b.name, b.slug FROM business_users bu JOIN businesses b ON b.id=bu.business_id WHERE bu.account_id=%s AND bu.deleted_at IS NULL AND b.status<>'churned' ORDER BY b.name",
             (p.account_id,))).fetchall()
     choices = [BusinessChoice(id=m["business_id"], name=m["name"], role=m["role"], slug=m["slug"]) for m in ms]
     cur = next((m for m in choices if m.id == p.business_id), None)

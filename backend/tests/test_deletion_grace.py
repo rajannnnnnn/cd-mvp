@@ -62,6 +62,7 @@ async def test_the_scheduler_erases_it_only_once_the_grace_has_passed_and_leaves
     assert await purge_due(rt.db, rt.queue, now=due - timedelta(minutes=1)) == 0
     assert (await client.get(f"{V1}/business", headers=hdr(tok))).status_code == 200
     assert await purge_due(rt.db, rt.queue, now=due + timedelta(minutes=1)) >= 1
+    rt.auth._revoked_cache.clear()                                    # sign-ins are remembered 5 seconds; the shop's sessions are gone
     assert (await client.get(f"{V1}/business", headers=hdr(tok))).status_code == 401              # gone: the session has no shop left
     async with rt.db.system_tx() as c:
         a = await (await c.execute("SELECT actor_label, detail FROM platform_audit_log WHERE business_id=%s AND action='tenant.purged'", (shop.business_id,))).fetchall()

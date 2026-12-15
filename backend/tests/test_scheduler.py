@@ -15,12 +15,16 @@ async def test_only_one_scheduler_is_leader_at_a_time(rt):
 
 async def test_retention_purges_old_data_only(world):
     async with world.rt.db.system_tx() as c:
-        await c.execute("INSERT INTO webhook_events (signature_valid, payload, received_at) VALUES (true, '{}', now() - interval '40 days')")
+        await c.execute("INSERT INTO webhook_events (signature_valid, payload, received_at) VALUES (true, '{}', now() - interval '410 days')")
+        trimmed = (await (await c.execute("INSERT INTO webhook_events (signature_valid, payload, raw_body, received_at) "
+                                          "VALUES (true, '{\"trim\": 1}', '\\x01'::bytea, now() - interval '40 days') RETURNING id")).fetchone())["id"]
         await c.execute("INSERT INTO webhook_events (signature_valid, payload) VALUES (true, '{\"keep\": 1}')")
     out = await Scheduler(world.rt).tick_retention()
     assert out["webhook_events"] >= 1
     async with world.rt.db.system_tx() as c:
         assert (await (await c.execute("SELECT count(*) AS n FROM webhook_events WHERE payload @> '{\"keep\": 1}'")).fetchone())["n"] >= 1
+        row = await (await c.execute("SELECT payload, raw_body FROM webhook_events WHERE id=%s", (trimmed,))).fetchone()
+        assert row is not None and row["payload"] is None and row["raw_body"] is None   # the record stays a year; its body went at 30 days
 
 
 async def test_dead_letters_raise_an_operator_alert(world):

@@ -89,12 +89,13 @@ async def test_consent_changes_are_audited(world, client):
 
 # ---------------------------------------------------------------- retention
 
-def test_retention_is_configuration_and_chat_history_is_kept_unless_a_period_is_set():
-    f = Settings.model_fields
-    assert f["chat_retention_days"].default == 0 and f["turn_retention_days"].default == 0       # 0 = keep while the shop is active
+def test_retention_is_configuration_with_the_proposed_windows():
+    f = Settings.model_fields                                       # ADR 0088: the founder's windows, each above its legal floor
+    assert f["chat_retention_days"].default == 400 and f["turn_retention_days"].default == 400 and f["ai_record_retention_days"].default == 400
     assert f["sim_message_retention_days"].default == 30
-    assert f["resolved_alert_retention_days"].default == 180
-    assert f["resolved_ticket_attachment_retention_days"].default == 180
+    assert f["resolved_alert_retention_days"].default == 200
+    assert f["resolved_ticket_attachment_retention_days"].default == 400
+    assert f["billing_retention_days"].default == 2922
 
 
 async def test_temporary_data_is_purged_on_schedule(world):
@@ -113,22 +114,31 @@ async def test_temporary_data_is_purged_on_schedule(world):
     assert alerts == {"open"}                                                  # an unresolved alert is never purged, however old
 
 
-async def test_chat_retention_once_set_removes_only_old_rows_in_every_shop(world, monkeypatch):
+async def test_chat_retention_removes_whole_old_chats_in_every_shop_and_keeps_their_deals(world, monkeypatch):
     shops = [(await shop_with_catalog(world))[0] for _ in range(2)]
+    ancient = "now() - interval '500 days'"
+    pairs = {}
     for shop in shops:
-        await world.customer_says(shop, "+919600000303", "hello")
-        await world.drain(["inbound.events", "conversation.events"])
-        [conv] = await world.q(shop, "SELECT id FROM conversations")
-        for when, body in ((OLD, "old"), (NEW, "new")):
-            await _x(world, shop, f"INSERT INTO messages (business_id, conversation_id, direction, sender, body, created_at) VALUES (%s,%s,'in','customer',%s,{when})",  # noqa: S608
-                     shop.business_id, conv["id"], body)
+        for phone in ("+919600000303", "+919600000313"):
+            await world.customer_says(shop, phone, "hello")
+            await world.drain(["inbound.events", "conversation.events"])
+        old, new = await world.q(shop, "SELECT id FROM conversations ORDER BY created_at")
+        pairs[shop.business_id] = (old, new)
+        await _x(world, shop, f"""UPDATE conversations SET created_at={ancient}, last_inbound_at={ancient}, last_outbound_at={ancient},
+                                  last_owner_reply_at=NULL WHERE id=%s""", old["id"])  # noqa: S608
+        await _x(world, shop, "INSERT INTO deals (business_id, conversation_id, kind, status, value) VALUES (%s,%s,'order','won',500)",
+                 shop.business_id, old["id"])
+        for when, body in ((ancient, "old"), (NEW, "new")):
             await _x(world, shop, f"INSERT INTO owner_messages (business_id, business_user_id, direction, body, created_at) VALUES (%s,%s,'out',%s,{when})",  # noqa: S608
                      shop.business_id, shop.business_user_id, body)
-    monkeypatch.setattr(world.rt.settings, "chat_retention_days", 365)
+    monkeypatch.setattr(world.rt.settings, "chat_retention_days", 400)
     await Scheduler(world.rt).tick_retention()
     for shop in shops:                                                          # both shops: deletion is per shop, under RLS
-        assert "old" not in {r["body"] for r in await world.q(shop, "SELECT body FROM messages")}
-        assert "new" in {r["body"] for r in await world.q(shop, "SELECT body FROM messages")}
+        old, new = pairs[shop.business_id]
+        assert [r["id"] for r in await world.q(shop, "SELECT id FROM conversations")] == [new["id"]]
+        assert await world.q(shop, "SELECT 1 FROM messages WHERE conversation_id=%s", old["id"]) == []
+        [deal] = await world.q(shop, "SELECT conversation_id, value FROM deals")
+        assert deal["conversation_id"] is None and deal["value"] == 500       # the sale stays; only its link to the chat went
         assert {r["body"] for r in await world.q(shop, "SELECT body FROM owner_messages")} == {"new"}
 
 

@@ -135,7 +135,7 @@ async def businesses(rt: RT, p: Operator) -> Any:
             """SELECT b.id, b.name, b.status, b.ai_enabled, b.plan, b.created_at, s.plan AS sub_plan, s.status AS sub_status, s.trial_ends_at,
                  (COALESCE(s.status IN ('active', 'past_due'), false) OR EXISTS (SELECT 1 FROM invoices i WHERE i.business_id = b.id
                      AND (i.status = 'open' OR (i.status = 'paid' AND i.paid_at > now() - make_interval(days => %s))))) AS makes_money,
-                 (SELECT a.phone FROM business_users bu JOIN accounts a ON a.id=bu.account_id WHERE bu.business_id=b.id AND bu.role='owner' ORDER BY bu.created_at LIMIT 1) AS owner_phone,
+                 (SELECT a.phone FROM business_users bu JOIN accounts a ON a.id=bu.account_id WHERE bu.business_id=b.id AND bu.role='owner' AND bu.deleted_at IS NULL ORDER BY bu.created_at LIMIT 1) AS owner_phone,
                  COALESCE((SELECT json_agg(json_build_object('display_phone', n.display_phone, 'channel', n.channel, 'status', n.status, 'quality', n.quality_rating)) FROM whatsapp_numbers n WHERE n.business_id=b.id), '[]'::json) AS numbers,
                  (SELECT count(*) FROM messages m WHERE m.business_id=b.id AND m.direction='in' AND m.created_at > now() - interval '24 hours') AS inbound_24h,
                  (SELECT count(*) FROM turns t WHERE t.business_id=b.id AND t.created_at > now() - interval '24 hours') AS turns_24h,
@@ -315,7 +315,7 @@ async def delete(business_id: uuid.UUID, body: DeleteIn, rt: RT, p: Operator, re
         await paid_deletion.precheck(rt.db, business_id, body.confirm_name, body.reason)      # before the code: a used code cannot be used again
         admin = await rt.admin_auth.check_code(p, body.code, client_info(rt, request))
         out = await paid_deletion.ask(rt.db, rt.queue, business_id, account_id=p.account_id, username=admin.username, confirm_name=body.confirm_name,
-                                      reason=body.reason, admins=len(rt.admin_auth.admins()))
+                                      reason=body.reason, admins=len(rt.admin_auth.admins()), media=rt.media)
     except paid_deletion.DeletionRefused as e:
         raise _refused(e) from None
     if "pending" in out:
@@ -333,7 +333,7 @@ async def deletions(rt: RT, p: Operator, limit: Annotated[int, Query(ge=1, le=10
 async def approve_deletion(request_id: uuid.UUID, body: DecideIn, rt: RT, p: Operator, request: Request) -> dict[str, Any]:
     try:
         admin = await rt.admin_auth.check_code(p, body.code, client_info(rt, request))
-        return await paid_deletion.approve(rt.db, rt.queue, request_id, account_id=p.account_id, username=admin.username, admins=len(rt.admin_auth.admins()), note=body.note)
+        return await paid_deletion.approve(rt.db, rt.queue, request_id, account_id=p.account_id, username=admin.username, admins=len(rt.admin_auth.admins()), note=body.note, media=rt.media)
     except paid_deletion.DeletionRefused as e:
         raise _refused(e) from None
 

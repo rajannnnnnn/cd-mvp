@@ -66,7 +66,7 @@ function Deals() {
             <div className="flex flex-wrap items-start gap-4">
               <span className={`grid h-11 w-11 place-items-center rounded-xl ${d.kind === 'order' ? 'bg-brand-soft text-brand-ink' : 'bg-info-soft text-info'}`}>{d.kind === 'order' ? <ShoppingBag className="h-5 w-5" /> : <CalendarClock className="h-5 w-5" />}</span>
               <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2"><span className="font-bold">{d.customer.name ?? d.customer.phone}</span><Badge tone={d.kind === 'order' ? 'green' : 'blue'}>{d.kind === 'order' ? tr('Order') : tr('Visit')}</Badge><span className="text-xs text-muted">{ago(d.created_at)}</span></div>
+                <div className="flex flex-wrap items-center gap-2"><span className="font-bold">{d.customer ? (d.customer.name ?? d.customer.phone) : tr('Earlier customer')}</span><Badge tone={d.kind === 'order' ? 'green' : 'blue'}>{d.kind === 'order' ? tr('Order') : tr('Visit')}</Badge><span className="text-xs text-muted">{ago(d.created_at)}</span></div>
                 {items.length > 0 && <ul className="mt-2 space-y-0.5 text-sm">{items.map((it, i) => <li key={i} className="flex justify-between gap-4"><span>{it.qty ?? 1} × {it.name}{it.variant && it.variant !== 'Standard' ? ` (${it.variant})` : ''}</span>{it.agreed_price && <span className="tnum text-muted">{inr(it.agreed_price)}</span>}</li>)}</ul>}
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-sm text-muted">
                   {det.address && <span>📍 {String(det.address)}</span>}
@@ -79,7 +79,7 @@ function Deals() {
             <div className="mt-4 flex flex-wrap gap-2 border-t border-line/60 pt-3">
               <button className="btn btn-primary btn-sm" disabled={close.isPending} onClick={() => close.mutate({ id: d.id, status: 'won' })}>{close.isPending ? <Spinner /> : <Check className="h-3.5 w-3.5" />} {tr('Confirm')} {d.kind}</button>
               <button className="btn btn-outline btn-sm" onClick={() => setLost(d)}><X className="h-3.5 w-3.5" /> {tr('Didn’t happen')}</button>
-              <Link to={`/chats/${d.conversation_id}`} className="btn btn-ghost btn-sm ml-auto"><ExternalLink className="h-3.5 w-3.5" /> {tr('Open chat')}</Link>
+              {d.conversation_id && <Link to={`/chats/${d.conversation_id}`} className="btn btn-ghost btn-sm ml-auto"><ExternalLink className="h-3.5 w-3.5" /> {tr('Open chat')}</Link>}
             </div>
           </div>
         )

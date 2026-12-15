@@ -57,7 +57,7 @@ class MailDispatcher:
             info = {r["id"]: r for r in await (await c.execute(
                 """SELECT o.id, b.name AS shop, b.billing_email,
                           (SELECT v.email FROM email_verifications v WHERE v.id::text = o.data->>'verification_id' AND v.business_id = o.business_id) AS verify_email,
-                          (SELECT u.name FROM business_users u WHERE u.business_id = b.id AND u.role = 'owner' ORDER BY u.created_at LIMIT 1) AS owner
+                          (SELECT u.name FROM business_users u WHERE u.business_id = b.id AND u.role = 'owner' AND u.deleted_at IS NULL ORDER BY u.created_at LIMIT 1) AS owner
                    FROM mail_outbox o JOIN businesses b ON b.id = o.business_id WHERE o.id = ANY(%s)""", (ids,))).fetchall()}
         sent = 0
         for r in rows:

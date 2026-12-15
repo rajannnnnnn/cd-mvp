@@ -203,7 +203,7 @@ class AuthService:
                     await c.execute("UPDATE accounts SET last_login_at = now() WHERE id=%s", (acct["id"],))
                     memberships = await (await c.execute(
                         """SELECT bu.business_id, bu.role, b.name FROM business_users bu JOIN businesses b ON b.id = bu.business_id
-                           WHERE bu.account_id=%s AND b.status <> 'churned' ORDER BY b.name""", (acct["id"],))).fetchall()
+                           WHERE bu.account_id=%s AND bu.deleted_at IS NULL AND b.status <> 'churned' ORDER BY b.name""", (acct["id"],))).fetchall()
         if wrong or acct is None:
             raise AuthError("invalid_code", "That code is wrong or has expired.")
         # A platform operator gets no operator session here: the founder's console has its own sign-in with a second factor
@@ -269,7 +269,7 @@ class AuthService:
     async def _role(self, c: Conn, acct: dict[str, Any], bid: uuid.UUID | None) -> str | None:
         if bid is None:
             return "setup"
-        r = await (await c.execute("SELECT role FROM business_users WHERE account_id=%s AND business_id=%s", (acct["id"], bid))).fetchone()
+        r = await (await c.execute("SELECT role FROM business_users WHERE account_id=%s AND business_id=%s AND deleted_at IS NULL", (acct["id"], bid))).fetchone()
         return r["role"] if r else None
 
     async def _rotate(self, c: Conn, s: dict[str, Any], acct: dict[str, Any], role: str, ip: str | None) -> TokenPair:
@@ -368,7 +368,7 @@ class AuthService:
                 f"""SELECT DISTINCT ON (s.family_id) s.id, s.family_id, s.device_label, s.ip, s.created_at, s.last_used_at, a.phone,
                            COALESCE(bu.name, a.name) AS name
                     FROM auth_sessions s JOIN accounts a ON a.id = s.account_id
-                    LEFT JOIN business_users bu ON bu.account_id = s.account_id AND bu.business_id = s.business_id
+                    LEFT JOIN business_users bu ON bu.account_id = s.account_id AND bu.business_id = s.business_id AND bu.deleted_at IS NULL
                     WHERE {cond} AND s.revoked_at IS NULL AND s.expires_at > now() ORDER BY s.family_id, s.created_at DESC""", args)).fetchall()  # noqa: S608 (cond is one of two fixed strings)
         rows = sorted(rows, key=lambda x: x["created_at"], reverse=True)
         cur = None

@@ -15,9 +15,13 @@ GRANT SELECT, INSERT, UPDATE ON
   negotiations, deals, handoffs, knowledge_gaps,
   owner_messages, config_proposals, idempotency_keys
 TO app_user;
--- Deleting is narrower than editing (ADR 0050): only the tables the code really deletes from, and only through the shop's own role (RLS limits it to
--- that shop's rows). Everything else is removed only by the platform's hard delete of a whole shop, which cascades. A new DELETE grant needs a reason here.
-GRANT DELETE ON business_users, products, offers, style_examples, messages, turns, owner_messages, idempotency_keys TO app_user;
+-- Deleting is narrower than editing (ADR 0050, 0088): only the tables the code really deletes from, and only through the shop's own role (RLS limits it to
+-- that shop's rows). The team, catalogue, offers, style examples and pictures are never hard-deleted by the shop's login: it calls soft_delete(), which
+-- keeps the row. The rest is removed by the rolling windows (conversations, customers, AI records, owner alerts) or with a closed shop by close_shop().
+-- A new DELETE grant needs a reason here.
+GRANT DELETE ON conversations, customers, turns, owner_messages, idempotency_keys, agent_runs, ai_steps TO app_user;
+GRANT UPDATE (prompt, input, output, reasoning) ON ai_steps TO app_user;   -- the rolling window blanks an AI step's full text before its record goes
+GRANT EXECUTE ON FUNCTION soft_delete(text, uuid, uuid, text), purge_removed_members(int) TO app_user;
 GRANT SELECT, INSERT ON audit_log TO app_user;            -- append-only from tenant code
 GRANT SELECT ON accounts TO app_user;                      -- RLS limits it to the tenant's members
 GRANT SELECT ON catalog_public TO app_user;
@@ -38,9 +42,11 @@ GRANT SELECT, INSERT, UPDATE ON
   accounts, otp_challenges, auth_sessions, business_keys, webhook_events, outbox, jobs,
   rate_buckets, operator_alerts, sim_messages, heartbeats, alert_deliveries, mail_outbox, email_verifications
 TO app_system;
+GRANT DELETE ON heartbeats TO app_system;   -- the rolling window forgets parts not seen for a week (ADR 0088)
 GRANT DELETE ON accounts, otp_challenges, auth_sessions, webhook_events, outbox, jobs, rate_buckets, operator_alerts, sim_messages, alert_deliveries, mail_outbox, email_verifications TO app_system;   -- retention and the hard delete of a shop
 GRANT SELECT ON schema_migrations TO app_system;           -- `doctor` reads which migrations are applied, without the schema owner's login
-GRANT SELECT, INSERT, UPDATE, DELETE ON businesses TO app_system;   -- onboarding + hard delete
+GRANT SELECT, INSERT, UPDATE ON businesses TO app_system;   -- onboarding; a shop is closed by close_shop() and removed only by purge_closed_shop() (ADR 0088)
+GRANT EXECUTE ON FUNCTION close_shop(uuid), purge_closed_shop(uuid, int) TO app_system;
 GRANT SELECT ON business_users, whatsapp_numbers, conversations, customers TO app_system;
 GRANT UPDATE (status, quality_rating, status_reason) ON whatsapp_numbers TO app_system;
 GRANT SELECT ON audit_log TO app_system;
@@ -61,7 +67,7 @@ GRANT USAGE ON SEQUENCE support_messages_id_seq TO app_user, app_system;
 GRANT SELECT, INSERT, UPDATE ON support_tickets TO app_system;
 GRANT SELECT, INSERT ON support_messages TO app_system;
 GRANT SELECT, INSERT, DELETE ON support_attachments TO app_user;   -- DELETE for per-shop retention of resolved tickets (ADR 0030)
-GRANT SELECT, INSERT, DELETE ON learning_observations TO app_user;   -- never edited; deleted only by retention or with the shop (ADR 0031)
+GRANT SELECT, INSERT ON learning_observations TO app_user;   -- never edited; kept while the shop is open, its customer link goes with the chat (ADR 0031, 0088)
 GRANT SELECT ON support_attachments TO app_system;
 
 -- ---------------------------------------------------------------- platform audit trail (0016, ADR 0030)
@@ -88,7 +94,7 @@ GRANT SELECT, INSERT, UPDATE ON agent_runs TO app_user;
 GRANT SELECT ON agent_runs TO app_system;
 GRANT SELECT, INSERT ON ai_steps TO app_user;           -- every AI step, append-only (ADR 0063)
 GRANT SELECT ON ai_steps TO app_system;
-GRANT SELECT, INSERT, UPDATE, DELETE ON media_images TO app_user;   -- pictures (ADR 0064); limits enforced by a trigger
+GRANT SELECT, INSERT, UPDATE ON media_images TO app_user;   -- pictures (ADR 0064); limits enforced by a trigger; removed by soft_delete() (ADR 0088)
 GRANT SELECT ON media_images TO app_system;     -- the media link endpoint and the sender
 -- the agent's clock (ADR 0038): the agent writes its own shop's timers; the platform's scan for due ones reads them, never edits
 GRANT SELECT, INSERT, UPDATE, DELETE ON agent_timers TO app_user;

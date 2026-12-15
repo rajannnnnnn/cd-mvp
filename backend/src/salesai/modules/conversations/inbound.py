@@ -83,7 +83,7 @@ class ConversationIntake:
         async with self.db.tenant(bid) as c:
             owner = await (await c.execute(
                 """SELECT bu.id FROM business_users bu JOIN accounts a ON a.id = bu.account_id
-                   WHERE a.phone = %s""", ("+" + ev.from_id,))).fetchone()
+                   WHERE a.phone = %s AND bu.deleted_at IS NULL""", ("+" + ev.from_id,))).fetchone()
             if owner:
                 await self._owner_message(c, bid, owner["id"], ev)
                 return

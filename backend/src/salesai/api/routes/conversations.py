@@ -137,7 +137,7 @@ SELECT cv.*, cu.name AS cname, cu.wa_id, cu.is_personal, cu.opted_out,
      FROM messages m WHERE m.conversation_id = cv.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message,
   (SELECT count(*) FROM messages m WHERE m.conversation_id = cv.id AND m.direction='in' AND NOT m.answered) AS unanswered,
   (SELECT h.reason FROM handoffs h WHERE h.conversation_id = cv.id AND h.status='open' ORDER BY h.created_at DESC LIMIT 1) AS open_handoff
-FROM conversations cv JOIN customers cu ON cu.id = cv.customer_id
+FROM conversations cv JOIN customers cu ON cu.id = cv.customer_id AND cu.erased_at IS NULL
 """
 
 

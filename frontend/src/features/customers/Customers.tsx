@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Ban, MessageCircle, Search, UserRound, Users } from 'lucide-react'
+import { Ban, Eraser, MessageCircle, Search, UserRound, Users } from 'lucide-react'
 import { api, ok, type Schemas } from '@/api/client'
 import { useT } from '@/i18n'
-import { Avatar, Badge, EmptyState, ErrorNote, Segmented, Skeleton, Spinner, useToast } from '@/ui'
+import { Avatar, Badge, Confirm, EmptyState, ErrorNote, Segmented, Skeleton, Spinner, useToast } from '@/ui'
 import { ago, phone } from '@/lib/format'
 import { tr } from '@/i18n/tr'
 import { TableSkeleton } from '@/ui/skeletons'
@@ -25,6 +25,12 @@ export default function Customers() {
   const patch = useMutation({
     mutationFn: (v: { id: string; body: Schemas['CustomerPatch'] }) => ok(api.PATCH('/api/v1/customers/{customer_id}', { params: { path: { customer_id: v.id } }, body: v.body })),
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['customers'] }); qc.invalidateQueries({ queryKey: ['conversations'] }); toast(tr('Updated')) }, onError: (e) => toast((e as Error).message, 'error'),
+  })
+  const [erasing, setErasing] = useState<{ id: string; label: string } | null>(null)
+  const erase = useMutation({   // DPDP erasure at the customer's request: hidden now, removed after the legal year (ADR 0088)
+    mutationFn: (id: string) => ok(api.POST('/api/v1/customers/{customer_id}/erase', { params: { path: { customer_id: id } } })),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['customers'] }); qc.invalidateQueries({ queryKey: ['conversations'] }); setErasing(null); toast(tr('Customer erased')) },
+    onError: (e) => toast((e as Error).message, 'error'),
   })
   const items = q.data?.pages.flatMap((p) => p.items) ?? []
   return (
@@ -49,12 +55,16 @@ export default function Customers() {
               <div className="flex gap-2">
                 <button className="btn btn-outline btn-sm" disabled={patch.isPending} onClick={() => patch.mutate({ id: c.id, body: { is_personal: !c.is_personal } })}>{patch.isPending ? <Spinner /> : <UserRound className="h-3.5 w-3.5" />}{c.is_personal ? tr('Not personal') : tr('Personal')}</button>
                 {c.opted_out && <button className="btn btn-outline btn-sm" onClick={() => patch.mutate({ id: c.id, body: { opted_out: false } })}>{tr('Allow messages')}</button>}
+                <button className="btn btn-ghost btn-sm" title={tr('Erase this customer')} onClick={() => setErasing({ id: c.id, label: c.name ?? phone(c.phone) })}><Eraser className="h-3.5 w-3.5" />{tr('Erase')}</button>
               </div>
             </div>
           ))}
           {q.hasNextPage && <div className="p-3 text-center"><button className="btn btn-ghost btn-sm" disabled={q.isFetchingNextPage} onClick={() => q.fetchNextPage()}>{q.isFetchingNextPage ? <Spinner /> : null} {tr('Load more')}</button></div>}
         </div>
       )}
+      <Confirm open={!!erasing} danger busy={erase.isPending} title={tr('Erase {who}?', { who: erasing?.label ?? '' })} confirmLabel={tr('Erase customer')}
+        body={tr('Use this when the customer asks you to delete their data. They disappear from your customers and chats now and are never messaged again. The law asks us to keep a record of the chats for one year; after that everything is deleted for good. This cannot be undone.')}
+        onConfirm={() => erasing && erase.mutate(erasing.id)} onClose={() => setErasing(null)} />
       <p className="flex items-center gap-2 text-[13px] text-muted"><MessageCircle className="h-4 w-4" /> {tr('Open a customer’s chat from')} <Link className="font-semibold text-brand-ink underline-offset-2 hover:underline" to="/chats">{tr('Chats')}</Link>.</p>
     </div>
   )

@@ -16,7 +16,7 @@ from typing import Any
 from salesai.alerts import raise_alert
 from salesai.db import Database, jsonb
 from salesai.modules.tenants.audit import platform_audit
-from salesai.modules.tenants.lifecycle import delete_tenant
+from salesai.modules.tenants.lifecycle import close_tenant
 
 MONEY_DAYS = 90               # an invoice paid this recently makes a business one that makes money
 EXPIRES_HOURS = 72            # a request nobody acted on ends by itself
@@ -86,7 +86,7 @@ async def precheck(db: Database, business_id: uuid.UUID, confirm_name: str, reas
 
 
 async def ask(db: Database, queue: Any, business_id: uuid.UUID, *, account_id: uuid.UUID, username: str, confirm_name: str, reason: str,
-              admins: int) -> dict[str, Any]:
+              admins: int, media: Any = None) -> dict[str, Any]:
     """The admin (already proven by a fresh code) asks to delete a business. Not making money: deleted now, returns {"deleted": counts}.
     Making money: recorded, returns {"pending": request}; nothing is deleted."""
     label = f"admin:{username}"
@@ -113,14 +113,15 @@ async def ask(db: Database, queue: Any, business_id: uuid.UUID, *, account_id: u
                               + ("The other admin must approve or refuse it in the console." if admins > 1 else f"It can be confirmed after {COOLING_OFF_HOURS} hours."),
                               business_id=business_id, detail={"request_id": str(req["id"]), "reason": reason, "asked_by": username}, dedup_key=str(req["id"]))
             return {"pending": _out(req)}
-    counts = await delete_tenant(db, business_id, queue)
+    counts = await close_tenant(db, business_id, queue, media)
     async with db.console_tx() as c:                     # recorded after the shop is gone, so it survives the deletion (DPDP)
         await platform_audit(c, actor_account_id=account_id, actor_label=label, action="tenant.deleted", business_id=business_id,
                              detail={"rows_deleted": counts, "business_name": b["name"], "reason": reason, "money": money})
     return {"deleted": counts}
 
 
-async def approve(db: Database, queue: Any, request_id: uuid.UUID, *, account_id: uuid.UUID, username: str, admins: int, note: str | None = None) -> dict[str, Any]:
+async def approve(db: Database, queue: Any, request_id: uuid.UUID, *, account_id: uuid.UUID, username: str, admins: int, note: str | None = None,
+                  media: Any = None) -> dict[str, Any]:
     """The other admin (already proven by a fresh code) approves a request, and the business is deleted. The asker may do it only alone and
     after the cooling-off."""
     label = f"admin:{username}"
@@ -148,7 +149,7 @@ async def approve(db: Database, queue: Any, request_id: uuid.UUID, *, account_id
         async with db.console_tx() as c:
             await c.execute("UPDATE business_deletion_approvals SET status='executed', executed_at=now(), rows_deleted='{}' WHERE id=%s", (request_id,))
         return {"deleted": {}}
-    counts = await delete_tenant(db, req["business_id"], queue)
+    counts = await close_tenant(db, req["business_id"], queue, media)
     async with db.console_tx() as c:
         await c.execute("UPDATE business_deletion_approvals SET status='executed', executed_at=now(), rows_deleted=%s WHERE id=%s", (jsonb(counts), request_id))
         await platform_audit(c, actor_account_id=account_id, actor_label=label, action="tenant.deleted", business_id=req["business_id"],

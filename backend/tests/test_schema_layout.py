@@ -163,11 +163,12 @@ def test_moving_an_existing_database_with_data_loses_nothing(tmp_path: Path):
         assert all(v["rows"][0] > 0 for k, v in snap_before.items() if k != "invoice_number_seq" and k not in IN_PUBLIC and k != "catalog_public"), \
             "the fixture has a row in every table"
 
-        upto = tmp_path / "upto_0059"                    # 0059 alone, with today's grants: later migrations may change indexes on purpose
+        upto = tmp_path / "upto_0059"                    # 0059 alone, with the grants of its release: later migrations change things on purpose
         upto.mkdir()
         for f in sorted(migrations_dir().glob("*.sql")):
-            if f.name.startswith("_") or f.name[:4] <= "0059":
+            if not f.name.startswith("_") and f.name[:4] <= "0059":
                 shutil.copy(f, upto / f.name)
+        shutil.copy(fixtures / "grants_at_0060.sql", upto / "_grants.sql")
         assert run_migrations(owner, upto) == ["0059_schemas"]
         with psycopg.connect(_with_db(SUPER, name)) as c:
             where_after = _relations(c)

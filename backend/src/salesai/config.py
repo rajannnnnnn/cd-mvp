@@ -38,6 +38,25 @@ DEFAULT_TIERING_INTENTS = ("greeting", "thanks", "goodbye", "identity_question",
                            "business_info", "price_query", "availability", "product_inquiry")
 
 
+# The floors under the rolling windows (ADR 0088; research and sources in the restructuring plan, read 14 Dec 2026). setting -> (days, rule, 0 allowed)
+_ONE_YEAR = "DPDP Rules 2025, rule 8(3): personal data and logs of its processing are kept one year"
+LEGAL_MINIMUMS: dict[str, tuple[int, str, bool]] = {
+    "chat_retention_days": (365, _ONE_YEAR, True),
+    "turn_retention_days": (365, _ONE_YEAR, True),
+    "ai_record_retention_days": (365, _ONE_YEAR, True),
+    "erasure_after_days": (365, _ONE_YEAR, False),
+    "raw_webhook_retention_days": (365, _ONE_YEAR + "; CERT-In direction of 28 April 2022: logs 180 days", False),
+    "invalid_webhook_retention_days": (180, "CERT-In direction of 28 April 2022: security logs are kept 180 days", False),
+    "sign_in_record_days": (365, _ONE_YEAR + "; CERT-In direction of 28 April 2022: logs 180 days", False),
+    "mail_record_days": (365, _ONE_YEAR, False),
+    "resolved_alert_retention_days": (180, "CERT-In direction of 28 April 2022: security logs are kept 180 days", False),
+    "resolved_ticket_attachment_retention_days": (365, _ONE_YEAR, False),
+    "removed_member_retention_days": (365, "IT Rules 2021, rule 3(1)(h): 180 days after a user leaves; and the member's own owner alerts are kept one year", False),
+    "account_retention_days": (180, "IT Rules 2021, rule 3(1)(h): user information is kept 180 days after the account ends", False),
+    "billing_retention_days": (2922, "Companies Act 2013, section 128(5): books of account are kept 8 years", False),
+}
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore", case_sensitive=False)
 
@@ -262,16 +281,25 @@ class Settings(BaseSettings):
     max_ai_turns_per_conversation_10min: int = Field(0, ge=0)    # 0 = never limit a conversation. A number here stops the AI replying in that chat once it is reached (a deliberate safety only)
     alert_ai_turns_per_conversation_10min: int = Field(60, ge=0)  # tell the founder when one conversation is this active (a loop between two auto-replies?); never blocks. 0 = off
 
-    # --- channel gateway raw webhook log (ADR 0020)
-    raw_webhook_retention_days: int = Field(30, ge=1)          # verified requests
-    invalid_webhook_retention_days: int = Field(3, ge=1)       # requests that failed signature verification
-    # ADR 0030. Chat history is kept while the shop is active unless a period is set: how long to keep customers'
-    # conversations is a privacy/legal policy for the founder (go-live checklist). 0 = keep while the shop is active.
-    chat_retention_days: int = Field(0, ge=0)                  # messages, owner alerts, learning records
-    turn_retention_days: int = Field(0, ge=0)                  # AI decision records (cost and audit data)
+    # --- retention: rolling windows (ADR 0030, 0088). Each one is the founder's choice; the law sets a floor under most of them, and a
+    # value below its floor stops start-up with the rule it breaks (LEGAL_MINIMUMS). 0 on a chat or AI window = keep while the shop is open.
+    chat_retention_days: int = Field(400, ge=0)                # a conversation and its messages, hand-overs and owner alerts, after its last message
+    turn_retention_days: int = Field(400, ge=0)                # AI decision records (what it decided, model, prompt version, tokens, cost)
+    ai_record_retention_days: int = Field(400, ge=0)           # AI runs and AI step records
+    ai_full_text_days: int = Field(30, ge=1)                   # the exact prompt and answer inside an AI step record; the record itself stays
+    erasure_after_days: int = Field(400, ge=1)                 # an erased customer's chats, and a closed shop's chats, are removed this long after their last message
+    raw_webhook_retention_days: int = Field(400, ge=1)         # the record of each verified WhatsApp webhook (time, signature check)
+    webhook_body_days: int = Field(30, ge=1)                   # the webhook's bytes and signature (a copy of what the messages keep)
+    invalid_webhook_retention_days: int = Field(200, ge=1)     # requests that failed signature verification (a security log)
+    sign_in_record_days: int = Field(400, ge=1)                # sign-in attempts and codes sent, ended app sessions, email checks, number connect requests
+    mail_record_days: int = Field(400, ge=1)                   # mail sent to owners
+    mail_body_days: int = Field(30, ge=1)                      # what that mail said
+    resolved_alert_retention_days: int = Field(200, ge=1)      # operator alerts after they are resolved, and alert delivery records
+    resolved_ticket_attachment_retention_days: int = Field(400, ge=1)   # pictures on support tickets resolved this long ago
+    removed_member_retention_days: int = Field(400, ge=1)      # a removed team member's row (name, link to their phone)
+    account_retention_days: int = Field(200, ge=1)             # a sign-in account that belongs to no shop, after its last sign-in
+    billing_retention_days: int = Field(2922, ge=1)            # a closed shop's invoices, payments and audit trail (8 years)
     sim_message_retention_days: int = Field(30, ge=1)          # simulator chats: demo data only
-    resolved_alert_retention_days: int = Field(180, ge=1)      # operator alerts after they are resolved
-    resolved_ticket_attachment_retention_days: int = Field(180, ge=1)   # pictures on support tickets resolved this long ago
     invalid_webhook_max_bytes: int = Field(4096, ge=0)         # how much of a failed request's body is kept
 
     @field_validator("master_key")
@@ -334,6 +362,24 @@ class Settings(BaseSettings):
             n = info.field_name.split("_")[1]
             raise ValueError(f"{info.field_name.upper()} must be a base32 key of at least 20 characters: make one with `python -m salesai admin-enroll --admin {n} --new-secret`")
         return v
+
+    @model_validator(mode="after")
+    def _retention_meets_the_law(self) -> Settings:
+        """ADR 0088: a rolling window below its legal floor would make the system delete what the law says to keep. Refuse to start."""
+        for name, (floor, rule, zero_ok) in LEGAL_MINIMUMS.items():
+            v = getattr(self, name)
+            if v == 0 and zero_ok:
+                continue
+            if v < floor:
+                raise ValueError(f"{name.upper()}={v} is below the legal minimum of {floor} days ({rule}). "
+                                 f"Set it to {floor} or more{' (or 0 to keep while the shop is open)' if zero_ok else ''}.")
+        if self.ai_full_text_days > self.ai_record_retention_days > 0:
+            raise ValueError("AI_FULL_TEXT_DAYS cannot be longer than AI_RECORD_RETENTION_DAYS: the text is part of the record")
+        if self.webhook_body_days > self.raw_webhook_retention_days:
+            raise ValueError("WEBHOOK_BODY_DAYS cannot be longer than RAW_WEBHOOK_RETENTION_DAYS: the body is part of the record")
+        if self.mail_body_days > self.mail_record_days:
+            raise ValueError("MAIL_BODY_DAYS cannot be longer than MAIL_RECORD_DAYS: the body is part of the record")
+        return self
 
     @model_validator(mode="after")
     def _admins_are_two_different_people(self) -> Settings:
