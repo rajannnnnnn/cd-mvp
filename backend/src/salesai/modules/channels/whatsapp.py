@@ -171,6 +171,10 @@ def classify_error(code: str | None, status: int, message: str) -> SendResult:
     return SendResult(False, error_code=code or str(status), error=message, permanent="other")
 
 
+# Templates approved in Meta's AUTHENTICATION category (a one-time code with a "Copy code" button): see templates.py.
+AUTHENTICATION_TEMPLATES: frozenset[str] = frozenset({"otp_login"})
+
+
 class CloudApiChannel:
     name = "whatsapp_cloud"
 
@@ -216,7 +220,11 @@ class CloudApiChannel:
         return await self._post(number, {"to": to, "type": "image", "image": image})
 
     async def send_template(self, number: NumberRef, to: str, name: str, language: str, params: list[str]) -> SendResult:
-        comp = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in params]}] if params else []
+        comp: list[dict[str, Any]] = [{"type": "body", "parameters": [{"type": "text", "text": p} for p in params]}] if params else []
+        if name in AUTHENTICATION_TEMPLATES and params:
+            # Meta's authentication templates carry a "Copy code" button, and every send must give it the code too, or Meta refuses
+            # the message (#131008). The code is the first parameter.
+            comp.append({"type": "button", "sub_type": "url", "index": "0", "parameters": [{"type": "text", "text": params[0]}]})
         return await self._post(number, {"to": to, "type": "template",
                                          "template": {"name": name, "language": {"code": language}, "components": comp}})
 
