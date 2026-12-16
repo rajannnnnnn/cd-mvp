@@ -1,29 +1,26 @@
-"""Sign-in to the console (ADR 0028; the sign-in flow is ADR 0047; session records are ADR 0048; the identity in the environment is ADR 0056; two
-admins is ADR 0085). The product signs shop owners in with a WhatsApp code, which is right for them and not enough here, so this is a separate path:
+"""Sign-in to the console (ADR 0028; the sign-in flow is ADR 0047, now ADR 0091; session records are ADR 0048; the identity in the environment is
+ADR 0056; two admins is ADR 0085). The product signs shop owners in with a WhatsApp code, which is right for them and not enough here:
 
   * There are one or two admins, and each is four deployment settings (`ADMIN_n_USERNAME`, `_PHONE`, `_EMAIL`, `_TOTP_SECRET`, n = 1 or 2), never a
-    database fact. Every request is checked against those settings; no API, screen or database value can add, change or replace an admin, and the
-    database itself refuses a third operator account or a third credentials row (migration 0057).
-  * The first proof is the admin's username and an authenticator code (RFC 6238). A wrong username and a wrong code get the same answer, so nothing
-    tells which part was wrong; nothing is sent to anyone until the code passed.
-  * A correct code opens a session, unless the sign-in looks risky (an unknown browser, wrong codes since the last good sign-in, a new network, a lock,
-    the first sign-in). Then it returns a five-minute *ticket* and one or two more codes, sent to THAT admin's WhatsApp and email only after the
-    authenticator passed. A ticket is not a session and opens nothing.
-  * Every session records where it came from, on what, and how it was proven; every refused attempt is on the audit trail with the same details, and
-    every audit line a console admin causes names them (`admin:<username>`). Each admin sees their own sessions and, read-only, the other admin's
-    live ones; ending a session needs a fresh authenticator code, so a stolen token alone cannot.
+    database fact. No API, screen or database value can add, change or replace an admin; the database refuses a third (migration 0057).
+  * ADR 0091: the admin types their EMAIL. The codes this sign-in needs are decided then, once: the authenticator always; a WhatsApp and an email
+    code when the risk levels ask (a new browser or network, the first sign-in, wrong codes). All are typed on one screen. Any email gets the same
+    answer, and the admin's name shows only after the authenticator code is right, so the screen never tells which emails are admins.
+  * Any wrong code makes that sign-in need all three; the right ones are kept. Three failed attempts within 15 minutes from one network block that
+    network (only the OTHER admin can unblock it; with one admin it lifts after 24 hours or by a server command); five for one admin within an hour
+    ask for all three codes and a growing wait (never a lock); ten networks failing within an hour ask everyone for all three. Every suspicious
+    event is audited and mailed as a security alert (SECURITY_ALERT_EMAIL_*), never with a code.
+  * Every session records where it came from, on what, and how it was proven. Each admin sees their own sessions and, read-only, the other admin's
+    live ones; ending a session needs a fresh authenticator code.
 
-Authenticator codes work once (a used step is remembered), five wrong codes of any kind lock that admin for fifteen minutes. Tokens are signed with
-`ADMIN_JWT_SECRET`, which the public application does not hold, so it can neither mint nor accept them. There is no refresh: a session ends at its
-fixed lifetime and is extended only by another fresh authenticator code. Enrolment is a command run on the server (it prints a QR code), never a web
-page, so the first factor cannot be set up by whoever reaches the site."""
+Tokens are signed with `ADMIN_JWT_SECRET`, which the public application does not hold. There is no refresh: a session ends at its fixed lifetime and is
+extended only by another fresh authenticator code. Enrolment is a command run on the server (it prints a QR code), never a web page."""
 from __future__ import annotations
 
 import asyncio
 import hashlib
 import hmac
 import logging
-import re
 import secrets
 import time
 import uuid
@@ -53,17 +50,21 @@ from salesai.phone import wa_id
 
 log = logging.getLogger("salesai.admin")
 AUDIENCE = "chatdeal-admin"
-TICKET_S = 300
-MAX_FAILURES = 5          # wrong codes (of either kind) in a row that lock the admin
-WARN_AFTER = 3            # wrong codes since the last good sign-in that raise an alert
-LOCK = timedelta(minutes=15)
+TICKET_S = 600                                       # the whole one-screen sign-in, codes included
+HOUR = timedelta(hours=1)
+NET_FAILS = 3                                        # failed attempts from one network ...
+NET_WINDOW = timedelta(minutes=15)                   # ... within this long block that network (ADR 0091)
+ADMIN_FAILS_HOUR = 5                                 # failed attempts for one admin within an hour: all three codes and a growing wait
+WIDE_NETWORKS = 10                                   # networks failing within an hour: all three codes for everyone
+BLOCK_ONE_ADMIN = timedelta(hours=24)                # with one admin nobody else can unblock: the block lifts by itself
+SENDS_PER_HOUR = 10                                  # codes one admin can be sent per hour (they can be asked for before the authenticator)
 MAX_DEVICES = 5           # browsers that can be trusted at once, per admin
 SEEN_EVERY_S = 60         # a session's "last used" is written at most this often
 ISSUER = "ChatDeal Admin"
 WRONG = "That code is wrong or has expired."
 CHANNELS = ("whatsapp", "email")           # the out-of-band proofs: a code to the admin's WhatsApp, a code to the admin's email
 NEEDS = {"routine": 0, "elevated": 1, "high": 2}     # how many different channels each risk level must prove (ADR 0056)
-HIGH_REASONS = {"first_sign_in", "wrong_codes"}      # any of these makes a login high-risk; so does a new browser together with a new network
+HIGH_REASONS = {"first_sign_in", "wrong_codes", "many_wrong_codes", "wide_attack"}      # any of these makes a login high-risk; so does a new browser together with a new network
 RESEND_S = 30                                        # the wait before another code is sent on the same channel
 EMAIL_CODE_MINUTES = 10
 EMAIL_CODE_TRIES = 5
@@ -105,9 +106,19 @@ def admin_by_username(settings: Settings, username: str | None) -> AdminIdentity
     return next((a for a in configured_admins(settings) if name and a.username == name), None)      # a username is not a secret
 
 
-def _name_tried(username: str | None) -> str:
-    """What an unknown username looked like, for the audit trail: only the characters a username may have, at most 40."""
-    return re.sub(r"[^a-z0-9._-]", "", (username or "").strip().lower())[:40]
+def admin_by_email(settings: Settings, email: str | None) -> AdminIdentity | None:
+    e = (email or "").strip().lower()
+    return next((a for a in configured_admins(settings) if e and a.email.strip().lower() == e), None)
+
+
+_NAMES = {"authenticator": "authenticator code", "whatsapp": "WhatsApp code", "email": "email code"}
+
+
+def _wrong_message(which: list[str]) -> str:
+    """Which codes were wrong, so only those are typed again (the right ones are kept on the ticket)."""
+    names = [_NAMES.get(w, w) for w in which]
+    said = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+    return f"The {said} {'is' if len(names) == 1 else 'are'} wrong or expired. All three codes are now needed for this sign-in."
 
 
 def _risk(reasons: list[str]) -> str:
@@ -204,6 +215,8 @@ class SignIn:
     needs: int = 0                     # how many more different codes (WhatsApp, email) the ticket still needs
     channels: list[str] = field(default_factory=list)   # the channels still usable
     done: list[str] = field(default_factory=list)       # the channels already proven
+    authenticator_ok: bool = False                     # the authenticator code was right (kept; not typed again)
+    name: str | None = None                            # the admin's name: shown only once the authenticator code was right
 
 
 class AdminAuth:
@@ -252,27 +265,6 @@ class AdminAuth:
         async with self.db.console_tx() as c:
             await platform_audit(c, actor_account_id=account_id, actor_label=who.label if who else "admin", action=action, business_id=None, detail=detail)
 
-    async def _record_failure(self, c: Any, k: dict[str, Any], now: datetime) -> tuple[bool, int]:
-        """Count one wrong code on the credentials row `k` (already locked FOR UPDATE). Returns (this one locked the admin, wrong codes since the last good sign-in)."""
-        n = k["failed_attempts"] + 1
-        locked_now = n >= MAX_FAILURES
-        since = k["failed_since_login"] + 1
-        await c.execute(
-            """UPDATE admin_credentials SET failed_attempts=%s, failed_since_login=%s, last_failed_at=%s, locked_until=%s, was_locked = was_locked OR %s
-               WHERE account_id=%s""", (0 if locked_now else n, since, now, now + LOCK if locked_now else None, locked_now, k["account_id"]))
-        return locked_now, since
-
-    async def _after_failure(self, admin: AdminIdentity, acct_id: uuid.UUID, step: str, locked_now: bool, since: int, info: ClientInfo) -> None:
-        """Audit (with where it came from), and raise an alert when it looks like someone guessing. Runs after the counter is committed."""
-        ctx = _ctx(info)
-        await self._audit("admin.locked" if locked_now else "admin.sign_in_failed", acct_id, {"step": step, **ctx}, admin)
-        if locked_now:
-            await self._alert("critical", "admin_locked", f"Console admin {admin.username} was locked after repeated wrong sign-in codes (last from {ctx['where']}, {ctx['device']})",
-                              {"step": step, "admin": admin.username, **ctx}, admin.label)
-        elif since >= WARN_AFTER:
-            await self._alert("high", "admin_wrong_codes", f"{since} wrong sign-in codes for console admin {admin.username} since their last good sign-in (latest from {ctx['where']}, {ctx['device']})",
-                              {"step": step, "wrong_codes": since, "admin": admin.username, **ctx}, admin.label)
-
     async def _alert(self, severity: str, kind: str, message: str, detail: dict[str, Any], dedup_key: str) -> None:
         try:
             async with self.db.console_tx() as c:
@@ -280,28 +272,35 @@ class AdminAuth:
         except Exception:  # noqa: BLE001 - a failing alert must never turn a refused sign-in into a crash
             log.exception("could not raise the console sign-in alert")
 
-    # ------------------------------------------------------------------ the sign-in: username and authenticator first
-    async def sign_in(self, username: str, code: str, info: ClientInfo, device: str | None) -> SignIn:
-        admin = admin_by_username(self.s, username)
+    # ------------------------------------------------------------------ the sign-in (ADR 0091): the email, then every code on one screen
+    async def start(self, email: str, info: ClientInfo, device: str | None) -> SignIn:
+        """The email. Decides, once, which codes this sign-in needs (the authenticator always; WhatsApp and email by the risk levels) and returns a
+        ticket for them. Any email gets the same kind of answer, so this screen never tells which emails are admins."""
+        await self._refuse_if_blocked(info)
+        admin = admin_by_email(self.s, email)
         acct = await self._account(admin) if admin is not None else None
         if admin is None or acct is None:
-            totp.verify(_DECOY_SECRET, code.strip(), now=self.clock())          # the same work as a real check; the answer is the same as a wrong code
-            await self._audit("admin.sign_in_failed", None, {"step": "authenticator", "username_tried": _name_tried(username),
-                                                             **({"admin": "not set up"} if admin is not None else {}), **_ctx(info)})
-            raise AuthError("invalid_code", WRONG)
-        await self._check_authenticator(admin, acct, code, info)
+            return self._decoy()
         reasons = await self._suspicion(acct, info.ip, device)
         risk = _risk(reasons)
-        if risk == "routine":
-            return await self._complete(admin, acct, info, device, method="authenticator", reason=None, risk=risk)
         ticket, row = await self._ticket(admin, acct, info, risk, reasons)
-        await self._audit("admin.step_up_required", acct, {"reasons": reasons, "risk": risk, "needs": NEEDS[risk], **_ctx(info)}, admin)
-        return self._progress(ticket, row)
+        await self._audit("admin.sign_in_started", acct, {"reasons": reasons, "risk": risk, "needs": NEEDS[risk], **_ctx(info)}, admin)
+        return self._progress(ticket, row, admin)
+
+    def _decoy(self) -> SignIn:
+        """The answer for an email that is no admin: a ticket that looks like a high-risk one (all three codes) and that no code will ever open."""
+        now = int(self.clock())
+        tok = jwt.encode({"sub": str(uuid.uuid4()), "sid": str(uuid.uuid4()), "role": "admin_ticket", "usr": "", "decoy": True, "aud": AUDIENCE, "typ": "admin",
+                          "iat": now, "exp": now + TICKET_S}, self.s.admin_jwt_secret or "unset", algorithm="HS256")
+        return SignIn(ticket=AdminSession(tok, TICKET_S, "admin_ticket"), risk="high", needs=NEEDS["high"], channels=list(CHANNELS), done=[])
 
     async def _suspicion(self, acct_id: uuid.UUID, ip: str | None, device: str | None) -> list[str]:
         """Why this sign-in needs more than the authenticator, most important first. Empty = routine."""
+        now = self._now()
         async with self.db.console_tx() as c:
             k = await (await c.execute("SELECT * FROM admin_credentials WHERE account_id=%s", (acct_id,))).fetchone()
+            mine = await self._count(c, "SELECT count(*) AS n FROM admin_sign_in_failures WHERE account_id=%s AND at > %s", (acct_id, now - HOUR))
+            nets = await self._count(c, "SELECT count(DISTINCT network) AS n FROM admin_sign_in_failures WHERE at > %s", (now - HOUR,))
         assert k is not None
         reasons: list[str] = []
         if k["last_login_at"] is None:
@@ -310,20 +309,31 @@ class AdminAuth:
             reasons.append("new_device")
         if k["failed_since_login"] > 0:
             reasons.append("wrong_codes")
+        if mine >= ADMIN_FAILS_HOUR:
+            reasons.append("many_wrong_codes")
+        if nets >= WIDE_NETWORKS:
+            reasons.append("wide_attack")
         if k["was_locked"]:
             reasons.append("locked")
         if k["last_login_ip"] is not None and network_of(ip) != network_of(k["last_login_ip"]):
             reasons.append("new_network")
         return reasons
 
-    def _progress(self, ticket: AdminSession, row: dict[str, Any]) -> SignIn:
-        """Where a ticket stands: how many more codes, on which channels, what is already proven."""
-        done = [p for p in (row["proofs"] or "").split(",") if p in CHANNELS]
+    @staticmethod
+    async def _count(c: Any, sql: str, args: tuple[Any, ...]) -> int:
+        row = await (await c.execute(sql, args)).fetchone()
+        return int((row or {}).get("n") or 0)
+
+    def _progress(self, ticket: AdminSession, row: dict[str, Any], admin: AdminIdentity | None = None) -> SignIn:
+        """Where a ticket stands: which codes are still needed, which are proven. The admin's name only once the authenticator code was right."""
+        proofs = [p for p in (row["proofs"] or "").split(",") if p]
+        done = [p for p in proofs if p in CHANNELS]
         left = max(int(row["needs"] or 0) - len(done), 0)
         secs = max(int((row["expires_at"] - self._now()).total_seconds()), 0)
-        reason = (row["reasons"] or "").split(",")[0] or None
-        return SignIn(ticket=AdminSession(ticket.access_token, secs, "admin_ticket"), reason=reason, risk=row["risk"], needs=left,
-                      channels=[c for c in CHANNELS if c not in done] if left else [], done=done)
+        auth_ok = "authenticator" in proofs
+        return SignIn(ticket=AdminSession(ticket.access_token, secs, "admin_ticket"), reason=None, risk=row["risk"], needs=left,
+                      channels=[c for c in CHANNELS if c not in done] if left else [], done=done, authenticator_ok=auth_ok,
+                      name=admin.username if (auth_ok and admin is not None) else None)
 
     def _trusted(self, devices: list[dict[str, str]], token: str | None) -> bool:
         if not token:
@@ -337,7 +347,7 @@ class AdminAuth:
         async with self.db.console_tx() as c:
             row = await (await c.execute(
                 """INSERT INTO admin_sessions (id, account_id, stage, ip, expires_at, risk, reasons, needs, proofs, identity, geo, city, region, language, user_agent, device_label)
-                   VALUES (%s,%s,'ticket',%s,%s,%s,%s,%s,'authenticator',%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
+                   VALUES (%s,%s,'ticket',%s,%s,%s,%s,%s,'',%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
                 (sid, acct_id, info.ip, self._now() + timedelta(seconds=TICKET_S), risk, ",".join(reasons), NEEDS[risk], identity_fingerprint(admin), info.geo, info.city,
                  info.region, info.language, (info.user_agent or "")[:300], describe_device(info.user_agent)))).fetchone()
         assert row is not None
@@ -346,7 +356,7 @@ class AdminAuth:
     async def _complete(self, admin: AdminIdentity, acct_id: uuid.UUID, info: ClientInfo, device: str | None, *, method: str, reason: str | None,
                         risk: str = "routine") -> SignIn:
         """A fully proven sign-in: start the session (recording where it came from and every proof used), reset the suspicion counters and trust this
-        browser (a new token, or the same one renewed). A sign-in that needed more than the authenticator raises an alert."""
+        browser (a new token, or the same one renewed). A sign-in from a new network or browser raises a security alert."""
         now = self._now()
         oldest = now - timedelta(days=self.s.admin_device_trust_days)
         async with self.db.console_tx() as c:
@@ -375,33 +385,61 @@ class AdminAuth:
                               {"risk": risk, "reason": reason, "method": method, "session": str(sid), "admin": admin.username, **ctx}, str(sid))
         return SignIn(session=session, device_token=token)
 
-    # ------------------------------------------------------------------ the extra proof: codes to the admin's own WhatsApp and email
-    async def _ticket_for(self, ticket: str) -> tuple[dict[str, Any], dict[str, Any], AdminIdentity, uuid.UUID]:
+    # ------------------------------------------------------------------ the ticket: codes to the admin's own WhatsApp and email, and the check
+    def _claims(self, ticket: str) -> dict[str, Any]:
+        bad = AuthError("invalid_token", "Invalid credentials.")
+        try:
+            claims: dict[str, Any] = jwt.decode(ticket, self.s.admin_jwt_secret or "unset", algorithms=["HS256"], audience=AUDIENCE,
+                                                options={"require": ["exp", "sub", "sid", "aud"], "verify_exp": False})
+        except (jwt.PyJWTError, ValueError, KeyError):
+            raise bad from None
+        if claims.get("typ") != "admin" or claims.get("role") != "admin_ticket":
+            raise bad
+        if claims["exp"] <= self.clock():
+            raise AuthError("token_expired", "This sign-in took too long. Start again with your email.")
+        return claims
+
+    async def _open(self, ticket: str) -> tuple[dict[str, Any], AdminIdentity, uuid.UUID] | None:
+        """The ticket's row and admin; None for the answer given to an email that is no admin."""
+        if self._claims(ticket).get("decoy"):
+            return None
         claims, row = await self._load(ticket, "ticket")
         admin = admin_by_username(self.s, str(claims.get("usr") or ""))
         acct = await self._account(admin) if admin is not None else None
         if admin is None or acct is None or str(acct) != claims["sub"] or row["identity"] != identity_fingerprint(admin):
             raise AuthError("invalid_token", "Invalid credentials.")
-        return claims, row, admin, acct
+        return row, admin, acct
 
     async def ticket_status(self, ticket: str) -> SignIn:
         """Where a sign-in stands, so a page refresh in the middle of it loses nothing. Sends nothing."""
-        _, row, _, _ = await self._ticket_for(ticket)
-        return self._progress(AdminSession(ticket, 0, "admin_ticket"), row)
+        t = await self._open(ticket)
+        if t is None:
+            secs = max(int(self._claims(ticket)["exp"] - self.clock()), 0)
+            return SignIn(ticket=AdminSession(ticket, secs, "admin_ticket"), risk="high", needs=NEEDS["high"], channels=list(CHANNELS), done=[])
+        row, admin, _ = t
+        return self._progress(AdminSession(ticket, 0, "admin_ticket"), row, admin)
 
-    async def send_step_up_code(self, ticket: str, channel: str, info: ClientInfo) -> int:
-        """Send one code, on one channel, to the admin the ticket belongs to (their own number or email, never the other admin's). Needs a ticket (which
-        only a correct username and authenticator code can obtain), so guessing can never make the platform message or email anyone. Returns the
-        seconds to wait before asking again."""
-        _, row, admin, acct = await self._ticket_for(ticket)
+    async def send_code(self, ticket: str, channel: str, info: ClientInfo) -> int:
+        """Send one code, on one channel, to the admin the ticket belongs to (their own number or email, never the other admin's). For an email that
+        is no admin nothing is sent and the answer is the same. Limited per ticket and per admin. Returns the seconds to wait before asking again."""
+        await self._refuse_if_blocked(info)
         if channel not in CHANNELS:
             raise AuthError("invalid_channel", "Choose WhatsApp or email.", 422)
+        t = await self._open(ticket)
+        if t is None:
+            return RESEND_S
+        row, admin, acct = t
         done = [p for p in (row["proofs"] or "").split(",") if p in CHANNELS]
         if channel in done or len(done) >= int(row["needs"] or 0):
             raise AuthError("already_done", "That check is already done.", 409)
         last = (row["sent"] or {}).get(channel)
         if last and (self._now() - datetime.fromisoformat(last)).total_seconds() < RESEND_S:
             raise AuthError("slow_down", "Wait a moment before asking for another code.", 429)
+        async with self.db.console_tx() as c:          # codes can be asked for before the authenticator is checked: a cap per admin
+            n = await self._count(c, "SELECT count(*) AS n FROM platform_audit_log WHERE action='admin.step_up_code_sent' AND actor_account_id=%s AND created_at > %s",
+                                  (acct, self._now() - HOUR))
+        if n >= SENDS_PER_HOUR:
+            raise AuthError("slow_down", "Too many codes were asked for in the last hour. Try again later.", 429)
         if channel == "whatsapp":
             await self.auth.request_otp(admin.phone, info.ip)
         else:
@@ -456,71 +494,189 @@ class AdminAuth:
                 await c.execute("UPDATE admin_email_codes SET used_at = now() WHERE id=%s", (row["id"],))
             return ok
 
-    async def verify_step_up(self, ticket: str, code: str, channel: str, info: ClientInfo, device: str | None) -> SignIn:
-        """One code on one channel. Either the sign-in is complete (a session), or the ticket needs more (the same ticket, with its progress)."""
-        _, row, admin, acct_id = await self._ticket_for(ticket)
-        if channel not in CHANNELS:
-            raise AuthError("invalid_channel", "Choose WhatsApp or email.", 422)
-        await self._refuse_if_locked(acct_id)
-        done = [p for p in (row["proofs"] or "").split(",") if p in CHANNELS]
-        if channel in done or len(done) >= int(row["needs"] or 0):
-            raise AuthError("already_done", "That check is already done.", 409)
-        ok = await self.auth.consume_code(admin.phone, code) if channel == "whatsapp" else await self._consume_email_code(row["id"], code)
-        if not ok:
-            await self._fail(admin, acct_id, f"{channel}_code", info)
-            raise AuthError("invalid_code", WRONG)
-        done = [*done, channel]
-        async with self.db.console_tx() as c:
-            fresh = await (await c.execute("UPDATE admin_sessions SET proofs = proofs || %s WHERE id=%s RETURNING *", ("," + channel, row["id"]))).fetchone()
-        assert fresh is not None
-        if len(done) < int(row["needs"] or 0):
-            return self._progress(AdminSession(ticket, 0, "admin_ticket"), dict(fresh))
-        async with self.db.console_tx() as c:
-            await c.execute("UPDATE admin_sessions SET revoked_at = now() WHERE id=%s", (row["id"],))        # a ticket is used once
-        reason = (row["reasons"] or "").split(",")[0] or "new_device"
-        return await self._complete(admin, acct_id, info, device, method="authenticator+" + "+".join(done), reason=reason, risk=row["risk"])
-
-    async def _refuse_if_locked(self, acct_id: uuid.UUID) -> None:
-        async with self.db.console_tx() as c:
-            k = await (await c.execute("SELECT locked_until FROM admin_credentials WHERE account_id=%s", (acct_id,))).fetchone()
-        if k is not None and k["locked_until"] is not None and k["locked_until"] > self._now():
-            raise AuthError("locked", "Too many wrong codes. Try again in a few minutes.", 429)
-
-    async def _fail(self, admin: AdminIdentity, acct_id: uuid.UUID, step: str, info: ClientInfo) -> None:
-        """One wrong code of the second layer: it counts toward the same lock as the authenticator's."""
-        async with self.db.console_tx() as c:
-            k = await (await c.execute("SELECT * FROM admin_credentials WHERE account_id=%s FOR UPDATE", (acct_id,))).fetchone()
-            if k is None:
-                return
-            locked_now, since = await self._record_failure(c, dict(k), self._now())
-        await self._after_failure(admin, acct_id, step, locked_now, since, info)
-
-    # ------------------------------------------------------------------ the authenticator code
-    async def _check_authenticator(self, admin: AdminIdentity, acct_id: uuid.UUID, code: str, info: ClientInfo) -> None:
-        """Accept this admin's code (once) or raise. Failures are counted and COMMITTED before raising: a raise inside the transaction
-        would roll the counter back and make the lock pointless."""
-        failure: AuthError | None = None
-        locked_now, since = False, 0
-        async with self.db.console_tx() as c:
-            k = await (await c.execute("SELECT * FROM admin_credentials WHERE account_id=%s FOR UPDATE", (acct_id,))).fetchone()
-            now = self._now()
-            if k is None:
-                failure = AuthError("invalid_code", WRONG)
-            elif k["locked_until"] is not None and k["locked_until"] > now:
-                failure = AuthError("locked", "Too many wrong codes. Try again in a few minutes.", 429)
+    async def finish(self, ticket: str, codes: dict[str, str], info: ClientInfo, device: str | None) -> SignIn:
+        """Every code the admin typed, checked together. Right codes are kept on the ticket (never typed again); any wrong one makes this sign-in need
+        all three and counts as ONE failed attempt (toward the network block and the per-admin wait). When everything needed is proven the session
+        starts; otherwise the ticket's progress comes back."""
+        await self._refuse_if_blocked(info)
+        given = {k: (v or "").strip() for k, v in codes.items() if k in ("authenticator", *CHANNELS) and (v or "").strip()}
+        if not given:
+            raise AuthError("missing_code", "Enter the codes.", 422)
+        t = await self._open(ticket)
+        if t is None:                                   # an email that is no admin: the same work, the same answer as a wrong code, the same count
+            totp.verify(_DECOY_SECRET, given.get("authenticator", "000000"), now=self.clock())
+            await self._failed(None, None, "+".join(given), info)
+            raise AuthError("invalid_code", _wrong_message(list(given)))
+        row, admin, acct = t
+        await self._refuse_if_slowed(acct)
+        proofs = [p for p in (row["proofs"] or "").split(",") if p]
+        wrong: list[str] = []
+        if "authenticator" in given and "authenticator" not in proofs:
+            if await self._authenticator_ok(admin, acct, given["authenticator"]):
+                proofs.append("authenticator")
             else:
-                step = totp.verify(admin.secret, code.strip(), now=self.clock(), after_step=int(k["last_used_step"]))
-                if step is None:
-                    locked_now, since = await self._record_failure(c, dict(k), now)
-                    failure = AuthError("invalid_code", WRONG)
+                wrong.append("authenticator")
+        for ch in CHANNELS:
+            if ch in given and ch not in proofs:
+                ok = await self.auth.consume_code(admin.phone, given[ch]) if ch == "whatsapp" else await self._consume_email_code(row["id"], given[ch])
+                if ok:
+                    proofs.append(ch)
                 else:
-                    await c.execute("UPDATE admin_credentials SET last_used_step=%s, failed_attempts=0, locked_until=NULL WHERE account_id=%s", (step, acct_id))
-        if failure is not None:
-            if failure.code == "locked":
-                await self._audit("admin.sign_in_refused_locked", acct_id, _ctx(info), admin)
-            else:
-                await self._after_failure(admin, acct_id, "authenticator", locked_now, since, info)
-            raise failure
+                    wrong.append(ch)
+        sticky = bool(wrong)                            # any wrong code: this sign-in now needs all three
+        async with self.db.console_tx() as c:
+            fresh = await (await c.execute(
+                """UPDATE admin_sessions SET proofs=%s, needs = CASE WHEN %s THEN %s ELSE needs END, risk = CASE WHEN %s THEN 'high' ELSE risk END,
+                          reasons = CASE WHEN %s AND position('wrong_codes' in coalesce(reasons, '')) = 0 THEN concat_ws(',', nullif(reasons, ''), 'wrong_codes') ELSE reasons END
+                   WHERE id=%s RETURNING *""", (",".join(proofs), sticky, NEEDS["high"], sticky, sticky, row["id"]))).fetchone()
+        assert fresh is not None
+        if wrong:
+            await self._failed(admin, acct, "+".join(wrong), info)
+            raise AuthError("invalid_code", _wrong_message(wrong))
+        channels_done = [p for p in proofs if p in CHANNELS]
+        if "authenticator" in proofs and len(channels_done) >= int(fresh["needs"] or 0):
+            async with self.db.console_tx() as c:
+                await c.execute("UPDATE admin_sessions SET revoked_at = now() WHERE id=%s", (row["id"],))        # a ticket is used once
+            reason = (fresh["reasons"] or "").split(",")[0] or None
+            return await self._complete(admin, acct, info, device, method="+".join(["authenticator", *channels_done]), reason=reason, risk=fresh["risk"] or "routine")
+        return self._progress(AdminSession(ticket, 0, "admin_ticket"), dict(fresh), admin)
+
+    async def _authenticator_ok(self, admin: AdminIdentity, acct_id: uuid.UUID, code: str) -> bool:
+        """Accept this admin's authenticator code once (a used 30-second step is remembered)."""
+        async with self.db.console_tx() as c:
+            k = await (await c.execute("SELECT last_used_step FROM admin_credentials WHERE account_id=%s FOR UPDATE", (acct_id,))).fetchone()
+            if k is None:
+                return False
+            step = totp.verify(admin.secret, code.strip(), now=self.clock(), after_step=int(k["last_used_step"]))
+            if step is None:
+                return False
+            await c.execute("UPDATE admin_credentials SET last_used_step=%s WHERE account_id=%s", (step, acct_id))
+        return True
+
+    # ------------------------------------------------------------------ the guards: network block, per-admin wait, wide attack (ADR 0091)
+    async def _failed(self, admin: AdminIdentity | None, acct: uuid.UUID | None, step: str, info: ClientInfo) -> None:
+        """One failed attempt, committed before the caller raises. Counts toward the network's block (3 in 15 minutes), the admin's wait (5 in an
+        hour) and the wide-attack alert (10 networks in an hour). Every failed attempt is audited and mailed as a security alert."""
+        net = network_of(info.ip) or "unknown"
+        now = self._now()
+        blocked = False
+        async with self.db.console_tx() as c:
+            await c.execute("INSERT INTO admin_sign_in_failures (network, account_id, step, at) VALUES (%s,%s,%s,%s)", (net, acct, step, now))
+            if acct is not None:
+                await c.execute("UPDATE admin_credentials SET failed_since_login = failed_since_login + 1, last_failed_at = %s WHERE account_id=%s", (now, acct))
+            n_net = await self._count(c, "SELECT count(*) AS n FROM admin_sign_in_failures WHERE network=%s AND at > %s", (net, now - NET_WINDOW))
+            n_admin = 0 if acct is None else await self._count(c, "SELECT count(*) AS n FROM admin_sign_in_failures WHERE account_id=%s AND at > %s", (acct, now - HOUR))
+            n_wide = await self._count(c, "SELECT count(DISTINCT network) AS n FROM admin_sign_in_failures WHERE at > %s", (now - HOUR,))
+            one_admin = len(self.admins()) < MAX_ADMINS
+            if n_net >= NET_FAILS and net != "unknown":
+                row = await (await c.execute(
+                    """INSERT INTO admin_blocked_networks (network, admin_slot, reason, blocked_at, expires_at) VALUES (%s,%s,%s,%s,%s)
+                       ON CONFLICT (network) WHERE unblocked_at IS NULL DO NOTHING RETURNING id""",
+                    (net, admin.slot if admin else None, f"{n_net} failed sign-in attempts within 15 minutes", now, now + BLOCK_ONE_ADMIN if one_admin else None))).fetchone()
+                blocked = row is not None
+        ctx = {**_ctx(info), "network": net}
+        who = admin.username if admin else "an email that is no admin"
+        await self._audit("admin.sign_in_failed", acct, {"step": step, **({} if admin else {"admin": "none"}), **ctx}, admin)
+        await self._alert("high", "admin_wrong_code", f"Wrong console sign-in code ({step.replace('+', ', ')}) for {who}, from {ctx['where']} ({net}), {ctx['device']}",
+                          {"step": step, "admin": admin.username if admin else None, **ctx}, f"wrong:{uuid.uuid4()}")
+        if blocked:
+            lift = (f"it lifts by itself in 24 hours, or on the server: python -m salesai admin-enroll --unblock {net}" if one_admin
+                    else "only the other admin can unblock it, in the console (Security)")
+            await self._audit("admin.network_blocked", acct, {"failures": n_net, **ctx}, admin)
+            await self._alert("critical", "admin_network_blocked", f"Console sign-in BLOCKED for network {net} ({ctx['where']}) after {n_net} failed attempts in 15 minutes (last for {who}); {lift}",
+                              {"admin": admin.username if admin else None, **ctx}, f"block:{net}:{now.isoformat()}")
+        if admin is not None and n_admin == ADMIN_FAILS_HOUR:
+            await self._alert("critical", "admin_many_wrong_codes", f"{n_admin} failed console sign-ins for {admin.username} within an hour: each sign-in for them now needs all three codes, with a growing wait",
+                              {"admin": admin.username, "failures": n_admin, **ctx}, f"many:{admin.username}:{now:%Y%m%d%H}")
+        if n_wide >= WIDE_NETWORKS:
+            await self._alert("critical", "console_wide_attack", f"Failed console sign-ins from {n_wide} networks within an hour: every console sign-in needs all three codes for the next hour",
+                              {"networks": n_wide, **ctx}, f"wide:{now:%Y%m%d%H}")
+
+    async def _refuse_if_blocked(self, info: ClientInfo) -> None:
+        net = network_of(info.ip) or "unknown"
+        now = self._now()
+        async with self.db.console_tx() as c:
+            row = await (await c.execute("SELECT * FROM admin_blocked_networks WHERE network=%s AND unblocked_at IS NULL", (net,))).fetchone()
+            if row is None:
+                return
+            expired = row["expires_at"] is not None and row["expires_at"] <= now
+            if expired:
+                await c.execute("UPDATE admin_blocked_networks SET unblocked_at=%s, unblocked_by='expired' WHERE id=%s", (now, row["id"]))
+        if expired:
+            await self._audit("admin.network_unblocked", None, {"network": net, "by": "expired"})
+            await self._alert("high", "admin_network_unblocked", f"The console sign-in block on network {net} ran out after 24 hours", {"network": net, "by": "expired"},
+                              f"unblock:{net}:{now.isoformat()}")
+            return
+        lift = "It lifts by itself 24 hours after it began." if row["expires_at"] is not None else "The other admin can unblock it in the console."
+        raise AuthError("network_blocked", f"Console sign-in from this network is blocked after repeated wrong codes. {lift}", 403)
+
+    async def _refuse_if_slowed(self, acct_id: uuid.UUID) -> None:
+        """Five or more failed attempts for this admin within an hour: each next try waits longer (15 s, 30 s, 60 s, ... up to 10 minutes). Never a lock."""
+        now = self._now()
+        async with self.db.console_tx() as c:
+            r = await (await c.execute("SELECT count(*) AS n, max(at) AS last FROM admin_sign_in_failures WHERE account_id=%s AND at > %s",
+                                       (acct_id, now - HOUR))).fetchone()
+        n = int((r or {}).get("n") or 0)
+        if n < ADMIN_FAILS_HOUR or r is None or r["last"] is None:
+            return
+        wait = min(15 * 2 ** (n - ADMIN_FAILS_HOUR), 600)
+        left = int((r["last"] + timedelta(seconds=wait) - now).total_seconds())
+        if left > 0:
+            raise AuthError("slow_down", f"Too many wrong codes. Wait {left} seconds, then try again.", 429)
+
+    async def blocked_networks(self) -> list[dict[str, Any]]:
+        """Blocked networks: the active ones first, then the most recent lifted ones."""
+        async with self.db.console_tx() as c:
+            rows = await (await c.execute("SELECT * FROM admin_blocked_networks ORDER BY (unblocked_at IS NULL) DESC, blocked_at DESC LIMIT 60")).fetchall()
+        slots = {a.slot: a.username for a in self.admins()}
+        now = self._now()
+        return [{"id": r["id"], "network": r["network"], "reason": r["reason"], "blocked_at": r["blocked_at"], "expires_at": r["expires_at"],
+                 "active": r["unblocked_at"] is None and (r["expires_at"] is None or r["expires_at"] > now), "for_admin": slots.get(r["admin_slot"]),
+                 "unblocked_at": r["unblocked_at"], "unblocked_by": r["unblocked_by"]} for r in rows]
+
+    async def unblock(self, principal: Principal, block_id: int, code: str, info: ClientInfo) -> None:
+        """Lift a network block, with a fresh authenticator code. Only the OTHER admin can: never the admin whose sign-in was being tried there, and
+        never from the blocked network itself. With one admin the console cannot lift it (24 hours, or the server command)."""
+        admin = await self.check_code(principal, code, info)
+        async with self.db.console_tx() as c:
+            row = await (await c.execute("SELECT * FROM admin_blocked_networks WHERE id=%s AND unblocked_at IS NULL", (block_id,))).fetchone()
+        if row is None:
+            raise AuthError("not_found", "That network is not blocked.", 404)
+        if len(self.admins()) < MAX_ADMINS:
+            raise AuthError("other_admin_only", "With one admin, a block lifts by itself after 24 hours, or on the server: python -m salesai admin-enroll --unblock "
+                            + row["network"], 403)
+        if row["admin_slot"] == admin.slot:
+            raise AuthError("other_admin_only", "This network was blocked while your own sign-in was being tried there: the other admin must unblock it.", 403)
+        if (network_of(info.ip) or "unknown") == row["network"]:
+            raise AuthError("other_admin_only", "A network cannot be unblocked from inside itself.", 403)
+        await self._lift(dict(row), admin.label, admin, principal.account_id, info)
+
+    async def _lift(self, row: dict[str, Any], by: str, admin: AdminIdentity | None, acct: uuid.UUID | None, info: ClientInfo | None) -> None:
+        now = self._now()
+        async with self.db.console_tx() as c:
+            await c.execute("UPDATE admin_blocked_networks SET unblocked_at=%s, unblocked_by=%s WHERE id=%s AND unblocked_at IS NULL", (now, by, row["id"]))
+            await c.execute("DELETE FROM admin_sign_in_failures WHERE network=%s", (row["network"],))     # a fresh start: the old failures do not block it again
+        await self._audit("admin.network_unblocked", acct, {"network": row["network"], "by": by, **(_ctx(info) if info else {})}, admin)
+        await self._alert("high", "admin_network_unblocked", f"Console sign-in block on network {row['network']} lifted by {by}", {"network": row["network"], "by": by},
+                          f"unblock:{row['network']}:{now.isoformat()}")
+
+    async def unblock_from_server(self, network: str) -> bool:
+        """The server command (one admin, or no admin can reach the console): lift the active block on `network`. Returns whether one was lifted."""
+        async with self.db.console_tx() as c:
+            row = await (await c.execute("SELECT * FROM admin_blocked_networks WHERE network=%s AND unblocked_at IS NULL", (network.strip(),))).fetchone()
+        if row is None:
+            return False
+        await self._lift(dict(row), "server command", None, None, None)
+        return True
+
+    # ------------------------------------------------------------------ the authenticator code for protected actions
+    async def _check_authenticator(self, admin: AdminIdentity, acct_id: uuid.UUID, code: str, info: ClientInfo) -> None:
+        """Accept this admin's code (once) or raise. A wrong code is committed as a failed attempt before raising, so it counts toward the same
+        guards as a sign-in (network block, per-admin wait)."""
+        await self._refuse_if_slowed(acct_id)
+        if not await self._authenticator_ok(admin, acct_id, code):
+            await self._failed(admin, acct_id, "authenticator", info)
+            raise AuthError("invalid_code", WRONG)
 
     async def check_code(self, principal: Principal, code: str, info: ClientInfo) -> AdminIdentity:
         """A fresh authenticator code from the signed-in admin, for an action that must be as protected as a sign-in (ending sessions, deleting a

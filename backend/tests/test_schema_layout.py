@@ -26,7 +26,7 @@ TABLES: dict[str, tuple[str, ...]] = {
     "ai": ("turns", "agent_runs", "ai_steps", "agent_timers", "style_examples"),
     "billing": ("subscriptions", "invoices", "payments", "usage_notices", "plan_limits"),
     "support": ("support_tickets", "support_messages", "support_attachments"),
-    "console": ("admin_credentials", "admin_sessions", "admin_email_codes", "break_glass_grants", "business_deletion_approvals"),
+    "console": ("admin_credentials", "admin_sessions", "admin_email_codes", "break_glass_grants", "business_deletion_approvals", "admin_sign_in_failures", "admin_blocked_networks"),
     "audit": ("audit_log", "platform_audit_log"),
     "infra": ("webhook_events", "channel_events", "outbox", "jobs", "mail_outbox", "heartbeats", "rate_buckets", "idempotency_keys",
               "operator_alerts", "alert_deliveries", "sim_messages"),

@@ -1,7 +1,6 @@
 """Sign-in to the console (ADR 0047, 0056, 0085) and its security screen (ADR 0048). Mounted only by the admin application. The first proof is the
-admin's username and an authenticator code; the answer is either a session or, when the sign-in looks risky, a ticket that needs one or two more codes
-(WhatsApp, email) sent to that admin. No request carries a phone number or email: the one or two admins are set at deployment, so there is nothing to
-enumerate or trigger. A wrong username and a wrong code look the same. Seeing sessions and attempts needs a session; ending a session also needs a fresh
+admin's email (ADR 0091): the answer is a ticket naming the codes this sign-in needs, all typed on one screen; any email gets the same kind of answer.
+Networks that fail three times in 15 minutes are blocked; only the other admin unblocks them. Seeing sessions and attempts needs a session; ending a session also needs a fresh
 authenticator code."""
 from __future__ import annotations
 
@@ -32,9 +31,19 @@ def client_info(rt: Any, request: Request) -> ClientInfo:
                       language=clean_language(h.get("accept-language")))
 
 
-class SignInIn(BaseModel):
-    username: str = Field(min_length=1, max_length=64, description="the admin's username (ADMIN_1_USERNAME or ADMIN_2_USERNAME)")
-    code: str = Field(min_length=1, max_length=12)
+class StartIn(BaseModel):
+    email: str = Field(min_length=3, max_length=254, description="the admin's email (ADMIN_1_EMAIL or ADMIN_2_EMAIL); any email gets the same kind of answer")
+
+
+class FinishIn(BaseModel):
+    ticket: str = Field(min_length=10, max_length=2000)
+    authenticator: str | None = Field(None, max_length=12)
+    whatsapp: str | None = Field(None, max_length=12)
+    email: str | None = Field(None, max_length=12)
+
+
+class UnblockIn(BaseModel):
+    code: str = Field(min_length=1, max_length=12, description="a fresh authenticator code")
 
 
 class TicketIn(BaseModel):
@@ -43,11 +52,6 @@ class TicketIn(BaseModel):
 
 class StepUpSend(TicketIn):
     channel: str = Field(pattern="^(whatsapp|email)$", description="where to send the code")
-
-
-class StepUpVerify(TicketIn):
-    code: str = Field(min_length=1, max_length=12)
-    channel: str = Field(pattern="^(whatsapp|email)$", description="the channel the code came from")
 
 
 class ExtendIn(BaseModel):
@@ -118,31 +122,30 @@ def _answer(rt: Any, response: Response, result: SignIn) -> dict[str, Any]:
                                 samesite="strict", secure=rt.settings.env != "dev", path="/admin/v1/auth")
         return {"access_token": result.session.access_token, "expires_in": result.session.expires_in, "role": result.session.role}
     assert result.ticket is not None
-    return {"step_up": "codes", "risk": result.risk, "reason": result.reason, "needs": result.needs, "channels": result.channels, "done": result.done,
-            "ticket": result.ticket.access_token, "expires_in": result.ticket.expires_in}
+    return {"step_up": "codes", "risk": result.risk, "needs": result.needs, "channels": result.channels, "done": result.done,
+            "authenticator_ok": result.authenticator_ok, "name": result.name, "ticket": result.ticket.access_token, "expires_in": result.ticket.expires_in}
 
 
-@router.post("/sign-in", summary="The username and authenticator code. Returns a session, or a ticket when more codes (WhatsApp, email) are needed as well")
-async def sign_in(body: SignInIn, rt: RT, request: Request, response: Response) -> dict[str, Any]:
-    result = await rt.admin_auth.sign_in(body.username, body.code, client_info(rt, request), request.cookies.get(DEVICE_COOKIE))
-    return _answer(rt, response, result)
+@router.post("/start", summary="The email. Returns a ticket and the codes this sign-in needs (authenticator always; WhatsApp and email by risk)")
+async def start(body: StartIn, rt: RT, request: Request, response: Response) -> dict[str, Any]:
+    return _answer(rt, response, await rt.admin_auth.start(body.email, client_info(rt, request), request.cookies.get(DEVICE_COOKIE)))
 
 
-@router.post("/step-up/status", summary="Where a sign-in stands (so a page refresh loses nothing). Sends nothing")
-async def step_up_status(body: TicketIn, rt: RT, response: Response) -> dict[str, Any]:
+@router.post("/status", summary="Where a sign-in stands (so a page refresh loses nothing). Sends nothing")
+async def status(body: TicketIn, rt: RT, response: Response) -> dict[str, Any]:
     return _answer(rt, response, await rt.admin_auth.ticket_status(body.ticket))
 
 
-@router.post("/step-up/send", status_code=202, summary="Send one code, by WhatsApp or email, to the admin signing in (needs a ticket)")
-async def step_up_send(body: StepUpSend, rt: RT, request: Request) -> dict[str, Any]:
-    wait = await rt.admin_auth.send_step_up_code(body.ticket, body.channel, client_info(rt, request))
+@router.post("/send", status_code=202, summary="Send one code, by WhatsApp or email, to the admin signing in")
+async def send(body: StepUpSend, rt: RT, request: Request) -> dict[str, Any]:
+    wait = await rt.admin_auth.send_code(body.ticket, body.channel, client_info(rt, request))
     return {"status": "sent", "channel": body.channel, "resend_in": wait}
 
 
-@router.post("/step-up/verify", summary="One code. Returns the console session, or the ticket's progress when more is needed")
-async def step_up_verify(body: StepUpVerify, rt: RT, request: Request, response: Response) -> dict[str, Any]:
-    result = await rt.admin_auth.verify_step_up(body.ticket, body.code, body.channel, client_info(rt, request), request.cookies.get(DEVICE_COOKIE))
-    return _answer(rt, response, result)
+@router.post("/finish", summary="Every code typed, checked together. Returns the session, or what is still needed; a wrong code keeps the right ones")
+async def finish(body: FinishIn, rt: RT, request: Request, response: Response) -> dict[str, Any]:
+    codes = {"authenticator": body.authenticator or "", "whatsapp": body.whatsapp or "", "email": body.email or ""}
+    return _answer(rt, response, await rt.admin_auth.finish(body.ticket, codes, client_info(rt, request), request.cookies.get(DEVICE_COOKIE)))
 
 
 @router.post("/extend", summary="Extend the session with a fresh authenticator code")
@@ -188,3 +191,25 @@ async def revoke_session(session_id: uuid.UUID, body: RevokeIn, rt: RT, p: Opera
 async def revoke_others(body: RevokeAllIn, rt: RT, p: Operator, request: Request) -> dict[str, int]:
     ended = await rt.admin_auth.revoke_others(p, body.code, client_info(rt, request), everywhere=body.include_this_session)
     return {"ended": ended}
+
+
+class BlockedOut(BaseModel):
+    id: int
+    network: str
+    reason: str
+    blocked_at: datetime
+    expires_at: datetime | None = Field(None, description="set only with one admin: the block lifts by itself then")
+    active: bool
+    for_admin: str | None = Field(None, description="the admin whose sign-in was being tried there; only the OTHER admin can unblock")
+    unblocked_at: datetime | None
+    unblocked_by: str | None
+
+
+@router.get("/blocked-networks", response_model=list[BlockedOut], summary="Networks blocked from the console sign-in (ADR 0091), active first")
+async def blocked_networks(rt: RT, p: Operator) -> list[dict[str, Any]]:  # noqa: ARG001
+    return await rt.admin_auth.blocked_networks()
+
+
+@router.post("/blocked-networks/{block_id}/unblock", status_code=204, summary="Lift a block. Only the other admin, with a fresh authenticator code")
+async def unblock(block_id: int, body: UnblockIn, rt: RT, p: Operator, request: Request) -> None:
+    await rt.admin_auth.unblock(p, block_id, body.code, client_info(rt, request))

@@ -173,7 +173,6 @@ export default function Login({ onDone }: { onDone: () => void }) {
         )}
 
         {error && <p role="alert" className="rounded-xl bg-danger-soft px-3.5 py-2.5 text-sm font-semibold text-danger">{error}</p>}
-        <p className="text-[12.5px] text-muted">No authenticator yet? It is set up once with the person running the platform: <code>python -m salesai admin-enroll --admin 1</code> (or <code>--admin 2</code>) shows your QR code to scan.</p>
       </div>
     </main>
   )

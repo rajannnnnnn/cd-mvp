@@ -1,21 +1,31 @@
 # Shared by the start scripts (dot-source it).
 #
 # Write-Settings: deploy\.env is always written in the layout of deploy\.env.example (ADR 0081): the same groups and order, plain KEY=value
-# with this machine's values and no notes (the notes stay in the example), so plain `docker compose --env-file ../.env` reads it right. Nothing is copied from the example: a setting with no value here stays empty (KEY=). A setting the example
+# with this machine's values; of the notes only the safety ones (KEEP SAFE / If lost), as one block above their group (the rest stay in the example), so plain `docker compose --env-file ../.env` reads it right. Nothing is copied from the example: a setting with no value here stays empty (KEY=). A setting the example
 # does not list is kept at the end, under its own heading.
 #
 # Get-ComposeSettings: docker compose would read a note after an EMPTY value (KEY=     # note) as the value itself, so compose is given a
 # copy without the notes. It lives in this user's temp folder, never in the project, and Remove-ComposeSettings deletes it when the script ends.
 function Write-Settings([string]$path, $values, [string]$template) {
+  # Each group of settings stays together: the safety notes (KEEP SAFE / If lost) of a group are written as one block ABOVE it, settings that
+  # share a note named together, never between the lines. No note follows a value: docker compose would read it as the value.
   $out = New-Object System.Collections.Generic.List[string]; $done = @{}
+  $keys = New-Object System.Collections.Generic.List[string]; $notes = [ordered]@{}
+  $flush = {
+    foreach ($n in $notes.Keys) { $out.Add("# $($notes[$n] -join ', '): $n") }
+    foreach ($kl in $keys) { $out.Add($kl) }
+    $keys.Clear(); $notes.Clear()
+  }
   foreach ($l in [System.IO.File]::ReadAllLines((Resolve-Path $template))) {
     if ($l -match '^([A-Z][A-Z0-9_]*)=(.*?)(?:(\s+)(#.*))?$') {        # a value may hold spaces (ALLOW_IPS); a note starts after spaces and #
       $k = $Matches[1]; $v = if ($values.Contains($k)) { [string]$values[$k] } else { '' }; $done[$k] = $true
       $note = [string]$Matches[4]
-      if ($note -match 'KEEP SAFE|If lost') { $out.Add("# ${k}: $($note.TrimStart('#', ' '))") }    # the safety note, on its own line so it can never be read as the value
-      $out.Add("$k=$v")                                # no note: plain docker compose would read a note after an empty value as the value
-    } else { $out.Add($l) }
+      $i = [Math]::Max($note.IndexOf('KEEP SAFE'), -1); if ($i -lt 0) { $i = $note.IndexOf('If lost') }
+      if ($i -ge 0) { $safe = $note.Substring($i).Trim(); if (-not $notes.Contains($safe)) { $notes[$safe] = New-Object System.Collections.Generic.List[string] }; $notes[$safe].Add($k) }
+      $keys.Add("$k=$v")
+    } else { & $flush; $out.Add($l) }
   }
+  & $flush
   $extra = @($values.Keys | Where-Object { -not $done.ContainsKey($_) })
   if ($extra.Count) {
     $bar = '# ' + ('=' * 78)

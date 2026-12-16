@@ -1,0 +1,38 @@
+# The ONE front door when every part runs on one server (ONE_SERVER=true, ADR 0092). It alone holds ports 80/443 and the three certificates,
+# and hands each address to its part on this same server: the parts then serve plain http on 127.0.0.1 only (the stack script blanks their
+# own domain and binds them to 127.0.0.1). Several servers: leave ONE_SERVER off and each part keeps its own door (ADR 0077).
+# It never trusts an X-Forwarded-For from outside: the parts behind it read the real customer's address from the one it sets.
+{
+	admin off
+}
+
+{$SITE_DOMAIN} {
+	header -Server
+	reverse_proxy 127.0.0.1:{$WEB_PORT} {
+		flush_interval -1
+		transport http {
+			read_timeout 1h
+		}
+	}
+}
+
+{$WEBHOOK_DOMAIN} {
+	request_body {
+		max_size 2MB
+	}
+	header -Server
+	handle /webhooks/whatsapp {
+		reverse_proxy 127.0.0.1:{$WEBHOOK_PORT}
+	}
+	handle /healthz {
+		respond "ok" 200
+	}
+	handle {
+		respond 404
+	}
+}
+
+{$ADMIN_DOMAIN} {
+	header -Server
+	reverse_proxy 127.0.0.1:{$ADMIN_PORT}
+}

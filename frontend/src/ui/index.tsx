@@ -1,6 +1,6 @@
 import { cloneElement, createContext, isValidElement, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, CheckCheck, Loader2, MoreVertical, X, AlertTriangle, Info, CheckCircle2 } from 'lucide-react'
+import { Check, CheckCheck, ChevronDown, Loader2, MoreVertical, Search, X, AlertTriangle, Info, CheckCircle2 } from 'lucide-react'
 import { cx, initials } from '@/lib/format'
 import { tr } from '@/i18n/tr'
 
@@ -105,12 +105,12 @@ export function focusFirstInvalid(root: ParentNode | null | undefined) {
   if (el) { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus({ preventScroll: true }) }
 }
 
-export function Segmented<T extends string>({ value, onChange, options, className }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; className?: string }) {
+export function Segmented<T extends string>({ value, onChange, options, className, full }: { value: T; onChange: (v: T) => void; options: { value: T; label: ReactNode }[]; className?: string; full?: boolean }) {
   return (
-    <div role="tablist" className={cx('inline-flex rounded-xl bg-surface2 p-1', className)}>
+    <div role="tablist" className={cx('rounded-xl bg-surface2 p-1', full ? 'flex min-h-[44px] w-full' : 'inline-flex', className)}>
       {options.map((o) => (
         <button type="button" key={o.value} role="tab" aria-selected={value === o.value} onClick={() => onChange(o.value)}
-          className={cx('rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition', value === o.value ? 'bg-surface text-ink shadow-card' : 'text-muted hover:text-ink')}>{o.label}</button>
+          className={cx('rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition', full && 'flex-1', value === o.value ? 'bg-surface text-ink shadow-card' : 'text-muted hover:text-ink')}>{o.label}</button>
       ))}
     </div>
   )
@@ -162,6 +162,63 @@ export function MessageTicks({ status }: { status: string }) {
 
 /* ---------------------------------------------------------------- overlays */
 /** The three-dot menu on a card: every action other than opening it. Closes on outside click, Escape or choosing an item. */
+/** A modern dropdown: a button that opens a list with a search box (when the list is long), keyboard arrows, Enter and Escape, and a tick on the
+ *  chosen option. Works inside <Field> like a native select. */
+export function Picker({ value, onChange, options, placeholder }: { value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; placeholder?: string }) {
+  const fp = useFieldProps()
+  const [open, setOpen] = useState(false)
+  const [q, setQ] = useState('')
+  const [hi, setHi] = useState(0)
+  const root = useRef<HTMLDivElement>(null)
+  const list = useRef<HTMLUListElement>(null)
+  const searchable = options.length > 8
+  const shown = useMemo(() => { const t = q.trim().toLowerCase(); return t ? options.filter((o) => o.label.toLowerCase().includes(t)) : options }, [q, options])
+  const current = options.find((o) => o.value === value)
+  useEffect(() => {
+    if (!open) return
+    setQ(''); setHi(Math.max(0, options.findIndex((o) => o.value === value)))
+    const away = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false) }
+    document.addEventListener('mousedown', away)
+    return () => document.removeEventListener('mousedown', away)
+  }, [open])  // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { list.current?.querySelector<HTMLElement>(`[data-i="${hi}"]`)?.scrollIntoView({ block: 'nearest' }) }, [hi, open])
+  const pick = (v: string) => { onChange(v); setOpen(false) }
+  const key = (e: React.KeyboardEvent) => {
+    if (!open) { if (['ArrowDown', 'Enter', ' '].includes(e.key)) { e.preventDefault(); setOpen(true) } return }
+    if (e.key === 'Escape') { e.preventDefault(); setOpen(false) }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); setHi((i) => Math.min(i + 1, shown.length - 1)) }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); setHi((i) => Math.max(i - 1, 0)) }
+    else if (e.key === 'Enter') { e.preventDefault(); if (shown[hi]) pick(shown[hi].value) }
+  }
+  return (
+    <div ref={root} className="relative" onKeyDown={key}>
+      <button type="button" {...fp} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((v) => !v)}
+        className={cx('select flex items-center justify-between gap-2 text-left', open && 'border-brand ring-4 ring-brand/15')}>
+        <span className={cx('truncate', !current && 'text-muted/70')}>{current?.label ?? placeholder ?? tr('Choose…')}</span>
+        <ChevronDown className={cx('h-4 w-4 shrink-0 text-muted transition', open && 'rotate-180')} />
+      </button>
+      {open && (
+        <div className="absolute left-0 right-0 top-full z-40 mt-1.5 overflow-hidden rounded-xl border border-line bg-surface shadow-pop">
+          {searchable && (
+            <div className="flex items-center gap-2 border-b border-line px-3 py-2">
+              <Search className="h-4 w-4 text-muted" />
+              <input autoFocus value={q} onChange={(e) => { setQ(e.target.value); setHi(0) }} placeholder={tr('Search…')} aria-label={tr('Search')}
+                className="w-full bg-transparent text-sm text-ink outline-none placeholder:text-muted/70" />
+            </div>)}
+          <ul ref={list} role="listbox" className="max-h-64 overflow-y-auto p-1">
+            {shown.length === 0 && <li className="px-3 py-2 text-sm text-muted">{tr('Nothing matches')}</li>}
+            {shown.map((o, i) => (
+              <li key={o.value} data-i={i} role="option" aria-selected={o.value === value} onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); pick(o.value) }}
+                className={cx('flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 text-sm', i === hi && 'bg-surface2', o.value === value && 'font-semibold text-brand')}>
+                <span className="truncate">{o.label}</span>{o.value === value && <Check className="h-4 w-4 shrink-0" />}
+              </li>))}
+          </ul>
+        </div>)}
+    </div>
+  )
+}
+Picker.fieldControl = true
+
 export function KebabMenu({ items, label }: { items: { label: string; icon?: ReactNode; danger?: boolean; onClick: () => void }[]; label: string }) {
   const [open, setOpen] = useState(false)
   const root = useRef<HTMLSpanElement>(null)

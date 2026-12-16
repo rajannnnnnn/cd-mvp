@@ -9,6 +9,7 @@
 #   scripts/stack.sh agent --scale agent=3       run 3 copies of one service (agent | send | inbound | api ...)
 #   scripts/stack.sh agent logs | ps | down      look at, or stop, a part
 #   scripts/stack.sh all                         migrate, then web, admin, gateway and agent: everything on one machine
+#   scripts/stack.sh edge                        ONE_SERVER=true: the one HTTPS door for web, webhook and console on one server (ADR 0092)
 #   add --build to rebuild the image first
 #
 # Every part reads the ONE settings file deploy/.env (copy deploy/.env.example). deploy/<part>/.env.example lists the lines each part uses.
@@ -117,9 +118,24 @@ admin_mfa() {
   done
 }
 
+# ONE_SERVER=true (ADR 0092): web, gateway and admin share one server behind the edge part, which alone holds ports 80/443 and the three
+# certificates. Each of those parts then serves plain http on 127.0.0.1 (its own domain blanked, in the temp copy only: deploy/.env is never written).
+one_server() { [ "$(shared_value ONE_SERVER)" = true ]; }
+one_server_settings() {
+  one_server || return 0
+  local k v
+  for k in WEB_PORT WEB_TLS_PORT WEBHOOK_PORT WEBHOOK_TLS_PORT ADMIN_PORT ADMIN_TLS_PORT; do
+    v="$(sed -nE "s/^$k=(.*)$/\1/p" "$2" | tail -1)"
+    if [ "$v" = 80 ] || [ "$v" = 443 ]; then echo "DEPLOYMENT NOT DONE: ONE_SERVER=true: $k=$v, but ports 80 and 443 belong to the edge part. Use the defaults (8080, 8443, 8090, 8445, 8082, 8444)." >&2; exit 1; fi
+  done
+  case "$1" in web|gateway|admin)
+    sed -i -E -e 's/^(SITE_DOMAIN|WEBHOOK_DOMAIN|ADMIN_DOMAIN)=.*/\1=/' -e 's/^(WEB_BIND|WEBHOOK_BIND|ADMIN_BIND)=.*/\1=127.0.0.1/' "$2" ;;
+  esac
+}
+
 run_part() {
   local p="$1" dir="$here/$1"
-  [ -d "$dir" ] || { echo "unknown part '$p' (migrate | web | gateway | agent | admin | all)" >&2; exit 1; }
+  [ -d "$dir" ] || { echo "unknown part '$p' (migrate | web | gateway | agent | admin | edge | all)" >&2; exit 1; }
   local files=()
   [ -f "$here/all.env" ] && [ ! -f "$here/.env" ] && mv "$here/all.env" "$here/.env" && echo "Moved deploy/all.env to deploy/.env (its new name)."
   [ -f "$here/.env" ] && files+=("$here/.env")
@@ -132,6 +148,7 @@ run_part() {
   rm -f "$here/.env.compose"
   local clean; clean="$(mktemp)"; tmp_files+=("$clean")
   sed -E -e '/^[[:space:]]*#/d' -e '/^[[:space:]]*$/d' -e 's/^([A-Z][A-Z0-9_]*)=[[:space:]]*#.*$/\1=/' -e 's/[[:space:]]+#.*$//' "$envfile" > "$clean"
+  one_server_settings "$p" "$clean"
   export CHATDEAL_SETTINGS="$clean"
   local base=(docker compose --env-file "$CHATDEAL_SETTINGS" -f "$dir/docker-compose.yml")
   case "$action" in
@@ -153,6 +170,7 @@ run_part() {
 
 if [ "$part" = all ]; then
   if [ "$action" = down ]; then order=(agent gateway admin web); else order=(migrate web admin gateway agent); fi
+  if one_server; then if [ "$action" = down ]; then order=(edge "${order[@]}"); else order+=(edge); fi; fi
   rule="$(printf '=%.0s' $(seq 72))"
   for p in "${order[@]}"; do printf '\n%s\n  %s\n%s\n' "$rule" "$(echo "$p" | tr a-z A-Z)" "$rule"; run_part "$p"; done
 else

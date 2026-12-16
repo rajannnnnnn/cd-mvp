@@ -11,6 +11,7 @@ from typing import Any
 
 from salesai.modules.agent import context as ctxmod
 from salesai.modules.agent.models import PlannerOutput, ProductRef
+from salesai.modules.handoffs import is_full
 from salesai.modules.pricing import Evaluation, PricingService
 from salesai.modules.sales import next_stage
 
@@ -109,7 +110,7 @@ async def build_plan(ctx: ctxmod.TurnContext, out: PlannerOutput, pricing: Prici
     def handoff(reason: str, note: str | None = None, notice: bool = True) -> None:
         plan.handoffs.append((reason, note))
         if notice:      # the writer gets a neutral label: it must not learn that a price floor exists
-            D.append({"type": "handoff_notice", "reason": {"below_floor": "owner_review"}.get(reason, reason)})
+            D.append({"type": "handoff_notice", "reason": {"below_floor": "owner_review"}.get(reason, reason), "full": is_full(reason)})
 
     def focus(ref: ProductRef) -> None:
         qual["focus_variant_id"] = str(ref.variant_id)
@@ -311,8 +312,8 @@ async def _order_flow(ctx: ctxmod.TurnContext, out: PlannerOutput, plan: Plan, q
         items = [{"variant_id": str(vid), "name": cand["product_name"], "variant": cand["variant_name"], "qty": int(qty), "agreed_price": str(price)}]
         plan.deals.append(DealReq("order", items, {"address": address}, total))
         threshold = Decimal(str(sales.get("handoff_value_threshold", 0) or 0))
-        if threshold and total >= threshold:
-            plan.handoffs.append(("high_value", f"Order value {total} (threshold {threshold})"))
+        if threshold and total >= threshold:      # a big order is a flag on the order the owner confirms anyway, not a second item (ADR 0089)
+            plan.deals[-1].details["big_order"] = True
         qual.pop("pending_order", None)
         D.append({"type": "order_captured"})
     else:

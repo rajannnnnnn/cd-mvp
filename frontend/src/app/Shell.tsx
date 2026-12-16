@@ -14,6 +14,8 @@ import { currentTheme, setTheme, type Theme } from '@/lib/theme'
 import { tr } from '@/i18n/tr'
 import { useBilling } from '@/features/billing/hooks'
 import { RouteSkeleton } from '@/ui/skeletons'
+import { lastSalesView } from './ChatsLayout'
+import { Welcome } from '@/features/onboarding/Welcome'
 
 type Item = { to: string; icon: any; key: string; label: string; badge?: number; dev?: boolean; owner?: boolean; also?: string[] }
 
@@ -76,7 +78,7 @@ export default function Shell({ booting = false }: { booting?: boolean }) {
           </div>)}
         <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto">
           {visible.map((i) => (
-            <NavLink key={i.to} to={i.to} className={({ isActive }) => cx('nav-item', (isActive || sibling(i)) && 'nav-item-active')}>
+            <NavLink key={i.to} to={i.to === '/chats' ? lastSalesView() : i.to} className={({ isActive }) => cx('nav-item', (isActive || sibling(i)) && 'nav-item-active')}>
               <i.icon className="h-[18px] w-[18px]" /><span className="flex-1">{t(i.key, i.label)}</span>
               {!!i.badge && <span className="grid min-w-5 place-items-center rounded-full bg-danger px-1.5 text-[11px] font-bold text-white">{i.badge}</span>}
             </NavLink>))}
@@ -101,11 +103,12 @@ export default function Shell({ booting = false }: { booting?: boolean }) {
         </header>
         {banner && <Link to="/billing" className={cx('block px-4 py-2 text-center text-[13px] font-semibold lg:px-8', banner.tone === 'bad' ? 'bg-danger text-white' : 'bg-accent-soft text-[rgb(150_92_0)]')}>{banner.text} <span className="underline">{tr('Open billing')}</span></Link>}
         <main className="min-w-0 flex-1">{booting ? <RouteSkeleton /> : <Suspense fallback={<RouteSkeleton />}><Outlet /></Suspense>}</main>
+        {!booting && <Welcome />}
       </div>
 
       <nav className="fixed inset-x-0 bottom-0 z-40 grid border-t border-line/70 bg-surface/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden" style={{ gridTemplateColumns: `repeat(${isOwner ? 5 : 1}, 1fr)` }}>
         {mobile.map((i) => (
-          <NavLink key={i.to} to={i.to} className={({ isActive }) => cx('relative flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold', isActive || sibling(i) ? 'text-brand-ink' : 'text-muted')}>
+          <NavLink key={i.to} to={i.to === '/chats' ? lastSalesView() : i.to} className={({ isActive }) => cx('relative flex flex-col items-center gap-0.5 py-2.5 text-[11px] font-semibold', isActive || sibling(i) ? 'text-brand-ink' : 'text-muted')}>
             <i.icon className="h-5 w-5" />{t(i.key, i.label)}
             {!!i.badge && <span className="absolute right-[26%] top-1.5 grid min-w-4 place-items-center rounded-full bg-danger px-1 text-[11px] font-bold text-white">{i.badge}</span>}
           </NavLink>))}
@@ -115,7 +118,7 @@ export default function Shell({ booting = false }: { booting?: boolean }) {
       <Modal open={more} onClose={() => setMore(false)} title={tr('More')}>
         <div className="grid grid-cols-3 gap-3">
           {visible.filter((i) => !mobile.includes(i)).map((i) => (
-            <NavLink key={i.to} to={i.to} className="flex flex-col items-center gap-2 rounded-2xl bg-surface2 px-2 py-4 text-center text-xs font-semibold"><i.icon className="h-6 w-6 text-brand-ink" />{t(i.key, i.label)}</NavLink>))}
+            <NavLink key={i.to} to={i.to === '/chats' ? lastSalesView() : i.to} className="flex flex-col items-center gap-2 rounded-2xl bg-surface2 px-2 py-4 text-center text-xs font-semibold"><i.icon className="h-6 w-6 text-brand-ink" />{t(i.key, i.label)}</NavLink>))}
         </div>
       </Modal>
 

@@ -10,12 +10,16 @@ from typing import Any
 from salesai.config import Settings, get_settings
 from salesai.db import Database
 from salesai.events.relay import OutboxRelay
-from salesai.wake import Waker
 from salesai.media import MediaStore
 from salesai.modules.agent import AgentService, Models
 from salesai.modules.agent.llm.factory import make_llm
 from salesai.modules.alerting import AlertRouter
-from salesai.modules.alerting.email_sink import EmailSink, ses_deliver, smtp_deliver
+from salesai.modules.alerting.email_sink import (
+    EmailSink,
+    SecurityEmailSink,
+    ses_deliver,
+    smtp_deliver,
+)
 from salesai.modules.alerting.router import WhatsAppSink
 from salesai.modules.alerting.webhook_sink import WebhookSink
 from salesai.modules.auth import AdminAuth, AuthService
@@ -45,6 +49,7 @@ from salesai.queue.base import Queue
 from salesai.queue.postgres import PostgresQueue
 from salesai.queue.worker import HandlerRegistry, StalenessResolver, WorkerRunner
 from salesai.vision import PictureReader, make_describer
+from salesai.wake import Waker
 
 log = logging.getLogger("salesai.runtime")
 
@@ -65,6 +70,13 @@ def build_alert_router(db: Database, channels: ChannelRegistry, settings: Settin
                                cc=settings.alert_cc, bcc=settings.alert_bcc,
                                security=settings.smtp_security, username=settings.smtp_username, password=settings.smtp_password, deliver=deliver,
                                html_alert=founder_alert_html, html_digest=founder_digest_html))
+    sto, scc, sbcc = settings.security_alert_lists
+    if sto:                                    # console security alerts, one mail each (ADR 0091)
+        sdeliver = (ses_deliver(settings.ses_region, settings.ses_access_key_id, settings.ses_secret_access_key)
+                    if settings.email_transport == "ses" else None)
+        sinks.append(SecurityEmailSink(settings.smtp_host, settings.smtp_port, sender=settings.security_alert_email_from, to=sto, cc=scc, bcc=sbcc,
+                                       security=settings.smtp_security, username=settings.smtp_username, password=settings.smtp_password, deliver=sdeliver,
+                                       html_alert=founder_alert_html))
     if settings.alert_webhook_url:
         sinks.append(WebhookSink(settings.alert_webhook_url))
     if settings.alert_numbers:

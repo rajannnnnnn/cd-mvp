@@ -25,7 +25,7 @@
 	}
 
 	# --- an address allowlist at the edge as well as in the API (empty = everyone who can sign in)
-	@blocked not remote_ip {$ALLOW_IPS:0.0.0.0/0 ::/0}
+	@blocked not client_ip {$ALLOW_IPS:0.0.0.0/0 ::/0}
 	handle @blocked {
 		respond "Not available from this address." 403
 	}

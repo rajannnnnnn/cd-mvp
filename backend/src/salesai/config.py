@@ -218,6 +218,12 @@ class Settings(BaseSettings):
     alert_email_to: str = ""                # comma-separated addresses, e.g. you@yourcompany.example
     alert_email_cc: str = ""                # comma-separated; copied openly on every alert mail
     alert_email_bcc: str = ""               # comma-separated; copied, hidden from the other recipients
+    # console security alerts (ADR 0091): every suspicious console sign-in event (a new network or browser, any wrong code, a blocked network) is
+    # mailed here as well as to the founder alerts. Empty TO = only the usual founder alerts
+    security_alert_email_from: str = ""     # e.g. ChatDeal Security <security-alert@yourcompany.example>; verified in SES
+    security_alert_email_to: str = ""       # comma-separated
+    security_alert_email_cc: str = ""       # comma-separated
+    security_alert_email_bcc: str = ""      # comma-separated, hidden from the other recipients
     alert_email_from: str = ""              # the sender address the mail provider allows, e.g. alerts@yourcompany.example
     email_transport: Literal["smtp", "ses"] = Field("ses", description="how alert mail leaves: any SMTP server, or the Amazon SES API (ADR 0052)")
     ses_region: str = Field("", description="the AWS region where the sender address or domain is verified, e.g. ap-south-1. Used when EMAIL_TRANSPORT=ses")
@@ -548,6 +554,15 @@ class Settings(BaseSettings):
             for e in emails:
                 if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", e):
                     raise ValueError(f"{name} entry {e!r} is not an email address")
+        sto, scc, sbcc = self.security_alert_lists
+        for name, emails in (("SECURITY_ALERT_EMAIL_TO", sto), ("SECURITY_ALERT_EMAIL_CC", scc), ("SECURITY_ALERT_EMAIL_BCC", sbcc)):
+            for e in emails:
+                if not re.fullmatch(r"[^@\s,;<>]+@[^@\s,;<>]+\.[^@\s,;<>]+", e):
+                    raise ValueError(f"{name} entry {e!r} is not an email address")
+        if (scc or sbcc) and not sto:
+            raise ValueError("SECURITY_ALERT_EMAIL_CC / _BCC need SECURITY_ALERT_EMAIL_TO: set at least one main recipient")
+        if sto and not self.security_alert_email_from:
+            raise ValueError("SECURITY_ALERT_EMAIL_FROM is required when SECURITY_ALERT_EMAIL_TO is set (the sender, verified in SES)")
         if (self.alert_cc or self.alert_bcc) and not self.alert_emails:
             raise ValueError("ALERT_EMAIL_CC / ALERT_EMAIL_BCC need ALERT_EMAIL_TO: set at least one main recipient")
         if self.alert_emails:
@@ -598,6 +613,11 @@ class Settings(BaseSettings):
     @property
     def alert_emails(self) -> list[str]:
         return [e.strip() for e in self.alert_email_to.split(",") if e.strip()]
+
+    @property
+    def security_alert_lists(self) -> tuple[list[str], list[str], list[str]]:
+        """(to, cc, bcc) for console security alerts."""
+        return tuple([e.strip() for e in v.split(",") if e.strip()] for v in (self.security_alert_email_to, self.security_alert_email_cc, self.security_alert_email_bcc))  # type: ignore[return-value]
 
     @property
     def alert_cc(self) -> list[str]:

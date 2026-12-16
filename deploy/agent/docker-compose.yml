@@ -14,6 +14,7 @@ x-agent: &agent
   build: { context: ../../backend }
   image: ${BACKEND_IMAGE:-chatdeal-backend:local}
   restart: unless-stopped
+  extra_hosts: ["host.docker.internal:host-gateway"]   # the host's IPv4 address: Docker Desktop's IPv6 one is unreachable, so a database on this machine never connects
   healthcheck:
     test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"]
     interval: 15s

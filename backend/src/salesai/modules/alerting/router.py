@@ -65,7 +65,7 @@ class AlertRouter:
         """The severities in `severities` that are at or above the floor and that some sink takes."""
         out = []
         for sev in severities:
-            if RANK[sev] >= self.min_rank and any(sev in s.levels and (not digests or hasattr(s, "send_digest")) for s in self.sinks):
+            if RANK[sev] >= self.min_rank and any(sev in s.levels and (not digests or (hasattr(s, "send_digest") and getattr(s, "digests", True))) for s in self.sinks):
                 out.append(sev)
         return out
 
@@ -105,7 +105,7 @@ class AlertRouter:
         errors: list[str] = []
         ok = False
         for s in self.sinks:
-            if alert["severity"] not in s.levels:
+            if alert["severity"] not in s.levels or not getattr(s, "accepts", lambda _a: True)(alert):
                 continue
             try:
                 await s.send(alert, text)
@@ -151,7 +151,7 @@ class AlertRouter:
         errors: list[str] = []
         ok = False
         for s in self.sinks:
-            if severity in s.levels and hasattr(s, "send_digest"):
+            if severity in s.levels and hasattr(s, "send_digest") and getattr(s, "digests", True):
                 try:
                     await s.send_digest(severity, pending)
                     ok = True

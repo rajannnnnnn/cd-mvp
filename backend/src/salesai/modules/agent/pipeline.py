@@ -41,7 +41,7 @@ from salesai.modules.agent.style import reply_hint
 from salesai.modules.delivery import plan_delivery
 from salesai.modules.handoffs import create_handoff, log_gap
 from salesai.modules.pricing import PricingService
-from salesai.modules.sales import capture_deal
+from salesai.modules.sales import capture_deal, next_stage
 from salesai.obs import TURN_SECONDS, VALIDATOR_REJECTIONS, bind
 from salesai.rules import ai_block_reason
 
@@ -680,6 +680,11 @@ class AgentService:
             conv = required(await (await c.execute("SELECT * FROM conversations WHERE id=%s FOR UPDATE", (cid,))).fetchone(), "conv")
             if conv["version"] != version:
                 return TurnOutcome("superseded", reason="conversation moved on before commit (INV-7)", route=route, llm=llm_usage)
+            if inbound_ids and (await (await c.execute(                              # the row lock above serializes two runs of one turn (a lost lease):
+                    "SELECT 1 FROM messages WHERE id = ANY(%s) AND answered LIMIT 1", (inbound_ids,))).fetchone()):   # the second one sends nothing
+                return TurnOutcome("superseded", reason="these messages were already answered by another run", route=route, llm=llm_usage)
+            owner_moved = conv["lead_stage"] != ctx.conv["lead_stage"] and conv["lead_stage"] in ("won", "lost")   # the owner closed it meanwhile
+            plan.lead_stage = next_stage(conv["lead_stage"], plan.lead_stage, selling_stopped=plan.selling_stopped or conv["selling_stopped"])
             if ai_block_reason(business=ctx.business, conv=conv, customer=ctx.customer, number=ctx.number, now=now) and not plan.handoffs:
                 return TurnOutcome("blocked", reason="blocked at commit", route=route, llm=llm_usage)
             turn = await (await c.execute(
@@ -721,7 +726,7 @@ class AgentService:
                 await create_handoff(c, bid, cid, reason, note, pause_minutes=int(csettings.get("owner_pause_minutes", 120)))
             for q in plan.gaps:
                 await log_gap(c, bid, cid, q)
-            for d in plan.deals:
+            for d in ([] if owner_moved else plan.deals):        # never re-open a deal the owner marked won or lost during this turn
                 await capture_deal(c, bid, cid, d.kind, d.items, d.details, d.value)
 
             summary = _summary(plan, ctx)

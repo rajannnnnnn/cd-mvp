@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowRight, Clock, Hand, TrendingUp } from 'lucide-react'
 import { api, ok, type Schemas } from '@/api/client'
 import { useT } from '@/i18n'
-import { Avatar, Badge, Confirm, EmptyState, ErrorNote, KebabMenu, Skeleton, useToast } from '@/ui'
+import { Avatar, Badge, Confirm, ErrorNote, KebabMenu, Skeleton, useToast } from '@/ui'
 import { ago, cx } from '@/lib/format'
 import { STAGES, STAGE_COLOR, STAGE_LABEL, type Stage } from '@/lib/stages'
 import { tr } from '@/i18n/tr'
@@ -90,9 +90,9 @@ export default function Pipeline() {
       {slot && createPortal(<>{!q.isLoading && <span className="hidden sm:block"><div className="flex items-center gap-2 rounded-lg border border-line/70 bg-surface px-2.5 py-1 text-sm"><TrendingUp className="h-4 w-4 text-brand" /><span className="text-muted">{tr('{active} active of {total}', { active, total })}</span></div></span>}<TryButton compact /></>, slot)}
       {q.error && <ErrorNote error={q.error} retry={() => q.refetch()} />}
       {q.isLoading && <ColumnsSkeleton />}
-      {!q.isLoading && total === 0 && <div className="card"><EmptyState title={tr('No conversations yet')} body={tr('When customers message your WhatsApp number they will appear here, grouped by stage.')} /></div>}
+      {!q.isLoading && !q.error && total === 0 && <p className="mb-2 text-[12.5px] text-muted">{tr('No customers yet. Each one appears here as soon as they message your WhatsApp number.')}</p>}
       {total > 0 && <p className="mb-2 text-[12.5px] text-muted">{tr('Drag a customer to Exploring, Interested or Lost, or use the ⋮ menu on a card. The assistant and your confirmed orders set the other stages.')}</p>}
-      {total > 0 && (
+      {!q.isLoading && !q.error && (
         <div className="-mx-4 flex min-h-0 flex-1 gap-4 overflow-x-auto px-4 pb-4 lg:-mx-8 lg:px-8">
           {STAGES.map((s) => (
             <section key={s}

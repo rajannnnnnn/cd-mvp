@@ -67,29 +67,50 @@ if (First-Port $sim) { Write-Host ("  Test phones         http://localhost:{0}  
 if (First-Port $recv) { Write-Host ("  Webhook (for Meta)  http://localhost:{0}/webhooks/whatsapp   (a real Meta app needs a public HTTPS address in front of this)" -f (First-Port $recv)) }
 
 # the database, without its password
-$dburl = Get-EnvValue 'deploy\web\.env' 'DATABASE_URL'
-if (-not $dburl) { $dburl = Get-EnvValue 'deploy\agent\.env' 'DATABASE_URL' }
+$dburl = Get-EnvValue 'deploy\.env' 'DATABASE_URL'
 Write-Host ''
 Write-Host 'DATABASE' -ForegroundColor Cyan
 if ($dburl -match '^postgres(?:ql)?://([^:@/]+)(?::[^@]*)?@([^/]+)/([^?]+)(\?.*)?$') {
   $tls = if ($dburl -match 'sslmode=(require|verify-ca|verify-full)') { 'encrypted (TLS)' } else { 'NOT encrypted (fine on one computer, not in production)' }
   Write-Host ("  {0}  database {1}  login {2}  connection {3}" -f $Matches[2], $Matches[3], $Matches[1], $tls)
-} else { Write-Host '  not set up yet (deploy\web\.env has no DATABASE_URL)' -ForegroundColor Yellow }
+} else { Write-Host '  not set up yet (deploy\.env has no DATABASE_URL yet: the migration fills it in)' -ForegroundColor Yellow }
 $pgp = ($rows | Where-Object { $_.Svc -eq 'database' } | Select-Object -First 1)
 if (First-Port $pgp) { Write-Host ("  The local database container is on port {0}, reachable from this computer only." -f (First-Port $pgp)) }
 
 # the model
-$prov = Get-EnvValue 'deploy\agent\.env' 'LLM_PROVIDER'
+$prov = Get-EnvValue 'deploy\.env' 'LLM_PROVIDER'
 Write-Host ''
 Write-Host 'AI MODEL' -ForegroundColor Cyan
 if ($prov) {
-  $url = Get-EnvValue 'deploy\agent\.env' 'OPENAI_COMPAT_BASE_URL'
+  $url = Get-EnvValue 'deploy\.env' 'OPENAI_COMPAT_BASE_URL'
   $hostName = if ($url -match '^https?://([^/]+)') { $Matches[1] } else { '' }
-  $key = if ($prov -eq 'anthropic') { Get-EnvValue 'deploy\agent\.env' 'ANTHROPIC_API_KEY' } else { Get-EnvValue 'deploy\agent\.env' 'OPENAI_COMPAT_API_KEY' }
+  $key = if ($prov -eq 'anthropic') { Get-EnvValue 'deploy\.env' 'ANTHROPIC_API_KEY' } else { Get-EnvValue 'deploy\.env' 'OPENAI_COMPAT_API_KEY' }
   $keyState = if ($prov -eq 'local') { 'no key needed (built-in stand-in, NOT for real customers)' } elseif ($key) { 'key is set' } else { 'KEY IS MISSING: the assistant does not reply until it is set' }
-  Write-Host ("  provider {0} {1}  planner {2}  writer {3}  check {4}" -f $prov, $(if ($hostName) { "($hostName)" } else { '' }), (Get-EnvValue 'deploy\agent\.env' 'LLM_MODEL_PLANNER'), (Get-EnvValue 'deploy\agent\.env' 'LLM_MODEL_WRITER'), (Get-EnvValue 'deploy\agent\.env' 'LLM_MODEL_CHECK'))
-  Write-Host "  $keyState" -ForegroundColor $(if ($key -or $prov -eq 'local') { 'Gray' } else { 'Red' })
-} else { Write-Host '  not set up yet (deploy\agent\.env has no LLM_PROVIDER)' -ForegroundColor Yellow }
+  Write-Host ("  provider {0} {1}  planner {2}  writer {3}  check {4}" -f $prov, $(if ($hostName) { "($hostName)" } else { '' }), (Get-EnvValue 'deploy\.env' 'LLM_MODEL_PLANNER'), (Get-EnvValue 'deploy\.env' 'LLM_MODEL_WRITER'), (Get-EnvValue 'deploy\.env' 'LLM_MODEL_CHECK'))
+  if (-not $key -or $prov -eq 'local') { Write-Host "  $keyState" -ForegroundColor $(if ($prov -eq 'local') { 'Gray' } else { 'Red' }) }   # 'a key is set' says nothing: the real call below does
+  # what really happened: the AI part's own start-up check made a real call to the model; show its result line, not just that a key exists
+  $agentBox = @(docker ps -a --filter 'name=chatdeal-agent-agent' --format '{{.Names}}' 2>$null) | Select-Object -First 1
+  if (-not $agentBox) { Write-Host '  NOT CHECKED: the AI part (agent) is not running, so no real call to the model was made yet.' -ForegroundColor Yellow }
+  else {
+    $chk = @(docker logs --tail 400 $agentBox 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match '^\[(OK  |FAIL|SKIP)\] model' }) | Select-Object -Last 1
+    if ($chk) { Write-Host "  real call at start-up: $($chk -replace '^\[(OK  |FAIL|SKIP)\] model:\s*', '')" -ForegroundColor $(if ($chk -match '^\[OK') { 'Green' } else { 'Red' }) }
+    else { Write-Host "  the AI part ($agentBox) has not finished its start-up check yet: scripts\logs.ps1 -Part agent" -ForegroundColor Yellow }
+  }
+} else { Write-Host '  not set up yet (deploy\.env has no LLM_PROVIDER)' -ForegroundColor Yellow }
+
+# every part that is not running: the reason, in its own words (the last failed start-up check or error line in its log)
+$down = @($rows | Where-Object { $_.State -in 'STOPPED', 'UNHEALTHY' })
+$missing = @('web', 'gateway', 'agent', 'admin' | Where-Object { $s = $_; -not ($rows | Where-Object { $_.Svc -eq $s }) })
+if ($down.Count -or $missing.Count) {
+  Write-Host ''
+  Write-Host 'NOT RUNNING, AND WHY' -ForegroundColor Red
+  foreach ($r in $down) {
+    $box = @(docker ps -a --filter "name=chatdeal-$($r.Svc)-$($r.Comp)" --format '{{.Names}}' 2>$null) | Select-Object -First 1
+    $why = @(docker logs --tail 200 $box 2>&1 | ForEach-Object { "$_" } | Where-Object { $_ -match '^\[FAIL\]|Cannot start|ERROR|Traceback|Error:' }) | Select-Object -Last 1
+    Write-Host ("  {0}/{1} {2}: {3}" -f $r.Svc, $r.Comp, $r.State, $(if ($why) { $why.Substring(0, [Math]::Min(220, $why.Length)) } else { 'no reason in its log: scripts\logs.ps1 -Part ' + $r.Svc })) -ForegroundColor Red
+  }
+  foreach ($x in $missing) { Write-Host "  ${x}: never started (its lines in the run above say why)" -ForegroundColor Red }
+}
 
 if (-not $Quiet) {
   Write-Host ''

@@ -326,18 +326,20 @@ async def test_provider_outage_sends_no_fixed_message_hands_nothing_over_and_kee
     assert [h["reason"] for h in await world.q(shop, "SELECT reason FROM handoffs")] == ["system_failure"]       # once the retries ran out the owner is pinged (not a pause): a customer message must not vanish quietly
 
 
-async def test_a_handoff_pings_the_owner_and_the_ai_keeps_talking(world):
+async def test_a_request_for_a_person_is_a_full_hand_over_and_the_ai_steps_back(world):
+    """ADR 0089 (refines ADR 0061): asking for a person is a FULL hand-over: the AI answers once and steps back until the team replies or
+    the pause runs out. Pings (a price only the owner sets, a question it cannot answer) keep the AI talking: see the below-floor test above."""
     shop, _ = await shop_with_catalog(world)
     phone = "+919800040001"
     await world.customer_says(shop, phone, "I want to talk to the owner")
     await settle(world, shop, phone)
-    assert await world.q(shop, "SELECT 1 FROM handoffs WHERE reason='customer_asked_human' AND status='open'")       # the owner is pinged
-    assert (await world.q(shop, "SELECT ai_paused_until FROM conversations"))[0]["ai_paused_until"] is None          # the AI is not paused
+    assert await world.q(shop, "SELECT 1 FROM handoffs WHERE reason='customer_asked_human' AND status='open'")       # the owner is told
+    assert len(await world.q(shop, "SELECT 1 FROM messages WHERE direction='out' AND sender='ai' AND status='sent'")) == 1   # the one hand-over message went out
+    assert (await world.q(shop, "SELECT ai_paused_until FROM conversations"))[0]["ai_paused_until"] is not None      # the AI stepped back
     before = (await world.q(shop, "SELECT count(*) AS n FROM turns"))[0]["n"]
     await world.customer_says(shop, phone, "silk saree price?")
     await world.drain_for(3.0)
-    assert (await world.q(shop, "SELECT count(*) AS n FROM turns"))[0]["n"] > before                               # a new turn ran: the AI was not blocked
-    assert (await world.q(shop, "SELECT ai_paused_until FROM conversations"))[0]["ai_paused_until"] is None
+    assert (await world.q(shop, "SELECT count(*) AS n FROM turns"))[0]["n"] == before                               # no new AI turn while it waits for the team
 
 
 # ------------------------------------------------------------------ INV-1 end to end

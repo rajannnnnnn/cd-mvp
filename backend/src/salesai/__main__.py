@@ -87,6 +87,19 @@ def admin_check(code: str, n: int = 1) -> int:
     return 0 if secret and totp.verify(secret, code.strip(), now=time.time()) is not None else 1
 
 
+async def admin_unblock(network: str) -> int:
+    """Run on the server (ADR 0091): lift the console sign-in block on one network, e.g. 203.0.113.0/24 (the security alert mail names it)."""
+    from salesai.runtime import Runtime
+
+    rt = await Runtime.create(get_settings())
+    try:
+        lifted = await rt.admin_auth.unblock_from_server(network)
+    finally:
+        await rt.close()
+    print(f"The block on {network} is lifted." if lifted else f"{network} is not blocked.")  # noqa: T201
+    return 0 if lifted else 1
+
+
 async def admin_enroll(n: int = 1) -> None:
     """Run on the server (ADR 0056, 0085). Shows the QR code for admin `n`'s authenticator secret in the deployment's settings, to add to a phone, and
     starts that admin's sign-in state afresh: their console sessions end and their trusted browsers are forgotten (the other admin is untouched). The
@@ -179,7 +192,7 @@ def _dispatch(args: list[str]) -> int:
     """Runs the command; returns the exit code. The role comes from the command (api, worker, migrate ...), so settings are checked for that role."""
     import os
     if args[:1] == ["admin-enroll"]:
-        usage = ("Usage: python -m salesai admin-enroll [--admin 1|2] [--new-secret | --show | --check CODE]   (each admin's username, number, email and "
+        usage = ("Usage: python -m salesai admin-enroll [--admin 1|2] [--new-secret | --show | --check CODE | --unblock NETWORK]   (each admin's username, number, email and "
                  "authenticator secret are settings, ADMIN_1_* and ADMIN_2_*; nothing is typed)")
         rest, n = args[1:], 1
         if "--admin" in rest:
@@ -188,6 +201,9 @@ def _dispatch(args: list[str]) -> int:
                 print(usage + " There are at most two admins: --admin 1 or --admin 2.")  # noqa: T201
                 return 2
             n, rest = int(rest[i + 1]), rest[:i] + rest[i + 2:]
+        if len(rest) == 2 and rest[0] == "--unblock":            # lift a console network block (ADR 0091): one admin, or nobody can reach the console
+            os.environ["ROLE"] = "admin"
+            return asyncio.run(admin_unblock(rest[1]))
         if rest == ["--new-secret"]:
             admin_new_secret(n)
             return 0

@@ -34,6 +34,7 @@ async def create_business(db: Database, master_key: bytes | None, *, name: str, 
     phone = normalize_phone(owner_phone)
     bid = uuid.uuid4()
     async with db.system_tx() as s:
+        await s.execute("SELECT pg_advisory_xact_lock(hashtext('chatdeal-shop-addresses'))")   # two sign-ups at once never pick the same free address
         slug = await unique_slug(s, slug_hint or name)
         await s.execute("INSERT INTO businesses (id, name, slug, timezone, plan, signup_source) VALUES (%s,%s,%s,%s,%s,%s)",
                         (bid, name, slug, timezone, plan, signup_source))

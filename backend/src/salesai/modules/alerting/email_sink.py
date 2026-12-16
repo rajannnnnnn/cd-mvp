@@ -181,3 +181,19 @@ def smtp_deliver(host: str, port: int, security: str, username: str, password: s
             smtp.send_message(msg)
         return None
     return deliver
+
+
+SECURITY_KINDS = ("admin_", "console_")       # the console's sign-in alerts (ADR 0091)
+
+
+class SecurityEmailSink(EmailSink):
+    """Console security alerts only (SECURITY_ALERT_EMAIL_*), one mail per event, never gathered into a digest. Each mail says what happened, which
+    admin, when, from which network and place and on what device; never a code."""
+    name = "security_email"
+    digests = False
+
+    def accepts(self, alert: dict[str, Any]) -> bool:
+        return str(alert.get("kind") or "").startswith(SECURITY_KINDS)
+
+    async def send_digest(self, severity: str, alerts: list[dict[str, Any]]) -> None:   # noqa: ARG002 - never in a digest
+        return None

@@ -872,7 +872,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Handoffs */
+        /** Chats that need the business: one item per chat, newest first, full hand-overs before pings */
         get: operations["handoffs_api_v1_handoffs_get"];
         put?: never;
         post?: never;
@@ -2587,19 +2587,28 @@ export interface components {
         Body_add_business_picture_api_v1_business_pictures_post: {
             /** Description */
             description?: string | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post */
         Body_add_picture_api_v1_support_tickets__ticket_id__messages__message_id__attachments_post: {
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** Body_add_product_picture_api_v1_products__product_id__pictures_post */
         Body_add_product_picture_api_v1_products__product_id__pictures_post: {
             /** Description */
             description?: string | null;
-            /** File */
+            /**
+             * File
+             * Format: binary
+             */
             file: string;
         };
         /** BusinessBrief */
@@ -3294,6 +3303,21 @@ export interface components {
              */
             who?: string | null;
         };
+        /** ExcerptLine */
+        ExcerptLine: {
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Text */
+            text: string;
+            /**
+             * Who
+             * @enum {string}
+             */
+            who: "customer" | "ai" | "owner" | "system";
+        };
         /** ExtendIn */
         ExtendIn: {
             /** Code */
@@ -3360,8 +3384,16 @@ export interface components {
             /** Status */
             status: string;
         };
-        /** HandoffOut */
+        /**
+         * HandoffOut
+         * @description One chat that needs the business (ADR 0089): every open reason in it, the conversation around the moment it was raised, and how many
+         *     messages came after.
+         */
         HandoffOut: {
+            /** Categories */
+            categories: string[];
+            /** Category */
+            category: string;
             /**
              * Conversation Id
              * Format: uuid
@@ -3374,16 +3406,33 @@ export interface components {
             created_at: string;
             customer: components["schemas"]["Who"];
             /**
+             * Excerpt
+             * @default []
+             */
+            excerpt: components["schemas"]["ExcerptLine"][];
+            /**
              * Id
              * Format: uuid
              */
             id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "full" | "ping";
             /** Last Message */
             last_message: string | null;
+            /**
+             * More After
+             * @default 0
+             */
+            more_after: number;
             /** Note */
             note: string | null;
             /** Reason */
             reason: string;
+            /** Reasons */
+            reasons: string[];
             /** Resolved At */
             resolved_at: string | null;
             /**

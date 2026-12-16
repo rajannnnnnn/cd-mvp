@@ -82,13 +82,19 @@ class WorkerRunner:
 
     async def _heartbeat(self, job: Job, work: asyncio.Future[Any], lost: asyncio.Event) -> None:
         """Renew the lease while the handler runs. If the job is no longer ours, stop the handler: its result must not be applied."""
+        last_ok = time.monotonic()
         while True:
             await asyncio.sleep(self.heartbeat_s)
             try:
                 ok = await self.queue.extend_lease(job, self.lease_s)
             except Exception:  # noqa: BLE001 - a missed beat is survivable; the next one may land
                 log.warning("lease renewal failed for job %s", job.id, exc_info=True)
+                if time.monotonic() - last_ok >= self.lease_s - self.heartbeat_s:   # the lease runs out before the next beat: another worker
+                    lost.set()                                                      # may claim the job, so this run must not finish it too
+                    work.cancel()
+                    return
                 continue
+            last_ok = time.monotonic()
             if not ok:
                 lost.set()
                 work.cancel()

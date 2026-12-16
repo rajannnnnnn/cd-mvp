@@ -1,0 +1,29 @@
+# EDGE (ADR 0092): the one HTTPS front door for a single server running web, gateway and admin together (ONE_SERVER=true in deploy/.env).
+# Three addresses, one pair of ports: SITE_DOMAIN (the shop app), WEBHOOK_DOMAIN (Meta's callback: https://<WEBHOOK_DOMAIN>/webhooks/whatsapp)
+# and ADMIN_DOMAIN (the console), each with its own free certificate, renewed on its own. Their DNS must all point at this server.
+#
+#   scripts/stack.sh edge            (scripts/stack.sh all starts it last when ONE_SERVER=true)
+#
+# Linux servers: it uses the host's network to reach the parts on 127.0.0.1 (WEB_PORT, WEBHOOK_PORT, ADMIN_PORT).
+name: chatdeal-edge
+
+services:
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host                 # ports 80 and 443 of the server, and the parts' 127.0.0.1 ports
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?ONE_SERVER needs SITE_DOMAIN (e.g. app.example.com)}
+      WEBHOOK_DOMAIN: ${WEBHOOK_DOMAIN:?ONE_SERVER needs WEBHOOK_DOMAIN (e.g. hook.example.com)}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?ONE_SERVER needs ADMIN_DOMAIN (e.g. console.example.com)}
+      WEB_PORT: ${WEB_PORT:-8080}
+      WEBHOOK_PORT: ${WEBHOOK_PORT:-8090}
+      ADMIN_PORT: ${ADMIN_PORT:-8082}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge_caddy_data:/data          # the certificates: kept across recreates
+      - edge_caddy_config:/config
+
+volumes:
+  edge_caddy_data:
+  edge_caddy_config:

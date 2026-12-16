@@ -10,7 +10,7 @@ from decimal import Decimal
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Query, Response
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from salesai.api.deps import RT, Owner, Tenant, tx
 from salesai.api.errors import ApiError
@@ -83,6 +83,12 @@ class ProfileIn(BaseModel):
     delivery: str | None = Field(default=None, max_length=1000)
     delivery_areas: list[str] | None = None
     payment_modes: list[str] | None = None
+
+    @field_validator("payment_modes")
+    @classmethod
+    def _no_cash_on_delivery(cls, v: list[str] | None) -> list[str] | None:
+        """Cash on delivery is not a payment option ChatDeal offers (founder, 2026-12-15): it is dropped, never stored."""
+        return None if v is None else [m for m in v if m.strip().lower() != "cash on delivery"]
     returns: str | None = Field(default=None, max_length=1500)
     phone: str | None = Field(default=None, max_length=40)
     facts: list[str] | None = Field(default=None, max_length=60)

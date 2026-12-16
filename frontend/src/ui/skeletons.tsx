@@ -250,6 +250,22 @@ export function ShellSkeleton() {
   )
 }
 
+/** The setup wizard as grey shapes: the header, the five steps across the top and the form card (no app menu: the wizard has none). */
+export function OnboardingSkeleton() {
+  return (
+    <div className="min-h-dvh bg-bg" aria-busy="true" aria-label="Loading">
+      <div className="mx-auto flex max-w-[880px] items-center justify-between px-5 py-5"><Bone className="h-9 w-36 !rounded-xl" /><Bone className="h-9 w-24 !rounded-xl" /></div>
+      <div className="mx-auto max-w-[880px] px-5 pb-16">
+        <div className="mb-6 flex items-start">{range(5).map((i) => (
+          <div key={i} className="flex flex-1 flex-col items-center gap-2"><Bone className="h-9 w-9 !rounded-full" /><Bone className="hidden h-3 w-16 sm:block" /></div>))}</div>
+        <div className="card space-y-5 p-5 sm:p-8"><Bone className="h-3 w-24" /><Bone className="h-7 w-2/3" /><Bone className="h-4 w-full" />
+          {range(4).map((i) => <div key={i} className="space-y-2"><Bone className="h-3.5 w-28" /><Bone className="h-11 w-full !rounded-xl" /></div>)}
+          <div className="flex justify-end"><Bone className="h-11 w-40 !rounded-xl" /></div></div>
+      </div>
+    </div>
+  )
+}
+
 /** The sign-in form as grey shapes. */
 export function LoginSkeleton() {
   return (

@@ -104,3 +104,20 @@
   .bubble-meta { font-size: 11px; }
   input:not([type='checkbox']):not([type='radio']), select, textarea { font-size: 16px; } /* stops iOS zooming into fields */
 }
+
+/* the setup wizard's steps: a finished step's tick pops in, the current one breathes, and a finished step throws a small burst */
+@keyframes step-pop { 0% { transform: scale(.4); opacity: 0 } 60% { transform: scale(1.18); opacity: 1 } 100% { transform: scale(1) } }
+@keyframes step-breathe { 0%, 100% { box-shadow: 0 0 0 0 rgb(var(--brand) / .35) } 50% { box-shadow: 0 0 0 8px rgb(var(--brand) / 0) } }
+@keyframes step-burst { 0% { transform: translate(-50%, -50%) rotate(var(--a)) translateY(0) scale(1); opacity: 1 } 100% { transform: translate(-50%, -50%) rotate(var(--a)) translateY(-30px) scale(.3); opacity: 0 } }
+@keyframes step-rise { 0% { transform: translateY(8px); opacity: 0 } 100% { transform: translateY(0); opacity: 1 } }
+.step-pop { animation: step-pop .45s cubic-bezier(.2, .9, .3, 1.3) both; }
+.step-now { animation: step-breathe 2.2s ease-in-out infinite; }
+.step-spark { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; border-radius: 9999px; animation: step-burst .8s ease-out both; pointer-events: none; }
+.step-rise { animation: step-rise .35s ease-out both; }
+@media (prefers-reduced-motion: reduce) { .step-pop, .step-now, .step-spark, .step-rise { animation: none !important; } }
+/* the welcome after Go live: confetti that falls once, and a soft ring around the tick */
+@keyframes welcome-fall { 0% { transform: translate3d(0, -20vh, 0) rotate(0); opacity: 1 } 85% { opacity: 1 } 100% { transform: translate3d(var(--drift), 105vh, 0) rotate(var(--spin)); opacity: 0 } }
+@keyframes welcome-glow { 0%, 100% { box-shadow: 0 0 0 0 rgb(255 255 255 / .35) } 50% { box-shadow: 0 0 0 14px rgb(255 255 255 / 0) } }
+.welcome-confetti { position: absolute; top: 0; animation-name: welcome-fall; animation-timing-function: cubic-bezier(.25, .6, .4, 1); animation-fill-mode: both; }
+.welcome-ring { animation: welcome-glow 2.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .welcome-confetti { display: none; } .welcome-ring { animation: none; } }

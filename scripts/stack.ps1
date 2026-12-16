@@ -6,6 +6,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 agent                     the ChatDeal AI
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 agent -Service agent -Scale 3     run 3 copies of one service
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 admin                     the founder's console (its own address and sign-in)
+#   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 edge                      ONE_SERVER=true: one HTTPS door for web, webhook and console on one server (ADR 0092)
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 all                       migrate, then web, admin, gateway and agent: everything on one machine
 #   powershell -ExecutionPolicy Bypass -File scripts\stack.ps1 gateway -Only receive,inbound   start only some of a part's services (also with -Action logs | down)
 #   ... -Action logs | ps | down           -Build to rebuild the image first
@@ -13,7 +14,7 @@
 # An older installation's deploy\all.env is moved to deploy\.env once, on its own.
 # The parts share the database and nothing else, so you can run any subset, on any machines.   Frontend alone: scripts\dev-frontend.ps1
 param(
-  [Parameter(Mandatory)][ValidateSet('migrate', 'web', 'gateway', 'agent', 'admin', 'all')][string]$Stack,
+  [Parameter(Mandatory)][ValidateSet('migrate', 'web', 'gateway', 'agent', 'admin', 'edge', 'all')][string]$Stack,
   [ValidateSet('up', 'down', 'logs', 'ps')][string]$Action = 'up',
   [string]$Service,
   [string[]]$Only,                          # start / stop / follow only these services of the part, e.g. -Only receive,inbound
@@ -171,6 +172,22 @@ function Confirm-AdminMfa([string[]]$base) {
   }
 }
 
+# ONE_SERVER=true (ADR 0092): web, gateway and admin share one server behind the edge part, which alone holds ports 80/443 and the three certificates.
+# Each of those parts then serves plain http on 127.0.0.1: its own domain is blanked in the temp copy only (deploy\.env is never written).
+function Set-OneServer([string]$part, [string]$file) {
+  if ((Get-SharedValue 'ONE_SERVER') -ne 'true') { return $file }
+  $lines = [System.IO.File]::ReadAllLines($file)
+  foreach ($k in 'WEB_PORT', 'WEB_TLS_PORT', 'WEBHOOK_PORT', 'WEBHOOK_TLS_PORT', 'ADMIN_PORT', 'ADMIN_TLS_PORT') {
+    $v = ($lines | Where-Object { $_ -match "^$k=" } | Select-Object -Last 1) -replace "^$k=", ''
+    if ($v -eq '80' -or $v -eq '443') { throw "DEPLOYMENT NOT DONE: ONE_SERVER=true: $k=$v, but ports 80 and 443 belong to the edge part. Use the defaults (8080, 8443, 8090, 8445, 8082, 8444)." }
+  }
+  if ($part -in 'web', 'gateway', 'admin') {
+    $lines = $lines | ForEach-Object { $_ -replace '^(SITE_DOMAIN|WEBHOOK_DOMAIN|ADMIN_DOMAIN)=.*$', '$1=' -replace '^(WEB_BIND|WEBHOOK_BIND|ADMIN_BIND)=.*$', '$1=127.0.0.1' }
+    [System.IO.File]::WriteAllLines($file, [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
+  }
+  return $file
+}
+
 function Invoke-Part([string]$part) {
   $dir = Join-Path $deploy $part
   $envFile = Join-Path $dir '.env'
@@ -179,12 +196,12 @@ function Invoke-Part([string]$part) {
   Show-EnvReport $part $files
   $merged = $null
   $envArg = if ($files.Count -gt 1) { $merged = Merge-Env $files $part; $merged } else { $files[0] }
-  $base = @('compose', '--env-file', (Get-ComposeSettings $envArg), '-f', (Join-Path $dir 'docker-compose.yml'))
+  $base = @('compose', '--env-file', (Set-OneServer $part (Get-ComposeSettings $envArg)), '-f', (Join-Path $dir 'docker-compose.yml'))
   try {
   switch ($Action) {
     'up' {
       if ($Build) { Invoke-Build ($base + @('build')) } elseif ($BuildOnly) { Invoke-Build ($base + @('build') + $BuildOnly) }
-      if ($part -eq 'admin') { Initialize-AdminSecret; $base = @('compose', '--env-file', (Get-ComposeSettings $envArg), '-f', (Join-Path $dir 'docker-compose.yml')) }
+      if ($part -eq 'admin') { Initialize-AdminSecret; $base = @('compose', '--env-file', (Set-OneServer $part (Get-ComposeSettings $envArg)), '-f', (Join-Path $dir 'docker-compose.yml')) }
       if ($part -eq 'migrate') { docker @base run --rm migrate }
       else { $a = @('up', '-d', '--force-recreate'); if (-not ($Build -or $BuildOnly)) { $a += '--no-build' }; if ($Service) { $a += @('--scale', "$Service=$Scale") }; if ($Only) { $a += $Only }; docker @base @a }
       if ($LASTEXITCODE -ne 0) { throw "DEPLOYMENT NOT DONE: [$part] docker could not start it (above)." }
@@ -201,6 +218,7 @@ function Invoke-Part([string]$part) {
 Register-EngineEvent PowerShell.Exiting -Action { Remove-ComposeSettings } | Out-Null      # the noteless copy never outlives this script
 if ($Stack -eq 'all') {
   $order = if ($Action -eq 'down') { @('agent', 'gateway', 'admin', 'web') } else { @('migrate', 'web', 'admin', 'gateway', 'agent') }
+  if ((Get-SharedValue 'ONE_SERVER') -eq 'true') { $order = if ($Action -eq 'down') { @('edge') + $order } else { $order + @('edge') } }
   foreach ($p in $order) { $r = '=' * 72; Write-Host "`n$r`n  $($p.ToUpper())`n$r" -ForegroundColor Cyan; Invoke-Part $p }
 } else { Invoke-Part $Stack }
 if ($Action -eq 'up') { & (Join-Path $PSScriptRoot 'info.ps1') -Quiet }      # every start ends with the same clear picture: addresses, ports, database, model

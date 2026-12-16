@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 
 from salesai.api.deps import RT, Tenant, tx
 from salesai.api.errors import ApiError
-from salesai.modules.handoffs import answer_gap, resolve_handoff
+from salesai.modules.handoffs import answer_gap, category, is_full, resolve_handoff
 from salesai.modules.sales import close_deal
 
 router = APIRouter(tags=["workflow"])
@@ -39,16 +39,30 @@ class CloseIn(BaseModel):
     lost_reason: str | None = Field(default=None, max_length=200)
 
 
+class ExcerptLine(BaseModel):
+    who: Literal["customer", "ai", "owner", "system"]
+    text: str
+    at: datetime
+
+
 class HandoffOut(BaseModel):
-    id: uuid.UUID
+    """One chat that needs the business (ADR 0089): every open reason in it, the conversation around the moment it was raised, and how many
+    messages came after."""
+    id: uuid.UUID                     # the first open handoff of the chat; resolving it marks the whole chat handled
     conversation_id: uuid.UUID
-    reason: str
+    reason: str                       # the most important open reason
+    reasons: list[str]
+    category: str                     # what the owner must do: reply | price | question | problem (ADR 0089)
+    categories: list[str]
+    kind: Literal["full", "ping"]     # full: the AI stepped back and the customer waits for a person; ping: the AI keeps helping
     note: str | None
     status: Literal["open", "resolved"]
-    created_at: datetime
+    created_at: datetime              # when it was first raised
     resolved_at: datetime | None
     customer: Who
     last_message: str | None
+    excerpt: list[ExcerptLine] = []   # up to 4 messages, ending at the moment it was raised
+    more_after: int = 0               # messages since then ("+3 more")
 
 
 class GapOut(BaseModel):
@@ -92,22 +106,64 @@ async def close(deal_id: uuid.UUID, body: CloseIn, rt: RT, p: Tenant) -> None:
             raise ApiError(404, "not_found", "No pending deal with that id.")
 
 
-@router.get("/handoffs", response_model=list[HandoffOut])
+_RANK = {"complaint": 0, "customer_asked_human": 1, "system_failure": 2, "below_floor": 3, "on_request_price": 4, "high_value": 5, "unknown_answer": 6, "other": 7}
+_EXCERPT = 4
+
+
+def _line(sender: str, kind: str, body: str | None) -> str:
+    text = " ".join((body or "").split())
+    if not text:
+        text = {"audio": "[voice note]", "image": "[picture]"}.get(kind, "[message]")
+    return text if len(text) <= 160 else text[:157].rstrip() + "..."
+
+
+@router.get("/handoffs", response_model=list[HandoffOut], summary="Chats that need the business: one item per chat, newest first, full hand-overs before pings")
 async def handoffs(rt: RT, p: Tenant, status: Literal["open", "resolved"] | None = "open", limit: Annotated[int, Query(ge=1, le=200)] = 100) -> Any:
     async with tx(rt, p) as c:
         rows = await (await c.execute(
-            """SELECT h.*, cu.id AS cid, cu.name AS cname, cu.wa_id,
-                      (SELECT body FROM messages m WHERE m.conversation_id=h.conversation_id AND m.direction='in' ORDER BY m.created_at DESC LIMIT 1) AS last_message
+            """SELECT h.*, cu.id AS cid, cu.name AS cname, cu.wa_id
                FROM handoffs h JOIN conversations cv ON cv.id=h.conversation_id JOIN customers cu ON cu.id=cv.customer_id
-               WHERE cu.erased_at IS NULL AND (%s::text IS NULL OR h.status=%s) ORDER BY h.created_at DESC LIMIT %s""", (status, status, limit))).fetchall()
-    return [HandoffOut(id=r["id"], conversation_id=r["conversation_id"], reason=r["reason"], note=r["note"], status=r["status"], created_at=r["created_at"],
-                       resolved_at=r["resolved_at"], customer=_who(r), last_message=r["last_message"]) for r in rows]
+               WHERE cu.erased_at IS NULL AND (%s::text IS NULL OR h.status=%s) ORDER BY h.created_at""", (status, status))).fetchall()
+        chats: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for r in rows:
+            chats.setdefault(r["conversation_id"], []).append(r)
+        firsts = sorted(chats.values(), key=lambda hs: hs[-1]["created_at"], reverse=True)[:limit]
+        ids, raised = [hs[0]["conversation_id"] for hs in firsts], [hs[0]["created_at"] for hs in firsts]
+        msgs = await (await c.execute(
+            """SELECT g.cid, m.sender, m.kind, m.body, m.created_at, m.after
+               FROM unnest(%s::uuid[], %s::timestamptz[]) AS g(cid, raised)
+               CROSS JOIN LATERAL (
+                 (SELECT sender, kind, body, created_at, false AS after FROM messages
+                   WHERE conversation_id=g.cid AND kind <> 'reaction' AND created_at <= g.raised ORDER BY created_at DESC LIMIT %s)
+                 UNION ALL
+                 (SELECT NULL, NULL, NULL, NULL, true FROM messages
+                   WHERE conversation_id=g.cid AND kind <> 'reaction' AND created_at > g.raised)) m""",
+            (ids, raised, _EXCERPT))).fetchall() if ids else []
+    lines: dict[uuid.UUID, list[ExcerptLine]] = {}
+    more: dict[uuid.UUID, int] = {}
+    for m in msgs:
+        if m["after"]:
+            more[m["cid"]] = more.get(m["cid"], 0) + 1
+        else:
+            lines.setdefault(m["cid"], []).append(ExcerptLine(who=m["sender"], text=_line(m["sender"], m["kind"], m["body"]), at=m["created_at"]))
+    out = []
+    for hs in firsts:
+        cid = hs[0]["conversation_id"]
+        reasons = sorted({h["reason"] for h in hs}, key=lambda x: _RANK.get(x, 9))
+        ex = sorted(lines.get(cid, []), key=lambda e: e.at)
+        last_in = next((e.text for e in reversed(ex) if e.who == "customer"), None)
+        out.append(HandoffOut(id=hs[0]["id"], conversation_id=cid, reason=reasons[0], reasons=reasons, category=category(reasons[0]),
+                              categories=list(dict.fromkeys(category(x) for x in reasons)), kind="full" if any(is_full(x) for x in reasons) else "ping",
+                              note=next((h["note"] for h in reversed(hs) if h["note"]), None), status=hs[-1]["status"], created_at=hs[0]["created_at"],
+                              resolved_at=hs[-1]["resolved_at"], customer=_who(hs[0]), last_message=last_in, excerpt=ex, more_after=more.get(cid, 0)))
+    out.sort(key=lambda o: (o.kind != "full", -o.created_at.timestamp()))
+    return out
 
 
 @router.post("/handoffs/{handoff_id}/resolve", status_code=204)
 async def resolve(handoff_id: uuid.UUID, rt: RT, p: Tenant) -> None:
     async with tx(rt, p) as c:
-        if not await resolve_handoff(c, p.bid, handoff_id, p.account_id):
+        if not await resolve_handoff(c, p.bid, handoff_id, p.account_id, whole_conversation=True):
             raise ApiError(404, "not_found", "No open handoff with that id.")
 
 

@@ -15,7 +15,7 @@ WHERE j.status = 'pending' AND j.run_at <= now() AND j.queue = ANY(%(queues)s)
   AND (j.ordering_key IS NULL OR NOT EXISTS (
         SELECT 1 FROM jobs e
         WHERE e.queue = j.queue AND e.ordering_key = j.ordering_key AND e.status = 'pending'
-          AND (e.run_at, e.id) < (j.run_at, j.id)))
+          AND (e.order_at, e.id) < (j.order_at, j.id)))   -- order_at is fixed at publish: a retried or deferred job keeps its place in the line
 ORDER BY j.run_at, j.id
 LIMIT 400
 """
@@ -44,12 +44,12 @@ class PostgresQueue:
         """Publish inside an existing system transaction (used by the outbox relay)."""
         row = await (await c.execute(
             """INSERT INTO jobs (queue, kind, business_id, ordering_key, entity_key, entity_version,
-                                 dedupe_key, payload, run_at, max_attempts)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s, COALESCE(%s, now()), %s)
+                                 dedupe_key, payload, run_at, order_at, max_attempts)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s, COALESCE(%s, now()), COALESCE(%s, now()), %s)
                ON CONFLICT (queue, dedupe_key) WHERE dedupe_key IS NOT NULL DO NOTHING
                RETURNING id""",
             (spec.queue, spec.kind, spec.business_id, spec.ordering_key, spec.entity_key,
-             spec.entity_version, spec.dedupe_key, jsonb(spec.payload), spec.run_at, spec.max_attempts),
+             spec.entity_version, spec.dedupe_key, jsonb(spec.payload), spec.run_at, spec.run_at, spec.max_attempts),
         )).fetchone()
         return row is not None
 

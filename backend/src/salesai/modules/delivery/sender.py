@@ -82,6 +82,21 @@ class OutboundSender:
                     async with self.db.tenant(bid) as c:
                         await c.execute("UPDATE conversations SET state='typing' WHERE id=%s AND version=%s", (cid, p["version"]))
                 return
+            if msg is not None and action in ("send_text", "send_reaction"):   # claim it: a retry after a crash or a lost lease must not send it twice
+                async with self.db.tenant(bid) as c:
+                    if not await (await c.execute("UPDATE messages SET status='sending' WHERE id=%s AND status='queued' RETURNING id", (msg["id"],))).fetchone():
+                        return
+            res = await self._send(bid, channel, ref, cust, msg, action, p)   # a crash or timeout here leaves it 'sending': it may have gone out, so
+            if not res.ok and res.retryable:
+                await self._unclaim(bid, msg)                         # nothing went out: the retry may send it
+            await self._record(bid, cid, msg, res, num["id"], last=bool(p.get("last_part")) or action == "send_reaction", version=p["version"] if not human else conv["version"])
+
+    async def _unclaim(self, bid: uuid.UUID, msg: dict[str, Any] | None) -> None:
+        if msg is not None:
+            async with self.db.tenant(bid) as c:
+                await c.execute("UPDATE messages SET status='queued' WHERE id=%s AND status='sending'", (msg["id"],))
+
+    async def _send(self, bid: uuid.UUID, channel: Any, ref: Any, cust: dict[str, Any], msg: dict[str, Any] | None, action: str, p: dict[str, Any]) -> SendResult:
             if action == "send_reaction":
                 res = await channel.send_reaction(ref, cust["wa_id"], p["inbound_wa_id"], p["emoji"])
             elif msg is not None and msg["kind"] == "image":            # a reply part carrying a picture: ONE message, the text is its caption (ADR 0064)
@@ -94,7 +109,7 @@ class OutboundSender:
                     res = await channel.send_image(ref, cust["wa_id"], await self.media.link(pic), msg["body"] or None)
             else:
                 res = await channel.send_text(ref, cust["wa_id"], msg["body"])
-            await self._record(bid, cid, msg, res, num["id"], last=bool(p.get("last_part")) or action == "send_reaction", version=p["version"] if not human else conv["version"])
+            return res
 
     # ------------------------------------------------------------------
     async def _record(self, bid: uuid.UUID, cid: uuid.UUID, msg: dict[str, Any] | None, res: SendResult, number_id: uuid.UUID,

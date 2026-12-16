@@ -82,6 +82,8 @@ GRANT SELECT, DELETE ON channel_events TO app_system;           -- retention rem
 -- The console's sign-in secrets, sessions and break-glass grants are readable by its own login and by no other part's.
 GRANT SELECT, INSERT, UPDATE, DELETE ON admin_credentials, admin_sessions, admin_email_codes TO app_console;
 GRANT USAGE ON SEQUENCE admin_email_codes_id_seq TO app_console;
+GRANT SELECT, INSERT, UPDATE, DELETE ON admin_sign_in_failures, admin_blocked_networks TO app_console;   -- console sign-in guards (0063, ADR 0091)
+GRANT USAGE ON SEQUENCE admin_sign_in_failures_id_seq, admin_blocked_networks_id_seq TO app_console;
 GRANT SELECT, INSERT, UPDATE ON break_glass_grants TO app_console;
 -- console requests to delete a paying business, approved by the other admin (0058, ADR 0086); no shop role has a grant
 GRANT SELECT, INSERT, UPDATE ON business_deletion_approvals TO app_console;

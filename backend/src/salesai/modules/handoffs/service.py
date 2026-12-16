@@ -8,8 +8,24 @@ from datetime import timedelta
 from salesai.db import Conn, jsonb
 from salesai.events.outbox import announce_change, emit
 
-# A handoff alerts the owner (a ping); it does not stop the AI (ADR 0061).
-PAUSING_REASONS: frozenset[str] = frozenset()          # nothing pauses the AI any more: a handoff is a PING to the owner and the AI keeps talking (ADR 0061). Only the owner
+# Two kinds (ADR 0089, refines ADR 0061). A FULL hand-over: the customer asked for a person or complained; the AI says once that the team
+# will take it from here and steps back (paused for the business's owner_pause_minutes; the take-over check gives the chat back to the AI if
+# nobody from the business replies, so no customer is stranded). Every other reason is a PING: the business is told, the AI keeps helping.
+PAUSING_REASONS: frozenset[str] = frozenset({"customer_asked_human", "complaint"})
+# What the agent asks the OWNER TO DO (ADR 0089): reply to the customer, decide a price, answer a question, or check a problem. Confirming
+# orders and bookings is the fourth task, carried by deals (a big order is a flag on its deal, never a separate hand-over). Reasons that ask
+# for the same task in one chat are one item for the owner, never two.
+CATEGORY: dict[str, str] = {"customer_asked_human": "reply", "complaint": "reply", "below_floor": "price", "on_request_price": "price",
+                            "high_value": "price", "unknown_answer": "question", "system_failure": "problem", "other": "problem"}
+
+
+def category(reason: str) -> str:
+    return CATEGORY.get(reason, "other")
+
+
+def is_full(reason: str) -> bool:
+    return reason in PAUSING_REASONS
+          # nothing pauses the AI any more: a handoff is a PING to the owner and the AI keeps talking (ADR 0061). Only the owner
                                                       # actually replying (owner_reply) or pausing a chat by hand stops it (INV-10).
 HANDOFF_REASONS = ("unknown_answer", "on_request_price", "below_floor", "customer_asked_human", "complaint",
                    "high_value", "system_failure", "other")
@@ -17,17 +33,25 @@ HANDOFF_REASONS = ("unknown_answer", "on_request_price", "below_floor", "custome
 
 async def create_handoff(c: Conn, business_id: uuid.UUID, conversation_id: uuid.UUID, reason: str, note: str | None = None,
                          *, pause_minutes: int | None = 120) -> uuid.UUID:
-    """One open handoff per conversation and reason. Pauses the AI in that conversation until the owner
-    resolves it or replies (INV-10); the owner is alerted through the outbox."""
+    """At most one open handoff per conversation and CATEGORY (ADR 0089): a customer who repeats themselves, or a second reason of the
+    same kind, does not ping the owner again. A full hand-over pauses the AI in that conversation until the owner resolves it, replies, or
+    the pause runs out (INV-10); the owner is alerted through the outbox."""
     if reason not in HANDOFF_REASONS:
         reason = "other"
+    same = [r for r, cat in CATEGORY.items() if cat == category(reason)]
     existing = await (await c.execute(
-        "SELECT id FROM handoffs WHERE conversation_id=%s AND reason=%s AND status='open'", (conversation_id, reason))).fetchone()
+        "SELECT id FROM handoffs WHERE conversation_id=%s AND reason = ANY(%s) AND status='open' ORDER BY created_at LIMIT 1",
+        (conversation_id, same))).fetchone()
     if existing:
         return existing["id"]
-    row = await (await c.execute(
-        "INSERT INTO handoffs (business_id, conversation_id, reason, note) VALUES (%s,%s,%s,%s) RETURNING id",
+    row = await (await c.execute(                     # the unique open index (migration 0062) settles a race between two queues
+        "INSERT INTO handoffs (business_id, conversation_id, reason, note) VALUES (%s,%s,%s,%s) "
+        "ON CONFLICT (conversation_id, reason) WHERE status = 'open' DO NOTHING RETURNING id",
         (business_id, conversation_id, reason, note))).fetchone()
+    if row is None:
+        won = await (await c.execute("SELECT id FROM handoffs WHERE conversation_id=%s AND reason=%s AND status='open'",
+                                     (conversation_id, reason))).fetchone()
+        return won["id"] if won else uuid.uuid4()
     if pause_minutes and reason in PAUSING_REASONS:
         await c.execute(
             "UPDATE conversations SET ai_paused_until = now() + %s, ai_paused_reason = 'handoff' WHERE id=%s",
@@ -38,12 +62,17 @@ async def create_handoff(c: Conn, business_id: uuid.UUID, conversation_id: uuid.
     return row["id"]
 
 
-async def resolve_handoff(c: Conn, business_id: uuid.UUID, handoff_id: uuid.UUID, actor_account_id: uuid.UUID | None) -> bool:
+async def resolve_handoff(c: Conn, business_id: uuid.UUID, handoff_id: uuid.UUID, actor_account_id: uuid.UUID | None,
+                         *, whole_conversation: bool = False) -> bool:
+    """Marks one handoff handled; with `whole_conversation`, every open one in its chat (the owner sees a chat as one item, ADR 0089)."""
     h = await (await c.execute(
         "UPDATE handoffs SET status='resolved', resolved_at=now(), resolved_by=%s WHERE id=%s AND status='open' RETURNING conversation_id",
         (actor_account_id, handoff_id))).fetchone()
     if not h:
         return False
+    if whole_conversation:
+        await c.execute("UPDATE handoffs SET status='resolved', resolved_at=now(), resolved_by=%s WHERE conversation_id=%s AND status='open'",
+                        (actor_account_id, h["conversation_id"]))
     still_open = await (await c.execute(
         "SELECT 1 FROM handoffs WHERE conversation_id=%s AND status='open'", (h["conversation_id"],))).fetchone()
     if not still_open:   # release the AI pause that the handoff set (not one set by an owner reply)

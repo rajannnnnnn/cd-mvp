@@ -83,9 +83,7 @@ export function Pictures({ productId, canEdit = true }: { productId?: string; ca
         </button>
         <input ref={file} type="file" accept="image/jpeg,image/png" className="hidden" onChange={(e) => { pick(e.target.files?.[0]); e.target.value = '' }} />
       </>)}
-      <p className="text-xs text-muted">{business
-        ? tr('Up to 3 pictures, such as your entrance, your work or your team. One can be sent as a welcome to every new customer.')
-        : tr('Up to 2 pictures. The assistant sends one when a customer wants to see this item.')} {tr('JPEG or PNG, up to 5 MB.')}</p>
+      <p className="text-xs text-muted">{tr('Up to {n} · JPEG or PNG · 5 MB each', { n: max })}</p>
     </div>
   )
 }

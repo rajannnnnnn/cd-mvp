@@ -38,8 +38,8 @@ class Reconciler:
         self.pictures_on = pictures_on                          # a vision key is set: read pictures not yet read (ADR 0065)
 
     async def sweep(self) -> dict[str, int]:
-        out = {"retriggered": 0, "gave_up": 0, "resent": 0, "mailbox_redriven": 0, "owner_messages_redriven": 0, "state_reset": 0, "runs_interrupted": 0, "timers_planned": 0, "pictures_requeued": 0}
-        for step in (self._customer_messages, self._queued_replies, self._agent_mailbox, self._owner_messages, self._stuck_state, self._stale_runs, self._timers, self._pictures):
+        out = {"retriggered": 0, "gave_up": 0, "resent": 0, "mailbox_redriven": 0, "owner_messages_redriven": 0, "state_reset": 0, "runs_interrupted": 0, "timers_planned": 0, "pictures_requeued": 0, "unsure_sends": 0}
+        for step in (self._customer_messages, self._queued_replies, self._agent_mailbox, self._owner_messages, self._stuck_state, self._stale_runs, self._timers, self._pictures, self._unsure_sends):
             try:
                 for k, v in (await step()).items():
                     out[k] += v
@@ -51,6 +51,22 @@ class Reconciler:
         if any(out.values()):
             log.warning("recovery sweep: %s", {k: v for k, v in out.items() if v})
         return out
+
+    # ------------------------------------------------------------------ a send that was cut off half-way (ADR 0090)
+    async def _unsure_sends(self) -> dict[str, int]:
+        """A reply part left 'sending' (the worker crashed or timed out while WhatsApp was being called) may or may not have reached the
+        customer. It is never sent again (that could send it twice); the business is told instead, so nothing is silently lost (INV-12)."""
+        n = 0
+        async with self.db.system_tx() as c:
+            rows = await (await c.execute(
+                """UPDATE messages SET status='failed', error='interrupted while sending: it may or may not have reached the customer'
+                    WHERE id IN (SELECT id FROM messages WHERE status='sending' AND created_at < now() - interval '10 minutes' LIMIT 100)
+                      AND status='sending' RETURNING business_id, conversation_id""")).fetchall()
+            for r in rows:
+                await create_handoff(c, r["business_id"], r["conversation_id"], "system_failure",
+                                     "A reply was interrupted while it was being sent: please check the chat", pause_minutes=None)
+                n += 1
+        return {"unsure_sends": n}
 
     # ------------------------------------------------------------------ a customer message nobody is working on
     async def _customer_messages(self) -> dict[str, int]:

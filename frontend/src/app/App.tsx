@@ -9,7 +9,7 @@ import { api, ok } from '@/api/client'
 import { useQuery } from '@tanstack/react-query'
 import Shell from './Shell'
 import ChatsLayout from './ChatsLayout'
-import { LoginSkeleton, ShellSkeleton } from '@/ui/skeletons'
+import { LoginSkeleton, OnboardingSkeleton, PAGE_SKELETONS } from '@/ui/skeletons'
 
 const Login = lazy(() => import('@/auth/LoginPage'))
 const Home = lazy(() => import('@/features/dashboard/Home'))
@@ -32,7 +32,7 @@ const qc = new QueryClient({ defaultOptions: { queries: { staleTime: 15_000, ret
 const Splash = () => {
   const p = useLocation().pathname
   if (p.startsWith('/login')) return <LoginSkeleton />
-  if (p.startsWith('/onboarding')) return <ShellSkeleton />
+  if (p.startsWith('/onboarding')) return <OnboardingSkeleton />     // the wizard has no app menu: its own shapes, so nothing jumps
   return <Shell booting />
 }
 const Fallback = Splash
@@ -87,7 +87,7 @@ function WizardGate() {
 function Index() {
   const { role } = useAuth()
   const ob = useQuery({ queryKey: ['onboarding'], enabled: role === 'owner', queryFn: () => ok(api.GET('/api/v1/onboarding')) })
-  if (role === 'owner' && ob.isLoading) return <Splash />
+  if (role === 'owner' && ob.isLoading) return <>{PAGE_SKELETONS.home()}</>     // already inside the app frame: the page shapes only, never a second frame
   if (role === 'owner' && ob.data && !ob.data.complete) return <Navigate to="/onboarding" replace />
   return <Navigate to="/home" replace />
 }

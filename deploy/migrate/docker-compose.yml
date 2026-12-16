@@ -12,6 +12,7 @@ services:
     build: { context: ../../backend }
     image: ${BACKEND_IMAGE:-chatdeal-backend:local}
     restart: "no"
+    extra_hosts: ["host.docker.internal:host-gateway"]   # the host's IPv4 address (Docker Desktop's IPv6 one is unreachable)
     command: ["migrate"]
     volumes:
       - ../.env:/settings/.env       # the one settings file: the database logins made here are saved into it

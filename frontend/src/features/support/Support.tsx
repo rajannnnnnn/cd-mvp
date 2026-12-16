@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, CheckCircle2, LifeBuoy } from 'lucide-react'
 import { api, ok } from '@/api/client'
-import { EmptyState, ErrorNote, Field, focusFirstInvalid, Skeleton, Spinner, useToast } from '@/ui'
+import { ErrorNote, Field, focusFirstInvalid, Skeleton, Spinner, useToast } from '@/ui'
 import { ago, cx } from '@/lib/format'
 import { tr } from '@/i18n/tr'
 import { StatusBadge, Thread } from './Thread'
@@ -79,17 +79,16 @@ export default function Support() {
         <div className="flex justify-end"><button className="btn btn-primary" disabled={create.isPending} onClick={submit}>{create.isPending ? <Spinner /> : <LifeBuoy className="h-4 w-4" />} {tr('Open a ticket')}</button></div>
       </section>
 
-      <section className="space-y-2">
+      {/* the list appears only once there is a ticket: no empty "Your tickets" box */}
+      {(list.error || (list.data && list.data.length > 0)) && <section className="space-y-2">
         <h2 className="font-display text-lg font-bold">{tr('Your tickets')}</h2>
         {list.error && <ErrorNote error={list.error} retry={() => list.refetch()} />}
-        {list.isLoading && <Skeleton className="h-20 rounded-2xl" />}
-        {list.data && list.data.length === 0 && <div className="card"><EmptyState icon={<LifeBuoy className="h-6 w-6" />} title={tr('No tickets yet')} body={tr('When you open one, it will show up here with support’s replies.')} /></div>}
         {list.data?.map((t) => (
           <button key={t.id} className="card card-pad flex w-full items-start gap-3 text-left transition hover:border-brand/40 hover:shadow-pop" onClick={() => setOpenId(t.id)}>
             <div className="min-w-0 flex-1"><div className="truncate font-bold">#{t.number} · {t.subject}</div><div className="truncate text-sm text-muted">{t.last_author === 'support' ? tr('Support: ') : tr('You: ')}{t.last_message}</div></div>
             <div className="flex shrink-0 flex-col items-end gap-1"><StatusBadge status={t.status} /><span className="text-xs text-muted">{ago(t.updated_at)}</span></div>
           </button>))}
-      </section>
+      </section>}
     </div>
   )
 }

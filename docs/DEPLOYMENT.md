@@ -46,6 +46,10 @@ Caddy, which gets and renews its certificate when its domain is set: `SITE_DOMAI
 `https://<WEBHOOK_DOMAIN>/webhooks/whatsapp`), `ADMIN_DOMAIN` (console). On each part's server set its `*_BIND=0.0.0.0` and its ports to
 80/443. Before go-live set `ADMIN_ALLOWED_IPS` so only your own address can open the console. The agent publishes no port.
 
+**Everything on one server (ADR 0092).** Ports 80/443 can belong to only one program, so set `ONE_SERVER=true`, the three domains (all with DNS
+pointing at this server) and leave every `*_PORT` / `*_TLS_PORT` at its default. `scripts/stack.sh all` then starts the edge part last: it alone
+listens on 80/443, gets the three certificates, and passes each address to its part on 127.0.0.1. Linux servers only.
+
 ### After `git pull`
 
 ```powershell
