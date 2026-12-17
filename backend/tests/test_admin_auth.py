@@ -264,7 +264,7 @@ def test_the_public_part_no_longer_holds_the_master_key_or_the_admin_secret():
 
 
 def test_production_refuses_a_placeholder_admin_secret_and_a_wildcard_origin():
-    prod = dict(env="production", simulator_enabled=False, otp_channel="whatsapp_cloud", payment_provider="manual", platform_wa_access_token="EAAx",
+    prod = dict(env="production", simulator_enabled=False, otp_channel="whatsapp_cloud", payment_provider="manual", platform_wa_access_token="EAAx", platform_sender_phone_number_id="109876543210", media_storage="s3", s3_bucket="media",
                 jwt_secret="j" * 40, otp_secret="o" * 40, admin_allowed_origins="https://admin.chatdeal.example")
     assert _settings(**prod, admin_jwt_secret="z" * 40).env == "production"
     with pytest.raises(ValueError, match="placeholder"):
@@ -279,7 +279,7 @@ def test_production_refuses_a_placeholder_admin_secret_and_a_wildcard_origin():
 
 def test_production_refuses_a_wildcard_origin_for_the_shop_api_and_warns_on_a_plain_http_one():
     from salesai.envcheck import advisories
-    prod = dict(env="production", simulator_enabled=False, otp_channel="whatsapp_cloud", payment_provider="manual", platform_wa_access_token="EAAx",
+    prod = dict(env="production", simulator_enabled=False, otp_channel="whatsapp_cloud", payment_provider="manual", platform_wa_access_token="EAAx", platform_sender_phone_number_id="109876543210", media_storage="s3", s3_bucket="media",
                 jwt_secret="j" * 40, otp_secret="o" * 40, master_key="", admin_jwt_secret="")
     ok = _settings(role="api", **prod, allowed_origins="https://app.chatdeal.example")
     assert not any("ALLOWED_ORIGINS" in a for a in advisories(ok))

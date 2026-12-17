@@ -96,7 +96,18 @@ def test_all_in_one_needs_every_secret():
 
 
 PROD = {"ENV": "production", "SIMULATOR_ENABLED": "false", "OTP_CHANNEL": "whatsapp_cloud", "PAYMENT_PROVIDER": "manual",
-        "PLATFORM_WA_ACCESS_TOKEN": "EAAtoken"}
+        "PLATFORM_WA_ACCESS_TOKEN": "EAAtoken", "PLATFORM_SENDER_PHONE_NUMBER_ID": "109876543210", "MEDIA_STORAGE": "s3", "S3_BUCKET": "media"}
+
+
+def test_production_refuses_the_simulators_sender_number_and_pictures_in_the_database():
+    send = {"keep": ("MASTER_KEY", "META_APP_SECRET"), "WORKER_QUEUES": "outbound.actions"}
+    for stand_in in ("sim-platform", ""):
+        with pytest.raises(ValidationError, match="PLATFORM_SENDER_PHONE_NUMBER_ID"):
+            build("worker", **send, **{**PROD, "PLATFORM_SENDER_PHONE_NUMBER_ID": stand_in})
+    build("ingress", keep=("META_APP_SECRET", "META_VERIFY_TOKEN"), **{**PROD, "PLATFORM_SENDER_PHONE_NUMBER_ID": "sim-platform"})  # sends nothing
+    with pytest.raises(ValidationError, match="MEDIA_STORAGE=db"):
+        build("api", keep=("JWT_SECRET", "OTP_SECRET"), **{**PROD, "MEDIA_STORAGE": "db"})
+    build("worker", **send, **PROD)
 
 
 def test_only_the_agents_workers_need_a_model_configured_in_production():

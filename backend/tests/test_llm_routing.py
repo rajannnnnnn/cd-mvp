@@ -147,7 +147,7 @@ def test_malformed_llm_prices_stops_startup():
 
 
 def test_production_refuses_the_local_stand_in_on_any_stage():
-    prod = {"ENV": "production", "OTP_ACCEPT_ANY": "false", "OTP_CHANNEL": "whatsapp_cloud", "PAYMENT_PROVIDER": "manual",
+    prod = {"ENV": "production", "OTP_ACCEPT_ANY": "false", "OTP_CHANNEL": "whatsapp_cloud", "PAYMENT_PROVIDER": "manual", "MEDIA_STORAGE": "s3", "S3_BUCKET": "media", "PLATFORM_SENDER_PHONE_NUMBER_ID": "109876543210",
             "LLM_PROVIDER": "openai_compat", **HOST}
     settings(**prod)
     with pytest.raises(ValidationError, match="local"):

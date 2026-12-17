@@ -44,7 +44,7 @@ EXPECTED_SECRETS: dict[str, set[str]] = {
 DUMMY = {
     "ADMIN_1_USERNAME": "founder", "ADMIN_1_PHONE": "+919876543210", "ADMIN_1_EMAIL": "founder@example.com", "ADMIN_1_TOTP_SECRET": "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP",
     "ADMIN_EMAIL_FROM": "ChatDeal Access <access@example.com>", "SES_REGION": "ap-south-1", "ENV": "production", "MASTER_KEY": "a" * 43 + "=", "JWT_SECRET": "j" * 40, "OTP_SECRET": "o" * 40, "META_APP_SECRET": "m" * 24,
-    "META_VERIFY_TOKEN": "v" * 24, "PLATFORM_WA_ACCESS_TOKEN": "EAAplatformtoken", "OPENAI_COMPAT_API_KEY": "gsk_example",
+    "META_VERIFY_TOKEN": "v" * 24, "PLATFORM_WA_ACCESS_TOKEN": "EAAplatformtoken", "PLATFORM_SENDER_PHONE_NUMBER_ID": "109876543210", "S3_BUCKET": "media", "OPENAI_COMPAT_API_KEY": "gsk_example",
     "ANTHROPIC_API_KEY": "sk-ant-example", "OPENAI_COMPAT_BASE_URL": "https://llm.example/v1", "LLM_PROVIDER": "openai_compat",
     "ALLOWED_ORIGINS": "https://app.example.com", "ADMIN_JWT_SECRET": "z" * 40, "ADMIN_ALLOWED_ORIGINS": "https://admin.example.com", "META_GRAPH_VERSION": "v26.0", "OTP_CHANNEL": "whatsapp_cloud",
 }
@@ -69,7 +69,7 @@ def _resolve(key: str, template: Any) -> str:
         return s                                                                   # a literal
     default = m.group(2)
     if default:
-        return default
+        return DUMMY[key] if key == "PLATFORM_SENDER_PHONE_NUMBER_ID" else default   # the production .env always names the real number
     if default == "":                                                              # optional: empty unless it is a value the .env supplies
         return DUMMY.get(key, "x") if key == "S3_BUCKET" else DUMMY.get(key, "") if key in SECRETS | {"OPENAI_COMPAT_BASE_URL", "SES_REGION"} else ""   # the one command always asks for the bucket
     return DB_URL if key.endswith("_DATABASE_URL") else DUMMY.get(key, "x")       # required: the .env supplies it
@@ -288,7 +288,8 @@ def test_the_shared_env_example_only_names_settings_some_part_actually_uses():
     text = (DEPLOY / ".env.example").read_text()
     documented = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=", text, re.M))
     assert documented, "deploy/.env.example documents nothing"
-    unused = sorted(documented - _all_compose_vars())
+    read_by_scripts = {n for n in ("ONE_SERVER",) if n in (DEPLOY.parent / "scripts" / "stack.sh").read_text()}   # the start script's own switch (ADR 0092)
+    unused = sorted(documented - _all_compose_vars() - read_by_scripts)
     assert not unused, f"in deploy/.env.example but passed by no compose file: {unused}"
 
 

@@ -41,7 +41,7 @@ def test_logs_redact_tokens_keys_and_phone_numbers():
 
 
 # A production configuration that passes every rule, on the default model (openai/gpt-oss-20b, ADR 0034).
-PROD = {"ENV": "production", "SIMULATOR_ENABLED": "false", "OTP_CHANNEL": "whatsapp_cloud", "PAYMENT_PROVIDER": "manual",
+PROD = {"ENV": "production", "SIMULATOR_ENABLED": "false", "OTP_CHANNEL": "whatsapp_cloud", "PAYMENT_PROVIDER": "manual", "MEDIA_STORAGE": "s3", "S3_BUCKET": "media", "PLATFORM_SENDER_PHONE_NUMBER_ID": "109876543210",
         "LLM_PROVIDER": "openai_compat", "OPENAI_COMPAT_BASE_URL": "https://llm.example/v1", "OPENAI_COMPAT_API_KEY": "k"}
 
 

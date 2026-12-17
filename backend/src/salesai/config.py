@@ -531,6 +531,13 @@ class Settings(BaseSettings):
                 raise ValueError("OTP_ACCEPT_ANY must be false in production: it would let anyone sign in as any number")
             if self.simulator_enabled or self.otp_channel == "simulator":
                 raise ValueError("SIMULATOR_ENABLED must be false and OTP_CHANNEL=whatsapp_cloud in production")
+            sends = self.role == "all" or (self.role == "worker" and bool(set(self.queues) & SENDING_QUEUES))
+            if sends and (
+                    not self.platform_sender_phone_number_id or self.platform_sender_phone_number_id.startswith("sim")):
+                raise ValueError("PLATFORM_SENDER_PHONE_NUMBER_ID must be the real Phone number ID of the platform's own WhatsApp number in production "
+                                 "(WhatsApp > API Setup), not the simulator's stand-in")
+            if self.media_storage == "db" and self.role in ("api", "worker", "all"):   # the parts that keep or send pictures
+                raise ValueError("MEDIA_STORAGE=db is for local development and the simulator; use MEDIA_STORAGE=s3 in production")
             if self.payment_provider in ("test", "mock"):
                 raise ValueError(f"PAYMENT_PROVIDER={self.payment_provider} settles invoices without taking money; use PAYMENT_PROVIDER=manual in production")
             if self.role == "admin" and (not self.admin_origins or "*" in self.admin_origins):
